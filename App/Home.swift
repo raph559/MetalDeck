@@ -20,6 +20,7 @@ final class HomeModel: ObservableObject {
     weak var host: UIViewController?
     private let engine = MetalSessionController.engine
     private var autorunChecked = false
+    private var support: URL { engine.supportDirectory() }
 
     init() {
         refresh()
@@ -28,7 +29,7 @@ final class HomeModel: ObservableObject {
 
     func refresh() {
         steamInstalled = engine.steamInstalled()
-        pcRuntimeInstalled = Self.hasPCRuntime(in: engine.supportDirectory())
+        pcRuntimeInstalled = Self.hasPCRuntime(in: support)
     }
 
     // Pinguin's x86 tests take their programs and libraries from Steam's Linux runtime (PinguinEngine's
@@ -50,7 +51,32 @@ final class HomeModel: ObservableObject {
     func append(_ line: String?) {
         guard let line else { return }
         lines.append(line.replacingOccurrences(of: "MD NATIVE ", with: ""))
-        if lines.count > 400 { lines.removeFirst(lines.count - 300) }
+        if lines.count > 5000 { lines.removeFirst(lines.count - 4000) }
+    }
+
+    // The engine's log files in Application Support/Pinguin, newest first.
+    func logFiles() -> [String] {
+        let folder = support
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        func modified(_ name: String) -> Date {
+            let attributes = try? FileManager.default.attributesOfItem(atPath: folder.appendingPathComponent(name).path)
+            return attributes?[.modificationDate] as? Date ?? .distantPast
+        }
+        return names.filter { $0.hasSuffix(".log") }.sorted { modified($0) > modified($1) }
+    }
+
+    // A log file's last 1 MiB: a long session's log can be far bigger.
+    func readLog(_ name: String) -> [String] {
+        guard let handle = FileHandle(forReadingAtPath: support.appendingPathComponent(name).path)
+        else { return [] }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        try? handle.seek(toOffset: size > 1 << 20 ? size - (1 << 20) : 0)
+        let data = (try? handle.readToEnd()) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\0", with: "")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.replacingOccurrences(of: "MD NATIVE ", with: "") }
     }
 
     func play(_ kind: MetalSessionKind) {
@@ -150,10 +176,20 @@ struct HomeView: View {
                     } label: {
                         Label("Diagnostics", systemImage: "stethoscope")
                     }
-                } footer: {
-                    Text("Engine checks and test sessions.")
+                    NavigationLink {
+                        LogView(model: model)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Logs", systemImage: "text.alignleft")
+                            if let last = model.lines.last {
+                                Text(last)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
                 }
-                LogSection(lines: model.lines)
             }
             .navigationTitle("MetalDeck")
             .toolbar {
@@ -174,24 +210,25 @@ struct HomeView: View {
 
 private struct DiagnosticsView: View {
     @ObservedObject var model: HomeModel
+    @State private var showLog = false
     private let needsRuntime = "Needs Steam's Linux runtime, which comes with the first PC game"
 
     var body: some View {
         List {
             Section {
                 PlayRow(title: "Self-test", detail: "Shell, Python, signals and the JIT", symbol: "checkmark.seal") {
-                    model.run(.selfTest)
+                    check(.selfTest)
                 }
                 PlayRow(title: "Vulkan check",
                         detail: model.pcRuntimeInstalled ? "The GPU through KosmicKrisp, then the PC's vulkaninfo"
                             : "The GPU through KosmicKrisp. The PC half needs Steam's Linux runtime",
                         symbol: "cpu.fill") {
-                    model.run(.vulkan)
+                    check(.vulkan)
                 }
                 PlayRow(title: "FEX check",
                         detail: model.pcRuntimeInstalled ? "PC programs and libraries under FEX" : needsRuntime,
                         symbol: "memorychip") {
-                    model.run(.fex)
+                    check(.fex)
                 }
                 .disabled(!model.pcRuntimeInstalled)
             } header: {
@@ -221,27 +258,101 @@ private struct DiagnosticsView: View {
                 Text("Test sessions")
             }
             .disabled(model.busy)
-            LogSection(lines: model.lines)
         }
         .navigationTitle("Diagnostics")
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                NavigationLink {
+                    LogView(model: model)
+                } label: {
+                    Image(systemName: "text.alignleft")
+                }
+            }
+        }
+        .navigationDestination(isPresented: $showLog) {
+            LogView(model: model)
+        }
         .onAppear { model.refresh() }
+    }
+
+    // A check's results are its log, so it opens as the check starts.
+    private func check(_ check: HomeModel.Check) {
+        model.run(check)
+        showLog = true
     }
 }
 
-private struct LogSection: View {
-    let lines: [String]
+private enum LogSource: Hashable {
+    case live
+    case file(String)
+
+    var title: String {
+        switch self {
+        case .live: return "This launch"
+        case .file(let name): return name
+        }
+    }
+}
+
+private struct LogView: View {
+    @ObservedObject var model: HomeModel
+    @State private var source = LogSource.live
+    @State private var fileLines: [String] = []
+    @State private var files: [String] = []
+
+    private var lines: [String] { source == .live ? model.lines : fileLines }
 
     var body: some View {
-        Section {
-            ForEach(Array(lines.suffix(80).enumerated()), id: \.offset) { _, line in
-                Text(line)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                        Text(line)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(Self.color(of: line))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .id(index)
+                    }
+                }
+                .padding(12)
+                .textSelection(.enabled)
             }
-        } header: {
-            Text("Log")
+            .background(Color.black)
+            .overlay {
+                if lines.isEmpty {
+                    Text("Nothing logged yet").foregroundStyle(.secondary)
+                }
+            }
+            .onAppear { proxy.scrollTo(lines.count - 1, anchor: .bottom) }
+            .onChange(of: lines.count) { count in proxy.scrollTo(count - 1, anchor: .bottom) }
         }
+        .navigationTitle(source.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Menu {
+                    Picker("Log", selection: $source) {
+                        Text("This launch").tag(LogSource.live)
+                        ForEach(files, id: \.self) { name in
+                            Text(name).tag(LogSource.file(name))
+                        }
+                    }
+                } label: {
+                    Image(systemName: "doc.text.magnifyingglass")
+                }
+                ShareLink(item: lines.joined(separator: "\n"))
+            }
+        }
+        .onAppear { files = model.logFiles() }
+        .onChange(of: source) { source in
+            if case .file(let name) = source { fileLines = model.readLog(name) }
+        }
+    }
+
+    private static func color(of line: String) -> Color {
+        if line.contains("FAIL") { return .red }
+        if line.contains("PASS") || line.hasSuffix(": ok") { return .green }
+        return Color(white: 0.85)
     }
 }
 
