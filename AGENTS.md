@@ -3,7 +3,7 @@
 - Comments should be rare, factual, and explain only non-obvious external constraints or business invariants.
 - Commit messages and PR bodies carry no `Co-Authored-By` or other bot trailers.
 - Engine work (guest crashes, syscalls, JIT, FEX, X11, GL and Vulkan in the guest) belongs to the Pinguin project, not here. Change `external/pinguin` only by moving the submodule to a published Pinguin commit.
-- The copied files in `Engine/` stay byte-identical to `external/pinguin/ios/App` at the pinned commit. `Engine/README.md` lists them, says which files are MetalDeck's, and how to update.
+- The iOS runtime (screen, frame generation, sound, controller, HUD, Steam installer) is compiled from `external/pinguin/ios/Engine`. Fixes to it go to Pinguin; MetalDeck never keeps a copy. Its own code is in `App/`.
 - Files use LF line endings (`.gitattributes`). Shell scripts from the submodule go into the guest root, where CRLF breaks them.
 
 # Building

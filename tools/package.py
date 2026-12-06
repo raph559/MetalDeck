@@ -23,6 +23,8 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 PINGUIN = REPO / "external/pinguin"
+# Pinguin's iOS runtime that any embedding app needs: the screen, sound, controller, HUD, Steam installer.
+ENGINE = PINGUIN / "ios/Engine"
 BUILD = REPO / "build"
 DEPLOYMENT = "16.0"
 sys.path.insert(0, str(PINGUIN / "ios/tools"))
@@ -67,7 +69,7 @@ def compile_swift(objects):
     subprocess.run([*swiftc, "-target", f"arm64-apple-ios{DEPLOYMENT}", "-sdk", sdk, "-O", "-wmo",
                     "-parse-as-library", "-swift-version", "5", "-warnings-as-errors", "-module-name", "MetalDeck",
                     "-import-objc-header", REPO / "App/MetalDeck-Bridging.h",
-                    "-Xcc", "-I", "-Xcc", REPO / "Engine",
+                    "-Xcc", "-I", "-Xcc", ENGINE,
                     "-emit-object", "-o", objects / "swift.o", "-emit-objc-header-path", header, *sources], check=True)
     return objects / "swift.o", header.parent, resources
 
@@ -77,8 +79,7 @@ def compile_app(app, objects):
     sdk = pinguin.apple_sdk()
     engine = [*sorted((PINGUIN / "core").glob("*.c")), *sorted((PINGUIN / "core").glob("*_darwin.S")),
               PINGUIN / "host/host_darwin.c", PINGUIN / "gl/host_gl.c", PINGUIN / "vk/host_vk.c"]
-    shell = [*sorted((REPO / "Engine").glob("*.m")), *sorted((REPO / "Engine").glob("*.c")),
-             *sorted((REPO / "App").glob("*.m"))]
+    shell = [*sorted(ENGINE.glob("*.m")), *sorted(ENGINE.glob("*.c")), *sorted((REPO / "App").glob("*.m"))]
     swift_libraries = [flag for path in resources for flag in ("-L", path / "iphoneos")]
     command = [*compiler(), "-fobjc-arc", "-framework", "Foundation", "-framework", "UIKit",
                "-framework", "SwiftUI", "-framework", "CoreGraphics", "-framework", "Metal",
@@ -86,7 +87,7 @@ def compile_app(app, objects):
                "-weak_framework", "MetalFX", "-Wl,-rpath,@executable_path/Frameworks", "-Wl,-rpath,/usr/lib/swift",
                *swift_libraries, "-L", sdk / "usr/lib/swift",
                "-I", PINGUIN / "ios/external/libarchive", "-larchive", "-lz", "-lresolv",
-               "-I", REPO / "Engine", "-I", swift_headers,
+               "-I", ENGINE, "-I", REPO / "App", "-I", swift_headers,
                "-I", PINGUIN / "include", "-I", PINGUIN / "core", "-I", PINGUIN / "host", "-I", PINGUIN / "gl",
                "-I", PINGUIN / "vk", "-Wno-missing-field-initializers",
                *shell, *engine, swift_object, "-o", app / "MetalDeck"]

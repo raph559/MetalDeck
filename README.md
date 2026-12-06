@@ -20,9 +20,8 @@ Next:
 
 | Path | Contents |
 | --- | --- |
-| `external/pinguin` | The Pinguin engine, a git submodule (Apache-2.0) |
-| `Engine/` | The Objective-C and Metal session runtime: the screen, input, HUD, audio and engine control. See [Engine/README.md](Engine/README.md) |
-| `App/` | The app: an Objective-C entry point and scene delegate, and the SwiftUI home screen |
+| `external/pinguin` | The Pinguin engine, a git submodule (Apache-2.0). Its `ios/Engine/` holds the iOS runtime MetalDeck compiles in: the screen, frame generation and scaling, sound, controller, HUD and Steam installer |
+| `App/` | The app: an Objective-C entry point and scene delegate, `MetalSessionController` (one fullscreen session at a time with its menu) and the SwiftUI home screen |
 | `Stores/` | DroidDeck's store client crate (Steam, GOG, Epic, Amazon, EA, Ubisoft), not built yet |
 | `reference/droiddeck/` | DroidDeck's `droiddeck-proton-run` and `steam-compatibility` launch scripts, kept for the Proton milestone |
 | `tools/` | `package.py` builds the IPA, `device.py` installs and runs it on a phone |
@@ -65,6 +64,6 @@ Logs are in the app's `Application Support/Pinguin/` folder: `NativeSession.log`
 
 MetalDeck is licensed under the GNU General Public License v3.0 (`LICENSE`).
 
-- Pinguin, in `external/pinguin`, and the files in `Engine/` taken from it are licensed under the Apache License 2.0. The IPA carries Pinguin's `LICENSE` and `NOTICE` as `Pinguin-LICENSE` and `Pinguin-NOTICE`.
+- Pinguin, in `external/pinguin`, is licensed under the Apache License 2.0. The IPA carries Pinguin's `LICENSE` and `NOTICE` as `Pinguin-LICENSE` and `Pinguin-NOTICE`.
 - `Stores/` and `reference/droiddeck/` come from [DroidDeck](https://github.com/Droid-Deck/DroidDeck) (GPL-3.0-or-later): `app/src/main/rust/stores` and `tools/linuxfs/overlay/usr/local/bin`, as of commit `e4c582e2` of the earlier MetalDeck fork, kept on the local branch `archive/droiddeck-qemu-fork`.
 - The IPA embeds ANGLE from UTM's release and KosmicKrisp from Mesa. Their notices come from Pinguin's packager.
