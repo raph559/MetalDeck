@@ -16,7 +16,6 @@ final class HomeModel: ObservableObject {
     @Published private(set) var lines: [String] = []
     @Published private(set) var busy = false
     @Published private(set) var steamInstalled = false
-    @Published private(set) var pcRuntimeInstalled = false
     weak var host: UIViewController?
     private let engine = MetalSessionController.engine
     private var autorunChecked = false
@@ -29,16 +28,6 @@ final class HomeModel: ObservableObject {
 
     func refresh() {
         steamInstalled = engine.steamInstalled()
-        pcRuntimeInstalled = Self.hasPCRuntime(in: support)
-    }
-
-    // Pinguin's x86 tests take their programs and libraries from Steam's Linux runtime (PinguinEngine's
-    // prepareFEXRoot), which Steam downloads with the first PC game.
-    private static func hasPCRuntime(in support: URL) -> Bool {
-        let runtime = support.appendingPathComponent(
-            "NativeRoot/home/deck/.local/share/Steam/steamapps/common/SteamLinuxRuntime_4")
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: runtime.path)) ?? []
-        return names.contains { $0.hasPrefix("steamrt4_platform_") }
     }
 
     var version: String {
@@ -211,7 +200,9 @@ struct HomeView: View {
 private struct DiagnosticsView: View {
     @ObservedObject var model: HomeModel
     @State private var showLog = false
-    private let needsRuntime = "Needs Steam's Linux runtime, which comes with the first PC game"
+    // Until Steam installs its Linux runtime, Pinguin runs the x86 tests on its own x86 root (Pinguin 0a2c011),
+    // which has not run under FEX on the phone yet.
+    private let unconfirmed = "Without Steam's runtime: on Pinguin's own x86 root, not yet confirmed on the phone"
 
     var body: some View {
         List {
@@ -220,17 +211,15 @@ private struct DiagnosticsView: View {
                     check(.selfTest)
                 }
                 PlayRow(title: "Vulkan check",
-                        detail: model.pcRuntimeInstalled ? "The GPU through KosmicKrisp, then the PC's vulkaninfo"
-                            : "The GPU through KosmicKrisp. The PC half needs Steam's Linux runtime",
+                        detail: "The GPU through KosmicKrisp, then the PC's vulkaninfo under FEX",
                         symbol: "cpu.fill") {
                     check(.vulkan)
                 }
                 PlayRow(title: "FEX check",
-                        detail: model.pcRuntimeInstalled ? "PC programs and libraries under FEX" : needsRuntime,
+                        detail: "PC programs and libraries under FEX. \(unconfirmed)",
                         symbol: "memorychip") {
                     check(.fex)
                 }
-                .disabled(!model.pcRuntimeInstalled)
             } header: {
                 Text("Checks")
             }
@@ -243,17 +232,15 @@ private struct DiagnosticsView: View {
                     model.play(.cube)
                 }
                 PlayRow(title: "OpenGL",
-                        detail: model.pcRuntimeInstalled ? "glxgears on zink, ARM64 then x86 under FEX"
-                            : "glxgears on zink, ARM64 only. The x86 half needs Steam's Linux runtime",
+                        detail: "glxgears on zink, ARM64 then x86 under FEX",
                         symbol: "gearshape.2.fill") {
                     model.play(.openGL)
                 }
                 PlayRow(title: "x86 cube",
-                        detail: model.pcRuntimeInstalled ? "The PC's vkcube under FEX" : needsRuntime,
+                        detail: "The PC's vkcube under FEX. \(unconfirmed)",
                         symbol: "cube") {
                     model.play(.x86Cube)
                 }
-                .disabled(!model.pcRuntimeInstalled)
             } header: {
                 Text("Test sessions")
             }

@@ -6,7 +6,7 @@ MetalDeck is sideload-only. It needs JIT, so it runs from LiveContainer opened w
 
 ## Status
 
-Milestone 0: the app builds on Linux or WSL and starts Pinguin's sessions fullscreen. The home screen offers Steam (or its installer). A Diagnostics screen holds Pinguin's self-test, Vulkan and FEX checks and four test sessions (Mines, Vulkan cube, OpenGL, x86 cube). The FEX check and the x86 cube stay greyed out until Steam's Linux runtime is installed: Pinguin takes their PC programs and libraries from it.
+Milestone 0: the app builds on Linux or WSL and starts Pinguin's sessions fullscreen. The home screen offers Steam (or its installer). A Diagnostics screen holds Pinguin's self-test, Vulkan and FEX checks and four test sessions (Mines, Vulkan cube, OpenGL, x86 cube). Before Steam installs its Linux runtime, Pinguin runs the x86 tests on its own x86 root.
 
 Next:
 
