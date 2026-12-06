@@ -134,6 +134,7 @@ final class HomeModel: ObservableObject {
         case "opengl": play(.openGL)
         case "steam": play(.steam)
         case "steamdeck": play(.steamDeck)
+        case "steamdeckcpu": play(.steamDeckCPU)
         default: break
         }
     }
@@ -150,10 +151,15 @@ struct HomeView: View {
                         PlayRow(title: "Steam", detail: "Valve's ARM64 Linux client", symbol: "gamecontroller.fill") {
                             model.play(.steam)
                         }
-                        PlayRow(title: "Steam Deck interface (test)",
-                                detail: "Steam's gamepad interface, as on a Steam Deck; time how long it takes to appear",
+                        PlayRow(title: "Steam Deck interface (test, GPU)",
+                                detail: "Steam's gamepad interface drawn on the GPU; time how long it takes to appear",
                                 symbol: "rectangle.on.rectangle") {
                             model.play(.steamDeck)
+                        }
+                        PlayRow(title: "Steam Deck interface (test, CPU)",
+                                detail: "The same, drawn on the CPU as before, to compare",
+                                symbol: "rectangle.on.rectangle") {
+                            model.play(.steamDeckCPU)
                         }
                     } else {
                         PlayRow(title: "Install Steam", detail: "About 650 MB from Valve, no JIT needed",

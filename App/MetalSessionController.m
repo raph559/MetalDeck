@@ -217,8 +217,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     switch (kind) {
     case MetalSessionSteam:
     case MetalSessionSteamDeck:
+    case MetalSessionSteamDeckCPU:
         // The Deck interface runs at the Deck's own 1280x800 (the engine's default), the desktop one as large as fits.
-        engine.steamDeckInterface = kind == MetalSessionSteamDeck;
+        engine.steamDeckInterface = kind != MetalSessionSteam;
+        engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
         engine.steamGeometry = engine.steamDeckInterface ? nil : [self steamGeometry];
         [engine startSteamWithLine:line attach:attach];
         break;
