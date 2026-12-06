@@ -11,7 +11,7 @@
         <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
     </dict></dict>
     <key>CFBundleShortVersionString</key><string>0.4.0</string>
-    <key>CFBundleVersion</key><string>56</string>
+    <key>CFBundleVersion</key><string>57</string>
     <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
     <key>MinimumOSVersion</key><string>16.0</string>
     <key>LSRequiresIPhoneOS</key><true/>

@@ -218,10 +218,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     case MetalSessionSteam:
     case MetalSessionSteamDeck:
     case MetalSessionSteamDeckCPU:
-        // The Deck interface runs at the Deck's own 1280x800 (the engine's default), the desktop one as large as fits.
+        // The Deck interface keeps the Deck's 800 lines, widened to the display's shape; the desktop one is 600 high.
         engine.steamDeckInterface = kind != MetalSessionSteam;
         engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
-        engine.steamGeometry = engine.steamDeckInterface ? nil : [self steamGeometry];
+        engine.steamGeometry = [self steamGeometryWithHeight:engine.steamDeckInterface ? 800 : 600];
         [engine startSteamWithLine:line attach:attach];
         break;
     case MetalSessionMines: [engine startMinesWithLine:line attach:attach]; break;
@@ -233,16 +233,15 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
 }
 
-// Steam's X screen in the display's landscape shape and 600 pixels high (its windows' minimum), so its interface is
-// drawn as large as possible.
-- (NSString *)steamGeometry {
+// Steam's X screen in the display's landscape shape. 600 lines is the desktop client's minimum window height.
+- (NSString *)steamGeometryWithHeight:(unsigned)height {
     CGSize size = self.view.window.bounds.size;
     UIEdgeInsets insets = self.view.window.safeAreaInsets;
     CGFloat longSide = MAX(size.width, size.height), shortSide = MIN(size.width, size.height);
     CGFloat side = MAX(insets.top, MAX(insets.left, insets.right));
     CGFloat aspect = shortSide > 21 ? (longSide - 2 * side) / (shortSide - 21) : 1.6;
-    unsigned width = ((unsigned)(600 * aspect) + 7) & ~7u;
-    return [NSString stringWithFormat:@"%ux600", MIN(MAX(width, 1024u), 1600u)];
+    unsigned width = ((unsigned)(height * aspect) + 7) & ~7u;
+    return [NSString stringWithFormat:@"%ux%u", MIN(MAX(width, height * 8 / 5), height * 8 / 3), height];
 }
 
 - (void)attachScreen:(int)fd {
