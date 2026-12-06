@@ -17,5 +17,5 @@
 
 # Device
 
-- The phone runs MetalDeck in LiveContainer with JIT from StikDebug. After the first manual install, `tools/device.py` installs builds over Wi-Fi; `--test` also starts a check or session.
+- The phone runs MetalDeck in LiveContainer with JIT from StikDebug.
 - A build that compiles is not a build that works: say which sessions ran on the phone and which did not.

@@ -24,7 +24,7 @@ Next:
 | `App/` | The app: an Objective-C entry point and scene delegate, `MetalSessionController` (one fullscreen session at a time with its menu) and the SwiftUI home screen |
 | `Stores/` | DroidDeck's store client crate (Steam, GOG, Epic, Amazon, EA, Ubisoft), not built yet |
 | `reference/droiddeck/` | DroidDeck's `droiddeck-proton-run` and `steam-compatibility` launch scripts, kept for the Proton milestone |
-| `tools/` | `package.py` builds the IPA, `device.py` installs and runs it on a phone |
+| `tools/` | `package.py` builds the IPA |
 
 Clone with `--recursive`, or run `git submodule update --init` after cloning.
 
@@ -51,12 +51,6 @@ Raise `--build` with every install: the app unpacks its Linux root only when the
 3. Tap **Install Steam** once. The download needs no JIT. Then tap **Steam**.
 
 A session runs fullscreen in landscape. The `...` button holds the keyboard, the performance HUD, frame generation, scaling, input lag settings and **Stop session**. A paired controller drives a virtual Xbox 360 pad in the guest.
-
-After the first manual install, `tools/device.py` installs new builds over Wi-Fi, copying the Linux root only when it changed. With `--test` it also starts MetalDeck with JIT, runs a check or session and fetches its log:
-
-```sh
-uvx --offline --python 3.11 --from pymobiledevice3 python tools/device.py --host PHONE_ADDRESS --test mines
-```
 
 Logs are in the app's `Application Support/Pinguin/` folder: `NativeSession.log` for sessions, `NativeSelfTest.log`, `NativeHost.log` for the app's own errors.
 
