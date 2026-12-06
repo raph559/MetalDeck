@@ -297,7 +297,13 @@ pub fn maybe_gunzip(body: Vec<u8>, limit: usize) -> Option<Vec<u8>> {
 }
 
 pub fn hex_encode(bytes: &[u8]) -> String {
-    crate::gog::to_hex(bytes)
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        out.push(DIGITS[(b >> 4) as usize] as char);
+        out.push(DIGITS[(b & 0x0f) as usize] as char);
+    }
+    out
 }
 
 fn preferred_host(server: &CContentServerDirectoryServerInfo) -> Option<&str> {

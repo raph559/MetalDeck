@@ -8,8 +8,8 @@ The upstream crate is published under **GPL-3.0-or-later**; this derivative is d
 the same license as part of DroidDeck. Copyright in the original code remains with the WinNative
 authors and contributors, including maxjivi05.
 
-The shared fetch core (`src/fetch_core.rs`, `src/fetch_tuning.rs`) and `src/md5_small.rs`, which
-this module uses, come from the same upstream crate.
+The shared fetch core (`src/fetch_core.rs`, `src/fetch_tuning.rs`), which this module uses, comes
+from the same upstream crate.
 
 ## Modifications made in DroidDeck (GPL-3.0 §5(a) statement of changes)
 
@@ -48,3 +48,11 @@ Date of modification: 2026-11-07.
   lobbies, cloud, user stats, achievements, inventory, published files and workshop, app and
   ownership tickets, playing-session control, the Wine bridge, the other stores' downloaders,
   the version module and the original JNI layer.
+
+## Modifications made in MetalDeck
+
+Date of modification: 2026-12-06.
+
+- The crate is MetalDeck's `Stores/` (`metaldeck-stores`), built as a static library for the iOS app.
+- The JNI layer (`jni`) is removed, along with DroidDeck's other stores, `md5_small` and the xdelta3
+  build, which only they used. `cdn::hex_encode` no longer borrows the GOG module's hex helper.
