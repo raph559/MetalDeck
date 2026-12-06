@@ -401,7 +401,14 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     shortQueue.subtitle = @"At most one frame waits for the screen ahead of the game's next";
     shortQueue.state = PinguinShortScreenQueue() ? UIMenuElementStateOn : UIMenuElementStateOff;
 
-    NSMutableArray<UIMenuElement *> *made = [NSMutableArray array];
+    UIAction *generation = [UIAction actionWithTitle:@"Frame generation" image:nil identifier:nil
+                                             handler:^(UIAction *action) {
+        [defaults setBool:!PinguinFrameGeneration() forKey:@"frameGeneration"];
+        [weak updateMenu];
+    }];
+    generation.subtitle = @"From the next session started";
+    generation.state = PinguinFrameGeneration() ? UIMenuElementStateOn : UIMenuElementStateOff;
+    NSMutableArray<UIMenuElement *> *made = [NSMutableArray arrayWithObject:generation];
     for (int mode = 0; mode < GenerationModes; mode++) {
         UIAction *preset = [UIAction actionWithTitle:GenerationTitles[mode] image:nil identifier:nil
                                              handler:^(UIAction *action) {
