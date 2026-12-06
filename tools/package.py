@@ -21,8 +21,6 @@ import sys
 import tempfile
 import zipfile
 
-import icon
-
 REPO = Path(__file__).resolve().parents[1]
 PINGUIN = REPO / "external/pinguin"
 # Pinguin's iOS runtime that any embedding app needs: the screen, sound, controller, HUD, Steam installer.
@@ -144,7 +142,8 @@ def package(version, build, mesa):
         pinguin.BUILD.mkdir(parents=True, exist_ok=True)
         pinguin.guest_root(app, mesa)
         notices(app)
-        icon.write_icons(app)
+        for png in sorted((REPO / "App/Icon").glob("AppIcon*.png")):
+            shutil.copyfile(png, app / png.name)
         write_info(app, version, build, digest)
         partial = output.with_suffix(".part")
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
