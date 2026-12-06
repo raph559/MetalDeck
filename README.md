@@ -52,7 +52,7 @@ Raise `--build` with every install: the app unpacks its Linux root only when the
 
 A session runs fullscreen in landscape. The `...` button holds the keyboard, the performance HUD, frame generation, scaling, input lag settings and **Stop session**. A paired controller drives a virtual Xbox 360 pad in the guest.
 
-After the first manual install, `tools/device.py` installs new builds over Wi-Fi, starts MetalDeck with JIT, runs a check or session and fetches its log:
+After the first manual install, `tools/device.py` installs new builds over Wi-Fi, copying the Linux root only when it changed. With `--test` it also starts MetalDeck with JIT, runs a check or session and fetches its log:
 
 ```sh
 uvx --offline --python 3.11 --from pymobiledevice3 python tools/device.py --host PHONE_ADDRESS --test mines
