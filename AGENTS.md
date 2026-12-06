@@ -1,0 +1,20 @@
+# Rules
+
+- Comments should be rare, factual, and explain only non-obvious external constraints or business invariants.
+- Commit messages and PR bodies carry no `Co-Authored-By` or other bot trailers.
+- Engine work (guest crashes, syscalls, JIT, FEX, X11, GL and Vulkan in the guest) belongs to the Pinguin project, not here. Change `external/pinguin` only by moving the submodule to a published Pinguin commit.
+- The copied files in `Engine/` stay byte-identical to `external/pinguin/ios/App` at the pinned commit. `Engine/README.md` lists them, says which files are MetalDeck's, and how to update.
+- Files use LF line endings (`.gitattributes`). Shell scripts from the submodule go into the guest root, where CRLF breaks them.
+
+# Building
+
+- Builds run in WSL (Ubuntu-24.04). From Windows, put the commands in a script file and run `wsl.exe -d Ubuntu-24.04 -- bash -l /mnt/c/.../script.sh`; `wsl.exe -- bash -lc '...'` expands `$VARS` in the outer shell. From Git Bash, prefix `MSYS_NO_PATHCONV=1`.
+- swiftly's toolchain must come first on `PATH` (`~/.local/share/swiftly/bin`). Ubuntu's clang fails on the iPhoneOS 27 SDK headers.
+- `python3 tools/package.py --check` compiles and links the app in about a minute. Use it for each change. `python3 tools/package.py` builds the IPA with the guest root.
+- The build must stay free of compiler and linker warnings. The only accepted output is `ld64.lld`'s iOS platform notice, which the packager filters by its exact text.
+- Swift calls Objective-C through `App/MetalDeck-Bridging.h`. Objective-C calls Swift through the generated `MetalDeck-Swift.h`. Keep `main`, the app delegate and the scene delegate in Objective-C, so the SwiftUI home screen stays one replaceable view controller.
+
+# Device
+
+- The phone runs MetalDeck in LiveContainer with JIT from StikDebug. After the first manual install, `tools/device.py` installs builds over Wi-Fi and runs a check or session (`--test`).
+- A build that compiles is not a build that works: say which sessions ran on the phone and which did not.

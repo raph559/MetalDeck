@@ -1,0 +1,1857 @@
+#import "PinguinEngine.h"
+#import <UIKit/UIKit.h>
+#import <Metal/Metal.h>
+#import "AudioOut.h"
+#import "Gamepad.h"
+#include "Probe.h"
+#include "RuntimeRoot.h"
+#include "host_gl.h"
+#include "host_vk.h"
+#include "mdnative.h"
+#include "dispatch.h"
+#include "host.h"
+#include "translate.h"
+#include "jitpool.h"
+#include "profile.h"
+#import "SteamInstaller.h"
+#include <arpa/inet.h>
+#include <dlfcn.h>
+#include <mach/mach.h>
+#include <os/proc.h>
+#include <resolv.h>
+#include <archive.h>
+#include <archive_entry.h>
+#include <fcntl.h>
+#include <zlib.h>
+#include <sys/resource.h>
+#include <sys/socket.h>
+#include <sys/sysctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static NSString *const NativeRootStamp = @"NativeRoot.version";
+// The folder Pinguin runs FEX from, which holds the app's own build of FEX and FEXServer (Steam's version, with the
+// fixes on the pinguin branch of github.com/raph559/FEX) and links to its thunks, all from /opt/metaldeck/fex; the PC
+// (x86-64) root Steam's games run with, made from Steam's Linux runtime; and Pinguin's own, Debian's libraries for the
+// x86 programs that are not Steam's, such as Java (tools/x86root) (guest paths).
+static NSString *const FEXDirectory = @"/home/deck/.pinguin-fex";
+static NSString *const BundledFEXDirectory = @"/opt/metaldeck/fex";
+static NSString *const FEXRootPath = @"/home/deck/.fexroot";
+static NSString *const X86RootPath = @"/opt/metaldeck/x86root";
+
+// env with Pinguin's own x86 root in place of the one made from Steam's runtime.
+static NSArray<NSString *> *with_x86_root(NSArray<NSString *> *env) {
+    NSMutableArray<NSString *> *out = [env mutableCopy];
+    NSUInteger at = [out indexOfObject:[@"FEX_ROOTFS=" stringByAppendingString:FEXRootPath]];
+    if (at != NSNotFound) out[at] = [@"FEX_ROOTFS=" stringByAppendingString:X86RootPath];
+    return out;
+}
+
+// Set once guest code has run: the JIT region is authorized for the rest of the launch, though the debugger that
+// authorized it has detached (StikDebug's script answers one brk #0x69).
+static BOOL engine_started;
+// The code memory reserved as the app opens (PinguinEngine init), while the debugger is attached, and whether it was
+// authorised then. Until StikDebug has answered, it runs a core flat out: 98% for 48 s in build 213, until iOS killed
+// it for that, and the first Play then ended the app on a brk #0x69 nothing answered.
+static dispatch_group_t code_memory;
+static _Atomic BOOL code_memory_authorised;
+
+static BOOL process_traced(void) {
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    struct kinfo_proc info = {0};
+    size_t size = sizeof(info);
+    return !sysctl(mib, 4, &info, &size, NULL, 0) && (info.kp_proc.p_flag & P_TRACED);
+}
+
+// 384 MiB authorised in all on smaller devices, or 560 MiB (288 MiB translator + 272 MiB FEX pool) on >= 6 GiB devices:
+// Steam + Chromium (libcef.so) + V8 need ~220-250 MiB of translated ARM64 code, so 112 MiB thrashed ~1.6 full cache
+// flushes/s. core/translate.c still caps jit_bytes + pool at available/8 if headroom is tighter.
+static size_t jit_bytes(void) {
+    const char *fexJit = getenv("MD_NATIVE_FEX_JIT");
+    if (!fexJit || strcmp(fexJit, "native")) return 384u << 20;
+    return NSProcessInfo.processInfo.physicalMemory >= (6ull << 30) ? (288u << 20) : (112u << 20);
+}
+// The screen's highest refresh rate (120 with ProMotion): guest Vulkan presentation paces itself to it (MD_DISPLAY_HZ).
+static NSInteger display_hz = 60;
+// The X screen's size when a session does not choose one: the phone's screen in landscape, all its pixels (2622x1206 on
+// an iPhone 16 Pro), times the render scale (the app's Render setting: NSUserDefaults "renderScale", in percent). A
+// Vulkan program's window that fills it goes to the display straight from the GPU (md_native_set_presenter), with no
+// copy through the CPU, and the display scales it to the screen. Fewer pixels tell whether a game waits on them or on
+// its draw calls.
+static long native_width = 854, native_height = 480;
+static double render_percent(void) {
+    double percent = [NSUserDefaults.standardUserDefaults doubleForKey:@"renderScale"];
+    return percent >= 25 && percent <= 100 ? percent : 100;
+}
+CGSize PinguinRenderSizeAt(CGSize target, double percent) {
+    double share = percent / 100;
+    return CGSizeMake((long)((long)target.width * share) & ~1L, (long)((long)target.height * share) & ~1L);
+}
+CGSize PinguinRenderSize(CGSize target, NSInteger percent) {
+    return PinguinRenderSizeAt(target, percent ? (double)percent : render_percent());
+}
+static long screen_width(void) { return (long)PinguinRenderSize(CGSizeMake(native_width, native_height), 0).width; }
+static long screen_height(void) { return (long)PinguinRenderSize(CGSizeMake(native_width, native_height), 0).height; }
+static NSString *screen_geometry(void) { return [NSString stringWithFormat:@"%ldx%ld", screen_width(), screen_height()]; }
+
+// zink's render pass tracking, which Mesa turns on for tiled GPUs (Qualcomm, ARM, Imagination, and Apple's own GPU with
+// its Mesa driver, Honeykrisp) but not for MoltenVK, though Apple's GPUs are tiled too: from what the application did
+// (clears, invalidations) it chooses each attachment's load and store, so a pass does not read the image and depth
+// buffer into the tiles, or write them back, for nothing, and fewer passes are split.
+static NSString *const ZinkTilerTracking = @"ZINK_DEBUG=rp";
+
+// Mesa's option (driconf, read from the environment) that has every shader start as if it said "#extension all : warn":
+// the GLSL of programs written against NVIDIA's and AMD's drivers, which do not ask for the extensions whose functions
+// they call, compiles here too. Mesa otherwise refuses it, for example texture2DLod in a GLSL 1.20 fragment shader
+// without ARB_shader_texture_lod (OptiFine's shader packs, 2026-12-03).
+static NSString *const GLSLExtensionsByDefault = @"force_glsl_extensions_warn=true";
+
+// Build 251's Zink eager flush (tools/mesa/patches/0010, MD_ZINK_EAGER_FLUSH) stays off: it left the GPU's gap of about
+// 4 ms a game frame where it was (CHANGELOG, build 251).
+
+NSString *const PinguinLowInputLagKey = @"lowInputLag";
+
+BOOL PinguinLowInputLag(void) {
+    NSNumber *on = [NSUserDefaults.standardUserDefaults objectForKey:PinguinLowInputLagKey];
+    return [on isKindOfClass:NSNumber.class] ? on.boolValue : YES;
+}
+
+NSString *const PinguinShortScreenQueueKey = @"shortScreenQueue";
+
+BOOL PinguinShortScreenQueue(void) {
+    NSNumber *on = [NSUserDefaults.standardUserDefaults objectForKey:PinguinShortScreenQueueKey];
+    return [on isKindOfClass:NSNumber.class] ? on.boolValue : YES;
+}
+
+NSString *const PinguinMinecraftMemoryMBKey = @"minecraftMemoryMB";
+
+NSInteger PinguinMinecraftDefaultMemoryMB(void) {
+    unsigned long long mem = NSProcessInfo.processInfo.physicalMemory;
+    if (mem >= (7ull << 30)) return 2048;
+    if (mem >= (5ull << 30)) return 1536;
+    return 768;
+}
+
+NSInteger PinguinMinecraftMaxMemoryMB(void) {
+    uint64_t budget = (uint64_t)os_proc_available_memory();
+    task_vm_info_data_t info;
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS)
+        budget += info.phys_footprint;
+    if (!budget) budget = NSProcessInfo.processInfo.physicalMemory;
+    NSInteger cap = (NSInteger)(((budget + (128ull << 20)) >> 20) & ~255ll);
+    return MIN(MAX(cap, 1024), 8192);
+}
+
+NSInteger PinguinMinecraftMemoryMB(void) {
+    NSInteger chosen = [NSUserDefaults.standardUserDefaults integerForKey:PinguinMinecraftMemoryMBKey];
+    if (chosen > 0) return MIN(MAX(chosen, 512), PinguinMinecraftMaxMemoryMB());
+    return PinguinMinecraftDefaultMemoryMB();
+}
+
+static NSArray<NSString *> *glx_environment(NSString *libraries, PinguinBenchSettings settings) {
+    // Low input lag (build 255): zink then flushes and presents on the game's own thread. Its swap returns once the
+    // guest's pacing wait is over (guest_wsi.c pace), and the game reads input for its next frame after the wait. On
+    // zink's flush thread the wait held back the next frame's submission instead: that frame was drawn already, from
+    // input read before the wait.
+    NSString *zink = PinguinLowInputLag() ? [ZinkTilerTracking stringByAppendingString:@",flushsync"]
+                                          : ZinkTilerTracking;
+    NSMutableArray<NSString *> *env = [NSMutableArray arrayWithArray:@[
+        @"MESA_LOADER_DRIVER_OVERRIDE=zink", @"GALLIUM_DRIVER=zink",
+        @"LIBGL_KOPPER_DRI2=1",  // Xtigervnc has no DRI3.
+        zink, GLSLExtensionsByDefault]];
+    if (settings & PinguinBenchMesa) {
+        libraries = [@"/opt/metaldeck/mesa/lib:" stringByAppendingString:libraries];
+        [env addObject:@"LIBGL_DRIVERS_PATH=/opt/metaldeck/mesa/lib/dri"];
+        if (settings & PinguinBenchAsyncPresent) [env addObject:@"ZINK_PINGUIN_ASYNC_PRESENT=1"];
+    }
+    [env addObject:[@"LD_LIBRARY_PATH=" stringByAppendingString:libraries]];
+    return env;
+}
+
+// On every screen since build 219: a 60 Hz one (the iPad's) shows 60 with the game at 30 for x2. The multipliers are
+// limited by PinguinFactor alone, which keeps the game at 10 frames a second or more.
+BOOL PinguinFrameGeneration(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"frameGeneration"];
+}
+
+NSString *const PinguinFrameGenerationPresetKey = @"frameGenerationPreset";
+
+NSInteger PinguinFrameGenerationPreset(void) {
+    NSInteger preset = [NSUserDefaults.standardUserDefaults integerForKey:PinguinFrameGenerationPresetKey];
+    return preset >= 0 && preset <= 2 ? preset : 0;
+}
+
+NSString *const PinguinFrameGenerationMultiplierKey = @"frameGenerationMultiplier";
+
+NSInteger PinguinFrameGenerationMultiplier(void) {
+    NSNumber *multiplier = [NSUserDefaults.standardUserDefaults objectForKey:PinguinFrameGenerationMultiplierKey];
+    if (![multiplier isKindOfClass:NSNumber.class]) return 2;
+    NSInteger n = multiplier.integerValue;
+    return n == 0 || (n >= 2 && n <= 4) ? n : 2;
+}
+
+NSInteger PinguinShownRate(void) {
+    NSInteger cap = [NSUserDefaults.standardUserDefaults integerForKey:@"maxFps"];
+    return cap >= 24 && cap < display_hz ? cap : display_hz;
+}
+
+NSInteger PinguinFactor(NSInteger shown, NSInteger multiplier) {
+    return MIN(multiplier ?: 2, MAX(2, MIN(4, shown / 10)));
+}
+
+NSInteger PinguinGameRate(NSInteger shown, NSInteger factor) {
+    return factor > 1 ? (shown + factor - 1) / factor : shown;
+}
+
+// The frames a second guest Vulkan presentation paces itself to (MD_DISPLAY_HZ): the screen's highest refresh rate, or
+// less when the app's FPS button caps it (NSUserDefaults "maxFps"). A game that could draw more draws no more, so the GPU
+// does that much less work and the phone heats less. With frame generation, that rate divided by the multiplier (auto
+// starts at 2; the app changes the rate as it goes, md_native_set_pace): 27 with x3 for 80 shown.
+static long frame_rate(void) {
+    NSInteger shown = PinguinShownRate();
+    if (PinguinFrameGeneration()) return (long)PinguinGameRate(shown, PinguinFactor(shown, PinguinFrameGenerationMultiplier()));
+    return (long)shown;
+}
+
+@implementation PinguinEngine {
+    NSString *_geometry;
+    _Atomic int _running;          // md_native_run calls in progress
+    _Atomic unsigned _generation;  // bumped by stop: clients of an older session do not start
+    dispatch_source_t _stats;
+    dispatch_queue_t _queue;
+    NSFileHandle *_logFile;
+    NSTimeInterval _began;         // when the session or test being logged started
+    void (^_line)(NSString *);
+}
+
+- (instancetype)init {
+    if ((self = [super init])) _queue = dispatch_queue_create("pinguin.engine", DISPATCH_QUEUE_SERIAL);
+    // FEX's code runs as it is instead of translated (core/jitpool.c): its code memory is the end of the region the
+    // debugger authorises at start.
+    setenv("MD_NATIVE_FEX_JIT", "native", 0);
+    // Returns predicted again from 206 (core/translate.c emit_call; off from 167 to 205 after a hang on 166). The
+    // translated code was found to do the same thing with or without; if a thread spins in FEX's code again, the
+    // profile logs the x86 code it spins on ("spins with x86 rip").
+    void (^readHz)(void) = ^{
+        display_hz = UIScreen.mainScreen.maximumFramesPerSecond ?: 60;
+        CGSize pixels = UIScreen.mainScreen.nativeBounds.size;
+        long wide = (long)MAX(pixels.width, pixels.height) & ~1L;
+        long narrow = (long)MIN(pixels.width, pixels.height) & ~1L;
+        if (wide >= 640 && narrow >= 360) native_width = wide, native_height = narrow;
+    };
+    if (NSThread.isMainThread) readHz();
+    else dispatch_sync(dispatch_get_main_queue(), readHz);
+    // Two of FEX's largest code buffers (128 MiB) at once: the new one and the old one its idle threads still hold.
+    setenv("MD_NATIVE_FEX_JIT_MB", "272", 0);
+    // 90 shown a second (build 213) is 80 now: iOS gave 80 for it.
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([defaults integerForKey:@"maxFps"] == 90) [defaults setInteger:80 forKey:@"maxFps"];
+    // The code memory now, while the debugger is attached, so StikDebug answers within seconds of the app opening and
+    // leaves, rather than at the first Play (md_native_run waits for this if a game starts first). Not without a
+    // debugger: the first run reports that as before.
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (!process_traced()) return;
+        code_memory = dispatch_group_create();
+        dispatch_group_async(code_memory, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            uint64_t began = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+            int status = md_native_prepare(jit_bytes());
+            if (!status) code_memory_authorised = YES;
+            fprintf(stderr, "Pinguin: code memory reserved and authorised as the app opened, in %.0f ms%s\n",
+                    (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - began) / 1e6, status ? " (it failed)" : "");
+        });
+    });
+    return self;
+}
+
+- (NSURL *)supportDirectory {
+    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                          inDomains:NSUserDomainMask].firstObject;
+    NSURL *dir = [support URLByAppendingPathComponent:@"Pinguin" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    return dir;
+}
+
+- (NSString *)takeAutorun {
+    NSURL *url = [[self supportDirectory] URLByAppendingPathComponent:@"autorun"];
+    NSString *name = [NSString stringWithContentsOfURL:url encoding:NSUTF8StringEncoding error:NULL];
+    [NSFileManager.defaultManager removeItemAtURL:url error:NULL];
+    return [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+// Every line says how long after the session's start it was written.
+- (NSString *)stamped:(NSString *)text {
+    return [NSString stringWithFormat:@"MD NATIVE [%.1f] %@", _began ? NSDate.date.timeIntervalSince1970 - _began : 0.0,
+                                      text];
+}
+
+- (void)emit:(NSString *)text {
+    NSString *line = [self stamped:text];
+    @synchronized(self) { [_logFile writeData:[[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]]; }
+    void (^sink)(NSString *) = _line;
+    dispatch_async(dispatch_get_main_queue(), ^{ if (sink) sink(line); });
+}
+
+- (void)emitBuild {
+    NSBundle *bundle = NSBundle.mainBundle;
+    [self emit:[NSString stringWithFormat:@"Pinguin %@ (%@)", [bundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
+                                          [bundle objectForInfoDictionaryKey:@"CFBundleVersion"]]];
+}
+
+- (void)dumpState {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ md_native_memory_report(); md_native_dump(); });
+}
+
+- (void)record:(NSString *)line {
+    NSString *text = [self stamped:[line hasPrefix:@"MD NATIVE "] ? [line substringFromIndex:10] : line];
+    @synchronized(self) { [_logFile writeData:[[text stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]]; }
+}
+
+- (BOOL)unpack:(NSURL *)archiveURL into:(NSURL *)root {
+    struct archive *in = archive_read_new();
+    archive_read_support_format_tar(in);
+    struct archive *out = archive_write_disk_new();
+    archive_write_disk_set_options(out, ARCHIVE_EXTRACT_TIME | ARCHIVE_EXTRACT_PERM | ARCHIVE_EXTRACT_SECURE_NODOTDOT);
+    BOOL ok = archive_read_open_filename(in, archiveURL.fileSystemRepresentation, 1 << 20) == ARCHIVE_OK;
+    struct archive_entry *entry;
+    while (ok && archive_read_next_header(in, &entry) == ARCHIVE_OK) {
+        NSString *path = [root.path stringByAppendingPathComponent:@(archive_entry_pathname(entry))];
+        archive_entry_set_pathname(entry, path.fileSystemRepresentation);
+        const char *hardlink = archive_entry_hardlink(entry);
+        if (hardlink) {
+            NSString *target = [root.path stringByAppendingPathComponent:@(hardlink)];
+            archive_entry_set_hardlink(entry, target.fileSystemRepresentation);
+        }
+        if (archive_write_header(out, entry) != ARCHIVE_OK) {
+            [self emit:[NSString stringWithFormat:@"unpack warning: %s", archive_error_string(out)]];
+            continue;
+        }
+        const void *buffer;
+        size_t size;
+        la_int64_t offset;
+        while (archive_read_data_block(in, &buffer, &size, &offset) == ARCHIVE_OK)
+            archive_write_data_block(out, buffer, size, offset);
+        archive_write_finish_entry(out);
+    }
+    archive_read_free(in);
+    archive_write_free(out);
+    return ok;
+}
+
+// Unpacks NativeRoot.tar and NativeExtras.tar from the bundle once per app build.
+- (NSURL *)preparedRoot {
+    NSBundle *bundle = NSBundle.mainBundle;
+    NSURL *archiveURL = [bundle URLForResource:@"NativeRoot" withExtension:@"tar"];
+    if (!archiveURL) { [self emit:@"FAIL root: NativeRoot.tar is missing from the app"]; return nil; }
+    NSURL *root = [[self supportDirectory] URLByAppendingPathComponent:@"NativeRoot" isDirectory:YES];
+    NSURL *stamp = [[self supportDirectory] URLByAppendingPathComponent:NativeRootStamp];
+    NSString *build = [bundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
+    NSString *done = [NSString stringWithContentsOfURL:stamp encoding:NSUTF8StringEncoding error:NULL];
+    if ([done isEqualToString:build] && [NSFileManager.defaultManager fileExistsAtPath:root.path]) return root;
+    [self emit:@"unpacking the Linux root"];
+    // /home/deck survives a new build's unpack: it holds Steam's install, downloaded on the device.
+    NSURL *home = [root URLByAppendingPathComponent:@"home/deck" isDirectory:YES];
+    NSURL *kept = [[self supportDirectory] URLByAppendingPathComponent:@"home-deck.kept" isDirectory:YES];
+    if ([NSFileManager.defaultManager fileExistsAtPath:home.path] && ![NSFileManager.defaultManager fileExistsAtPath:kept.path])
+        [NSFileManager.defaultManager moveItemAtURL:home toURL:kept error:NULL];
+    [NSFileManager.defaultManager removeItemAtURL:root error:NULL];
+    [NSFileManager.defaultManager createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:NULL];
+    // The guest root, then what Pinguin builds (NativeExtras.tar), which changes with most builds.
+    BOOL ok = [self unpack:archiveURL into:root];
+    NSURL *extras = [bundle URLForResource:@"NativeExtras" withExtension:@"tar"];
+    ok = ok && extras && [self unpack:extras into:root];
+    if ([NSFileManager.defaultManager fileExistsAtPath:kept.path]) {
+        [NSFileManager.defaultManager removeItemAtURL:home error:NULL];
+        [NSFileManager.defaultManager createDirectoryAtURL:home.URLByDeletingLastPathComponent withIntermediateDirectories:YES
+                                                attributes:nil error:NULL];
+        [NSFileManager.defaultManager moveItemAtURL:kept toURL:home error:NULL];
+    }
+    for (NSString *dir in @[@"tmp", @"home/deck", @"proc", @"dev/shm"])
+        [NSFileManager.defaultManager createDirectoryAtPath:[root.path stringByAppendingPathComponent:dir]
+                                withIntermediateDirectories:YES attributes:nil error:NULL];
+    if (ok) [build writeToURL:stamp atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+    return ok ? root : nil;
+}
+
+- (BOOL)jitAttached {
+    if (engine_started) return YES;
+    // The debugger leaves once it has authorised the code memory reserved as the app opened: wait for that.
+    if (code_memory) dispatch_group_wait(code_memory, DISPATCH_TIME_FOREVER);
+    if (code_memory_authorised || process_traced()) return YES;
+    [self emit:@"FAIL jit: reopen Pinguin with Launch with JIT in LiveContainer"];
+    return NO;
+}
+
+// Runs argv in the root with stdout/stderr forwarded line by line; returns the wait status.
+- (int)run:(NSArray<NSString *> *)argv root:(NSURL *)root x18Raw:(BOOL)raw {
+    return [self run:argv root:root x18Raw:raw extraEnv:@[]];
+}
+
+- (int)run:(NSArray<NSString *> *)argv root:(NSURL *)root x18Raw:(BOOL)raw extraEnv:(NSArray<NSString *> *)extra {
+    int out[2];
+    if (pipe(out)) return -1;
+    dispatch_semaphore_t drained = dispatch_semaphore_create(0);
+    int readFd = out[0];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        FILE *stream = fdopen(readFd, "r");
+        char buffer[4096];
+        while (stream && fgets(buffer, sizeof(buffer), stream)) {
+            NSString *text = [[NSString alloc] initWithUTF8String:buffer] ?: @"(binary output)";
+            NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+            if ([trimmed hasPrefix:@"MD NATIVE "]) trimmed = [trimmed substringFromIndex:10];
+            [self emit:trimmed];
+        }
+        if (stream) fclose(stream);
+        dispatch_semaphore_signal(drained);
+    });
+    const char **args = calloc(argv.count + 1, sizeof(char *));
+    for (NSUInteger i = 0; i < argv.count; i++) args[i] = argv[i].UTF8String;
+    NSArray<NSString *> *base = @[@"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                                  @"HOME=/home/deck", @"USER=deck", @"LANG=C.UTF-8", @"TERM=dumb",
+                                  [NSString stringWithFormat:@"MD_DISPLAY_HZ=%ld", frame_rate()],
+                                  @"MD_VK_DRIVER=kosmickrisp"];
+    // An override replaces the base entry with the same name: glibc's getenv returns the first match.
+    NSMutableArray<NSString *> *all = [NSMutableArray array];
+    for (NSString *entry in base) {
+        NSString *key = [[entry componentsSeparatedByString:@"="].firstObject stringByAppendingString:@"="];
+        BOOL replaced = NO;
+        for (NSString *override in extra) replaced |= [override hasPrefix:key];
+        if (!replaced) [all addObject:entry];
+    }
+    [all addObjectsFromArray:extra];
+    const char **env = calloc(all.count + 1, sizeof(char *));
+    for (NSUInteger i = 0; i < all.count; i++) env[i] = all[i].UTF8String;
+    int devnull = open("/dev/null", O_RDONLY);
+    md_native_config cfg = {
+        .root = root.fileSystemRepresentation, .argv = args, .envp = env, .cwd = "/home/deck",
+        .stdio = {devnull, out[1], out[1]}, .log_fd = out[1], .jit_bytes = jit_bytes(), .x18_raw = raw,
+    };
+    engine_started = YES;
+    _running++;
+    int status = md_native_run(&cfg);
+    _running--;
+    close(out[1]);
+    close(devnull);
+    dispatch_semaphore_wait(drained, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+    free(args);
+    free(env);
+    return status;
+}
+
+- (void)runSelfTestWithLine:(void (^)(NSString *))line done:(void (^)(void))done {
+    _line = [line copy];
+    void (^finished)(void) = [done copy];
+    dispatch_async(_queue, ^{
+        NSURL *logURL = [[self supportDirectory] URLByAppendingPathComponent:@"NativeSelfTest.log"];
+        [@"" writeToURL:logURL atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        self->_logFile = [NSFileHandle fileHandleForWritingAtPath:logURL.path];
+        self->_began = NSDate.date.timeIntervalSince1970;
+        [self emitBuild];
+        [self emit:@"self-test started"];
+        if (![self jitAttached]) {
+            [self emit:@"self-test finished"];
+            [self->_logFile closeFile];
+            self->_logFile = nil;
+            dispatch_async(dispatch_get_main_queue(), finished);
+            return;
+        }
+        NSURL *root = [self preparedRoot];
+        if (root) {
+            NSDate *start = NSDate.date;
+            int status = [self run:@[@"/usr/bin/bash", @"/opt/metaldeck/m1-selftest.sh"] root:root x18Raw:NO];
+            [self emit:[NSString stringWithFormat:@"self-test script exited with status %d after %.1f s", status,
+                                                  -start.timeIntervalSinceNow]];
+            status = [self run:@[@"/opt/metaldeck/x18probe"] root:root x18Raw:YES];
+            [self emit:[NSString stringWithFormat:@"x18 probe exited with status %d", status]];
+            [self checkFaultSignals:root];
+        }
+        // Last, so a misbehaving register write cannot take the results above with it.
+        char probe[256];
+        pinguin_probe_tpidr(probe, sizeof(probe));
+        [self emit:@(probe)];
+        [self emit:@"self-test finished"];
+        [self->_logFile closeFile];
+        self->_logFile = nil;
+        dispatch_async(dispatch_get_main_queue(), finished);
+    });
+}
+
+// Faults must reach programs as Linux reports them, at the faulting instruction: FEX repairs its own from them.
+- (void)checkFaultSignals:(NSURL *)root {
+    int status = [self run:@[@"/opt/metaldeck/alignfault"] root:root x18Raw:NO];
+    [self emit:[NSString stringWithFormat:@"%@ fault signals: status %d", status ? @"FAIL" : @"PASS", status]];
+    // FEX's code run as it is: calls in and out, faults, signals, rewritten code (tests/guest/nativejit.c).
+    status = [self run:@[@"/opt/metaldeck/nativejit"] root:root x18Raw:NO];
+    [self emit:[NSString stringWithFormat:@"%@ FEX code run as it is: status %d", status ? @"FAIL" : @"PASS", status]];
+    char jit[400];
+    md_jit_report(jit, sizeof(jit));
+    if (jit[0]) [self emit:@(jit)];
+}
+
+// The PC (x86-64) root FEX looks libraries up in: Steam's Linux runtime, assembled from its manifest with cloned
+// files, which take no space (RuntimeRoot.c), and kept until Steam installs another version.
+- (BOOL)prepareFEXRoot:(NSURL *)root path:(NSString *)rootfs {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *runtime = @"/home/deck/.local/share/Steam/steamapps/common/SteamLinuxRuntime_4";
+    NSString *platform = nil;
+    for (NSString *name in [files contentsOfDirectoryAtPath:[root.path stringByAppendingString:runtime] error:nil])
+        if ([name hasPrefix:@"steamrt4_platform_"] &&
+            (!platform || [name compare:platform options:NSNumericSearch] == NSOrderedDescending))
+            platform = name;
+    if (!platform) {
+        [self emit:@"FAIL x86 root: Steam's Linux runtime is not installed (it comes with the first PC game)"];
+        return NO;
+    }
+    [self emit:[NSString stringWithFormat:@"x86 libraries from %@", platform]];
+    NSString *dir = [root.path stringByAppendingString:rootfs];
+    NSString *stamp = [dir stringByAppendingPathComponent:@".assembled"];
+    if ([[NSString stringWithContentsOfFile:stamp encoding:NSUTF8StringEncoding error:NULL] isEqualToString:platform]) {
+        [self emit:@"x86 root: already assembled"];
+        return YES;
+    }
+    NSString *source = [root.path stringByAppendingFormat:@"%@/%@", runtime, platform];
+    // Built beside and renamed, so an interrupted run leaves no half root. Removing a link leaves its target.
+    NSString *fresh = [dir stringByAppendingString:@".new"];
+    [files removeItemAtPath:fresh error:nil];
+    [files removeItemAtPath:dir error:nil];
+    runtime_counts counts;
+    char error[2048];
+    NSDate *start = NSDate.date;
+    if (runtime_root_assemble(source.fileSystemRepresentation, fresh.fileSystemRepresentation, &counts, error,
+                              sizeof(error))) {
+        [self emit:[NSString stringWithFormat:@"FAIL x86 root: %s", error]];
+        return NO;
+    }
+    NSError *problem = nil;
+    if (![platform writeToFile:[fresh stringByAppendingPathComponent:@".assembled"] atomically:NO
+                      encoding:NSUTF8StringEncoding error:&problem] ||
+        ![files moveItemAtPath:fresh toPath:dir error:&problem]) {
+        [self emit:[NSString stringWithFormat:@"FAIL x86 root: %@", problem.localizedDescription]];
+        return NO;
+    }
+    [self emit:[NSString stringWithFormat:@"x86 root: assembled %u files (%u copied, the rest cloned), %u links, "
+                                          @"%u directories in %.1f s", counts.files, counts.copied, counts.links,
+                                          counts.directories, -start.timeIntervalSinceNow]];
+    return YES;
+}
+
+// Finds an installed Steam Unity game and returns its unmodified stock .x86_64 binary guest path, or nil if none.
+- (NSString *)prepareUnityGame:(NSURL *)root {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *common = @"/home/deck/.local/share/Steam/steamapps/common";
+    for (NSString *folder in [files contentsOfDirectoryAtPath:[root.path stringByAppendingString:common] error:nil]) {
+        NSString *game = [root.path stringByAppendingFormat:@"%@/%@", common, folder];
+        NSArray<NSString *> *entries = [files contentsOfDirectoryAtPath:game error:nil];
+        if (![entries containsObject:@"UnityPlayer.so"]) continue;
+        for (NSString *entry in entries)
+            if ([entry hasSuffix:@".x86_64"] &&
+                [entries containsObject:[entry.stringByDeletingPathExtension stringByAppendingString:@"_Data"]]) {
+                [self emit:[NSString stringWithFormat:@"Unity game found (stock binary, no shims): %@/%@", folder, entry]];
+                return [NSString stringWithFormat:@"%@/%@/%@", common, folder, entry];
+            }
+    }
+    return nil;
+}
+
+// Runs one program under FEX and reports PASS when it ends with the expected wait status within `limit` seconds. Returns
+// NO when it had to be killed: that kills FEXServer too, so it has to be started again.
+- (BOOL)runFEX:(NSString *)name argv:(NSArray<NSString *> *)argv status:(int)expected root:(NSURL *)root
+           env:(NSArray<NSString *> *)env limit:(int)limit {
+    [self emit:[NSString stringWithFormat:@"FEX test %@ started", name]];
+    __block BOOL killed = NO;
+    dispatch_block_t watchdog = dispatch_block_create(0, ^{
+        killed = YES;
+        [self emit:[NSString stringWithFormat:@"FAIL FEX test: still running after %d s, killing it", limit]];
+        md_native_kill_all();
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, limit * NSEC_PER_SEC),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), watchdog);
+    NSDate *start = NSDate.date;
+    int status = [self run:argv root:root x18Raw:NO extraEnv:env];
+    dispatch_block_cancel(watchdog);
+    [self emit:[NSString stringWithFormat:@"%@ FEX test %@: status %d (expected %d) after %.1f s",
+                                          status == expected ? @"PASS" : @"FAIL", name, status, expected,
+                                          -start.timeIntervalSinceNow]];
+    return !killed;
+}
+
+// Lists the GPUs the guest's Vulkan offers and has the first one fill a buffer (selftest/vkprobe.c).
+- (void)runVulkanTestWithLine:(void (^)(NSString *))line done:(void (^)(void))done {
+    _line = [line copy];
+    void (^finished)(void) = [done copy];
+    dispatch_async(_queue, ^{
+        NSURL *logURL = [[self supportDirectory] URLByAppendingPathComponent:@"NativeVulkanTest.log"];
+        [@"" writeToURL:logURL atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        self->_logFile = [NSFileHandle fileHandleForWritingAtPath:logURL.path];
+        self->_began = NSDate.date.timeIntervalSince1970;
+        [self emitBuild];
+        [self emit:@"Vulkan test started"];
+        NSURL *root = [self jitAttached] ? [self preparedRoot] : nil;
+        if (root && [self registerHostGraphics]) {
+            // The engine reads these from the app's own environment, once per launch.
+            setenv("MD_NATIVE_LOG_EXITS", "1", 1);
+            setenv("MD_NATIVE_TRACE_ERRORS", "1", 1);
+            dispatch_block_t watchdog = dispatch_block_create(0, ^{
+                [self emit:@"FAIL Vulkan: still running after 45 s, killing it"];
+                [self dumpState];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+                               dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ md_native_kill_all(); });
+            });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC),
+                           dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), watchdog);
+            int status = [self run:@[@"/opt/metaldeck/vk/vkprobe"] root:root x18Raw:NO
+                          extraEnv:@[@"LD_LIBRARY_PATH=/opt/metaldeck/vk"]];
+            dispatch_block_cancel(watchdog);
+            [self emit:[NSString stringWithFormat:@"%@ Vulkan: status %d", status ? @"FAIL" : @"PASS", status]];
+            [self checkX86Vulkan:root];
+        }
+        [self emit:@"Vulkan test finished"];
+        [self->_logFile closeFile];
+        self->_logFile = nil;
+        dispatch_async(dispatch_get_main_queue(), finished);
+    });
+}
+
+- (NSArray<NSString *> *)fexEnvironment {
+    return @[@"FEX_PORTABLE=1", @"FEX_SILENTLOG=0", @"FEX_OUTPUTLOG=stderr",
+             [@"FEX_ROOTFS=" stringByAppendingString:FEXRootPath],
+             // x86 keeps every store and load in order, and programs with threads rely on it. By default FEX keeps
+             // that order for plain moves only; these extend it to vector moves and to rep movs/stos, which programs'
+             // copies and other threads' reads rely on as well (Java's memory got corrupted at random without them).
+             // Correct before fast, for every program. (LD_LIBRARY_PATH stays last for fexGraphicsEnvironment.)
+             @"FEX_VECTORTSOENABLED=1", @"FEX_MEMCPYSETTSOENABLED=1",
+             // Blocks of at most 100 x86 instructions instead of 5000 (whole functions). A program that writes next
+             // to its own code (Java's compilers) makes FEX compile again what the write's page held: Minecraft made it
+             // write 3 MiB of new code a second, filling its code memory in 40 s and freezing the game while compiling.
+             // On the PC's Java test: 10x less code compiled again, 14% less throughput.
+             @"FEX_MAXINST=100", @"FEX_DISABLEL2CACHE=1",
+             [NSString stringWithFormat:@"LD_LIBRARY_PATH=%@/usr/lib", FEXDirectory]];
+}
+
+// FEX's host thunks use the ARM64 libraries. The x86 loader skips ARM64 files on its search path.
+- (NSArray<NSString *> *)fexGraphicsEnvironment:(BOOL)glx settings:(PinguinBenchSettings)settings {
+    NSMutableArray<NSString *> *env = [[self fexEnvironment] mutableCopy];
+    [env removeLastObject];
+    NSString *libraries = [NSString stringWithFormat:@"%@/usr/lib:/opt/metaldeck/vk", FEXDirectory];
+    if (glx) [env addObjectsFromArray:glx_environment(libraries, settings)];
+    else [env addObject:[@"LD_LIBRARY_PATH=" stringByAppendingString:libraries]];
+    [env addObjectsFromArray:@[
+        // An x86 program that dies says where (FEX's own ARM64 loader ignores this, with a message).
+        @"LD_PRELOAD=/opt/metaldeck/x86/crash.so",
+        glx ? @"FEX_THUNKCONFIG=/opt/metaldeck/x86/thunks-gl.json" : @"FEX_THUNKCONFIG=/opt/metaldeck/x86/thunks.json",
+        [NSString stringWithFormat:@"FEX_THUNKHOSTLIBS=%@/usr/lib/aarch64-linux-gnu/fex-emu/HostThunks", FEXDirectory],
+        [NSString stringWithFormat:@"FEX_THUNKGUESTLIBS=%@/usr/share/fex-emu/GuestThunks", FEXDirectory]]];
+    return env;
+}
+
+- (NSArray<NSString *> *)fexVulkanEnvironment {
+    return [self fexGraphicsEnvironment:NO settings:0];
+}
+
+// Sets up the folder Pinguin runs FEX from: the app's own FEX, FEXServer and thunk libraries (tools/fex/build-fex.sh),
+// so no x86 program needs Steam's FEX-Emu. Steam's FEX-2607 compiles an x86 jump to itself (`jmp $`, which Java writes
+// for a moment while it patches compiled code) into a host loop that never sees the rewrite, so Java threads hung at
+// random; the app's build exits through its lookup there, and fixes two smaller races. Its thunks are built from the
+// same source as Steam's (FEX-2607-76-g37265b1: the fork changed nothing in them).
+- (BOOL)fexInstalled:(NSURL *)root {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *ours = [root.path stringByAppendingString:FEXDirectory];
+    NSString *bin = [ours stringByAppendingString:@"/usr/bin"];
+    if (![files createDirectoryAtPath:bin withIntermediateDirectories:YES attributes:nil error:nil]) {
+        [self emit:@"FAIL FEX: could not create its folder"];
+        return NO;
+    }
+    for (NSString *program in @[@"FEX", @"FEXServer"]) {
+        NSString *from = [root.path stringByAppendingFormat:@"%@/%@", BundledFEXDirectory, program];
+        NSString *to = [bin stringByAppendingPathComponent:program];
+        [files removeItemAtPath:to error:nil];
+        NSError *error = nil;
+        if (![files copyItemAtPath:from toPath:to error:&error]) {
+            [self emit:[NSString stringWithFormat:@"FAIL FEX: could not place %@: %@", program, error.localizedDescription]];
+            return NO;
+        }
+    }
+    // Relative, so they resolve the same inside the root and out of it: from FEXDirectory's usr up to the root.
+    for (NSString *part in @[@"lib", @"share"]) {
+        NSString *link = [ours stringByAppendingFormat:@"/usr/%@", part];
+        NSString *target = [NSString stringWithFormat:@"../../../..%@/usr/%@", BundledFEXDirectory, part];
+        if ([[files destinationOfSymbolicLinkAtPath:link error:nil] isEqualToString:target]) continue;
+        [files removeItemAtPath:link error:nil];
+        if (![files createSymbolicLinkAtPath:link withDestinationPath:target error:nil]) {
+            [self emit:[NSString stringWithFormat:@"FAIL FEX: could not link %@", part]];
+            return NO;
+        }
+    }
+    return YES;
+}
+
+// Pinguin's own x86 root comes with the app (NativeExtras.tar): no download, nothing from Steam.
+- (BOOL)x86RootPresent:(NSURL *)root {
+    NSString *loader = [root.path stringByAppendingFormat:@"%@/lib64/ld-linux-x86-64.so.2", X86RootPath];
+    if ([NSFileManager.defaultManager fileExistsAtPath:loader]) return YES;
+    [self emit:@"FAIL x86 root: the app's x86 libraries are missing (tools/x86root/build-x86root.sh)"];
+    return NO;
+}
+
+// Where FEX's helper puts its socket; a stale one from an earlier run would be mistaken for a running helper.
+- (NSString *)clearFEXServer:(NSURL *)root {
+    NSString *server = [root.path stringByAppendingFormat:@"%@/usr/bin/fex-emu/Server", FEXDirectory];
+    [NSFileManager.defaultManager removeItemAtPath:server error:nil];
+    return [server stringByAppendingPathComponent:@"1000.FEXServer.Socket"];
+}
+
+// Starts the helper and waits for its socket.
+- (void)startFEXServer:(NSURL *)root env:(NSArray<NSString *> *)env group:(dispatch_group_t)group {
+    NSString *socket = [self clearFEXServer:root];
+    NSString *server = [FEXDirectory stringByAppendingString:@"/usr/bin/FEXServer"];
+    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [self run:@[server, @"-f", @"-p", @"86400"] root:root x18Raw:NO extraEnv:env];
+    });
+    NSDate *began = NSDate.date;
+    while (![NSFileManager.defaultManager fileExistsAtPath:socket] && -began.timeIntervalSinceNow < 60)
+        usleep(100 * 1000);
+    [self emit:[NSString stringWithFormat:@"FEXServer ready after %.1f s", -began.timeIntervalSinceNow]];
+}
+
+// The PC's own vulkaninfo, through FEX's Vulkan thunk: it must see the GPU, without a window.
+- (void)checkX86Vulkan:(NSURL *)root {
+    if (![self fexInstalled:root]) {
+        [self emit:@"x86 Vulkan not checked: FEX could not be set up"];
+        return;
+    }
+    if (![self prepareFEXRoot:root path:FEXRootPath]) return;
+    NSArray<NSString *> *env = [self fexVulkanEnvironment];
+    dispatch_group_t helper = dispatch_group_create();
+    [self startFEXServer:root env:env group:helper];
+    // Our own check first: it says how far it gets, which vulkaninfo, crashing, does not.
+    if (![self runFEX:@"x86 vkprobe"
+                 argv:@[[FEXDirectory stringByAppendingString:@"/usr/bin/FEX"], @"/opt/metaldeck/x86vkprobe"]
+               status:0 root:root env:env limit:45])
+        [self startFEXServer:root env:env group:helper];
+    [self runFEX:@"x86 vulkaninfo"
+            argv:@[[FEXDirectory stringByAppendingString:@"/usr/bin/FEX"],
+                   [FEXRootPath stringByAppendingString:@"/usr/bin/vulkaninfo"], @"--summary"]
+          status:0 root:root env:env limit:45];
+    // Ends by calling a function that is not there: the log must name the caller ("x86 crash" lines).
+    [self runFEX:@"x86 crash report (crashes on purpose)"
+            argv:@[[FEXDirectory stringByAppendingString:@"/usr/bin/FEX"], @"/opt/metaldeck/x86nullcall"]
+          status:139 root:root env:env limit:45];
+    md_native_kill_all();
+    dispatch_group_wait(helper, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+}
+
+// FEX connects to a helper, FEXServer, that it would start itself by forking without exec, which the layer cannot
+// do; the test starts the helper first and runs FEX once the helper's socket exists.
+- (void)runFEXTestWithLine:(void (^)(NSString *))line done:(void (^)(void))done {
+    _line = [line copy];
+    void (^finished)(void) = [done copy];
+    dispatch_async(_queue, ^{
+        NSURL *logURL = [[self supportDirectory] URLByAppendingPathComponent:@"NativeFEXTest.log"];
+        [@"" writeToURL:logURL atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        self->_logFile = [NSFileHandle fileHandleForWritingAtPath:logURL.path];
+        self->_began = NSDate.date.timeIntervalSince1970;
+        [self emitBuild];
+        [self emit:@"FEX test started"];
+        NSURL *root = [self jitAttached] ? [self preparedRoot] : nil;
+        NSString *bin = [FEXDirectory stringByAppendingString:@"/usr/bin"];
+        if (root && ![self fexInstalled:root]) {
+            [self emit:@"FAIL FEX test: FEX could not be set up"];
+            root = nil;
+        }
+        if (root) {
+            // The engine reads these from the app's own environment, once per launch.
+            setenv("MD_NATIVE_LOG_EXITS", "1", 1);
+            setenv("MD_NATIVE_TRACE_ERRORS", "1", 1);
+            [self checkFaultSignals:root];
+            char low[512];
+            pinguin_probe_low_memory(low, sizeof(low));
+            [self emit:@(low)];
+            NSString *rootfs = FEXRootPath;
+            BOOL libraries = [self prepareFEXRoot:root path:rootfs];
+            NSArray<NSString *> *env = [self fexEnvironment];
+            dispatch_group_t helper = dispatch_group_create();
+            // Also after a run that had to be killed, which takes the server with it.
+            void (^startServer)(void) = ^{ [self startFEXServer:root env:env group:helper]; };
+            startServer();
+            NSString *emulator = [bin stringByAppendingString:@"/FEX"];
+            BOOL alive = [self runFEX:@"1 (x86 without libraries)" argv:@[emulator, @"/opt/metaldeck/x86hello"]
+                               status:7 << 8 root:root env:env limit:120];
+            // The rest are the runtime's own programs, or ours using its libraries: {name, wait status, arguments}.
+            NSString *programs = [rootfs stringByAppendingString:@"/usr/bin/"];
+            NSString *shell = [programs stringByAppendingString:@"bash"];
+            NSArray<NSArray *> *runs = @[
+                @[@"2 (the PC's own uname)", @0, @[[programs stringByAppendingString:@"uname"], @"-sm"]],
+                @[@"3 (x86 with libraries and a thread)", @(7 << 8), @[@"/opt/metaldeck/x86dyn"]],
+                @[@"4 (the PC's bash)", @(7 << 8), @[shell, @"-c",
+                    @"echo \"x86 bash $BASH_VERSION on $MACHTYPE\"; [[ $MACHTYPE == x86_64* ]] && exit 7"]],
+                @[@"5 (a program started by the PC's bash)", @(7 << 8), @[shell, @"-c",
+                    @"m=$(uname -m); echo \"uname started by x86 bash says $m\"; [ \"$m\" = x86_64 ] && exit 7"]],
+                @[@"6 (the PC's OpenSSL, with its large libraries)", @0, @[[programs stringByAppendingString:@"openssl"], @"version"]],
+                @[@"7 (x86 asking for low memory, MAP_32BIT jit+smc)", @(7 << 8), @[@"/opt/metaldeck/x86map32"]],
+                @[@"7b (non-PIE x86-64 ET_EXEC at 0x400000)", @(7 << 8), @[@"/opt/metaldeck/x86nonpie"]],
+                @[@"7c (the PC's non-PIE Python)", @0, @[[programs stringByAppendingString:@"python3"], @"-c",
+                    @"import sys; print('x86 python', sys.version.split()[0], hex(id(sys)))"]],
+            ];
+            for (NSArray *one in runs) {
+                if (!libraries) break;
+                if (!alive) startServer();
+                alive = [self runFEX:one[0] argv:[@[emulator] arrayByAddingObjectsFromArray:one[2]]
+                              status:[one[1] intValue] root:root env:env limit:120];
+            }
+            NSString *game = libraries ? [self prepareUnityGame:root] : nil;
+            if (game) {
+                if (!alive) startServer();
+                // Without a display, the engine and its C# runtime still start. Still running after the time limit
+                // means it started: the game then waits in its menu. Activity every 10 s and two dumps of what each
+                // thread waits for tell a slow start from a stuck one: waiting longer told nothing more.
+                [self startStatsFollowing:nil];
+                __block BOOL running = YES;
+                for (NSNumber *after in @[@20, @40])
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, after.intValue * NSEC_PER_SEC),
+                                   dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                                       if (!running) return;
+                                       [self emit:[NSString stringWithFormat:@"dump at %@ s", after]];
+                                       [self dumpState];
+                                   });
+                [self runFEX:@"8 (stock Unity game without graphics or shims; stopped at the time limit if it runs)"
+                        argv:@[emulator, game, @"-batchmode", @"-nographics", @"-logFile", @"-"] status:0 root:root
+                         env:env limit:45];
+                running = NO;
+                if (self->_stats) { dispatch_source_cancel(self->_stats); self->_stats = nil; }
+            }
+            md_native_kill_all();
+            dispatch_group_wait(helper, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+        }
+        [self emit:@"FEX test finished"];
+        [self->_logFile closeFile];
+        self->_logFile = nil;
+        dispatch_async(dispatch_get_main_queue(), finished);
+    });
+}
+
+// Ends the session: every guest process gets SIGKILL until none runs (clients a session starts later are skipped).
+- (void)stopWithDone:(void (^)(void))done {
+    _generation++;
+    pinguin_gamepad_release();
+    md_native_set_x86_interp(NULL);
+    md_native_clear_exec_redirects();
+    md_jit_trace_compiler(false);
+    md_vk_set_pass_options(0, 0);
+    if (_stats) { dispatch_source_cancel(_stats); _stats = nil; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDate *start = NSDate.date;
+        // SIGQUIT first: Java answers it with every thread's stack in the log, which shows what a slow program does.
+        // Programs that do not handle it end on it.
+        if (self->_running > 0) {
+            md_native_signal_all(3);
+            for (int waited = 0; waited < 30 && self->_running > 0; waited++) usleep(100 * 1000);
+        }
+        while (self->_running > 0 && -start.timeIntervalSinceNow < 30) {
+            md_native_kill_all();
+            usleep(200 * 1000);
+        }
+        if (self->_running) {
+            [self emit:@"FAIL stop: guest processes still running after 30 s"];
+        } else {
+            NSMutableString *status = [NSMutableString stringWithFormat:@"session stopped after %.1f s", -start.timeIntervalSinceNow];
+            task_vm_info_data_t vm;
+            mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+            if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &count) == KERN_SUCCESS)
+                [status appendFormat:@", footprint %llu MiB, internal %llu MiB, compressed %llu MiB, Metal allocations %llu MiB",
+                                     vm.phys_footprint >> 20, vm.internal >> 20, vm.compressed >> 20,
+                                     (unsigned long long)(MTLCreateSystemDefaultDevice().currentAllocatedSize >> 20)];
+            [self emit:status];
+            md_native_memory_report();
+        }
+        self->_geometry = nil;
+        md_profile_set_pc_sampling(true);
+        dispatch_async(dispatch_get_main_queue(), done);
+    });
+}
+
+// Wraps a KosmicKrisp MTLHeap slice (VK_EXT_external_memory_metal) as a retained id<MTLTexture> matching
+// KosmicKrisp's kk_image_layout_init descriptor so Screen can present directly from the GPU without X11 readback.
+static void *make_metal_heap_texture(void *mtl_heap, uint64_t offset, uint32_t width, uint32_t height,
+                                     uint32_t vk_format, uint32_t vk_usage, uint32_t vk_flags) {
+    @autoreleasepool {
+        id<MTLHeap> heap = (__bridge id<MTLHeap>)mtl_heap;
+        if (!heap || !width || !height) return NULL;
+        MTLTextureDescriptor *desc = [MTLTextureDescriptor new];
+        desc.textureType = MTLTextureType2D;
+        desc.pixelFormat = vk_format == 50 ? MTLPixelFormatBGRA8Unorm_sRGB : MTLPixelFormatBGRA8Unorm;
+        desc.width = width;
+        desc.height = height;
+        desc.depth = 1;
+        desc.mipmapLevelCount = 1;
+        desc.sampleCount = 1;
+        desc.arrayLength = 1;
+        desc.allowGPUOptimizedContents = !(vk_usage & (1u << 19)) && !(vk_flags & 0x80u);
+        MTLTextureUsage usage = MTLTextureUsageUnknown;
+        if (vk_usage & 0x0au) usage |= MTLTextureUsageShaderWrite;
+        if (vk_usage & 0x8du) usage |= MTLTextureUsageShaderRead;
+        if (vk_usage & 0x32u) usage |= MTLTextureUsageRenderTarget;
+        if (vk_flags & 0x08u) usage |= MTLTextureUsagePixelFormatView;
+        desc.usage = usage;
+        desc.resourceOptions = heap.resourceOptions;
+        id<MTLTexture> tex = [heap newTextureWithDescriptor:desc offset:(NSUInteger)offset];
+        return tex ? (__bridge_retained void *)tex : NULL;
+    }
+}
+
+static void release_metal_heap_texture(void *mtl_texture) {
+    if (mtl_texture) CFRelease(mtl_texture);
+}
+
+// Serves the guest libEGL/libGLESv2 in /opt/metaldeck/gl with the bundled ANGLE, and the guest libvulkan in
+// /opt/metaldeck/vk with KosmicKrisp (Mesa's Vulkan 1.4 Metal 4 ICD). Returns NO without ANGLE.
+- (BOOL)registerHostGraphics {
+    static void *egl, *gles, *kosmickrisp;
+    static const md_native_hostcall *glTable;
+    static size_t glCount;
+    static BOOL vulkanRegistered;
+    md_native_set_fast_hostcall_timing(!(self.benchSettings & PinguinBenchLightCounters));
+    NSString *frameworks = NSBundle.mainBundle.privateFrameworksPath;
+    if (!egl || !gles) {
+        egl = dlopen([frameworks stringByAppendingPathComponent:@"EGL.framework/EGL"].fileSystemRepresentation, RTLD_NOW);
+        gles = dlopen([frameworks stringByAppendingPathComponent:@"GLESv2.framework/GLESv2"].fileSystemRepresentation,
+                      RTLD_NOW);
+        if (!egl || !gles) {
+            [self emit:[NSString stringWithFormat:@"FAIL gl: cannot open ANGLE (%s)", dlerror()]];
+            return NO;
+        }
+        glTable = md_gl_host_table(egl, gles, &glCount);
+        md_vk_set_metal_heap_bridge(make_metal_heap_texture, release_metal_heap_texture);
+    }
+    if (vulkanRegistered) return YES;
+    if (!kosmickrisp) {
+        kosmickrisp = dlopen(
+            [frameworks stringByAppendingPathComponent:@"vulkan_kosmickrisp.framework/vulkan_kosmickrisp"]
+                .fileSystemRepresentation,
+            RTLD_NOW);
+        if (!kosmickrisp)
+            [self emit:[NSString stringWithFormat:@"FAIL vulkan: cannot open KosmicKrisp (%s)", dlerror()]];
+    }
+    size_t count = glCount;
+    const md_native_hostcall *table = kosmickrisp ? md_vk_host_table(kosmickrisp, glTable, glCount, &count) : glTable;
+    md_native_set_hostcalls(table, count);
+    if (kosmickrisp) {
+        md_native_set_fast_hostcalls(md_vk_fast_hostcalls(), count);
+        [self emit:@"vulkan driver: kosmickrisp"];
+        vulkanRegistered = YES;
+    }
+    return YES;
+}
+
+// NativeSession.log becomes NativeSession.1.log, and so on up to .3.
+- (void)keepEarlierLogs:(NSURL *)log {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *base = log.URLByDeletingPathExtension;
+    for (int i = 3; i >= 1; i--) {
+        NSURL *to = [base URLByAppendingPathExtension:[NSString stringWithFormat:@"%d.log", i]];
+        NSURL *from = i == 1 ? log : [base URLByAppendingPathExtension:[NSString stringWithFormat:@"%d.log", i - 1]];
+        if (![files fileExistsAtPath:from.path]) continue;
+        [files removeItemAtURL:to error:NULL];
+        [files moveItemAtURL:from toURL:to error:NULL];
+    }
+}
+
+// Starts the X server, connects the display, then runs each client in order (DISPLAY=:0 plus `env`).
+- (void)startX11Clients:(NSArray<NSArray<NSString *> *> *)clients env:(NSArray<NSString *> *)env gl:(BOOL)gl
+                   line:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    [self startX11Clients:clients together:NO env:env gl:gl prepare:nil line:line attach:attach];
+}
+
+// Every session has a window manager first, as a Linux desktop does: without one X gives the keyboard to no window,
+// and programs that wait for it (LWJGL, SDL) believe they are in the background (Minecraft opened its pause menu by
+// itself). matchbox shows each window full screen; a session may start its own as the first client. The clients
+// begin 1.5 s later. `together`: the first client starts alone, the others 1.5 s after it and side by side; otherwise
+// each client runs after the previous one exits. `prepare`, if any, gets the root first and may refuse.
+- (void)startX11Clients:(NSArray<NSArray<NSString *> *> *)clients together:(BOOL)together env:(NSArray<NSString *> *)env
+                     gl:(BOOL)gl prepare:(BOOL (^)(NSURL *root))prepare line:(void (^)(NSString *))line
+                 attach:(void (^)(int))attach {
+    [self startX11Clients:clients together:together env:env gl:gl prepare:prepare line:line attach:attach clientExit:nil];
+}
+
+- (void)startX11Clients:(NSArray<NSArray<NSString *> *> *)clients together:(BOOL)together env:(NSArray<NSString *> *)env
+                     gl:(BOOL)gl prepare:(BOOL (^)(NSURL *root))prepare line:(void (^)(NSString *))line
+                 attach:(void (^)(int))attach clientExit:(void (^)(int))clientExit {
+    _line = [line copy];
+    unsigned session = _generation;  // a stop bumps it: this session then starts nothing more
+    pinguin_audio_start();
+    pinguin_gamepad_start();
+    dispatch_async(_queue, ^{
+        NSURL *logURL = [[self supportDirectory] URLByAppendingPathComponent:@"NativeSession.log"];
+        [self keepEarlierLogs:logURL];
+        [@"" writeToURL:logURL atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        self->_logFile = [NSFileHandle fileHandleForWritingAtPath:logURL.path];
+        self->_began = NSDate.date.timeIntervalSince1970;
+        [self emitBuild];
+        NSURL *root = [self jitAttached] ? [self preparedRoot] : nil;
+        if (!root || (gl && ![self registerHostGraphics]) || (prepare && !prepare(root))) return;
+        [self writeResolver:root];
+        if (self->_generation != session) return;  // stopped while the root was being prepared
+        for (NSString *stale in @[@"tmp/screen", @"tmp/.X0-lock", @"tmp/.X11-unix/X0"])
+            [NSFileManager.defaultManager removeItemAtPath:[root.path stringByAppendingPathComponent:stale] error:NULL];
+        [NSFileManager.defaultManager createDirectoryAtPath:[root.path stringByAppendingPathComponent:@"tmp/.X11-unix"]
+                                withIntermediateDirectories:YES attributes:nil error:NULL];
+        [self emit:@"starting the X server"];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            if (self->_generation != session) return;  // stopped while the root was being prepared
+            int status = [self run:@[@"/opt/metaldeck/Xtigervnc", @":0", @"-geometry", self->_geometry ?: screen_geometry(), @"-depth", @"24",
+                                     @"-fp", @"built-ins", @"-SecurityTypes", @"None", @"-rfbport", @"-1",
+                                     @"-rfbunixpath", @"/tmp/screen", @"-nolisten", @"tcp", @"-AlwaysShared",
+                                     @"-nocursor", @"-desktop", @"Pinguin"]
+                              root:root x18Raw:NO extraEnv:@[]];
+            [self emit:[NSString stringWithFormat:@"X server exited with status %d", status]];
+        });
+        int fd = -1;
+        for (int attempt = 0; attempt < 600 && fd < 0; attempt++) {
+            fd = md_native_connect_unix("/tmp/screen");
+            if (fd < 0) usleep(100 * 1000);
+        }
+        if (fd < 0) { [self emit:@"FAIL display: the X server did not open its RFB socket"]; return; }
+        int yes = 1;
+        setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
+        [self emit:@"display connected"];
+        int x11 = -1;
+        for (int attempt = 0; attempt < 600 && x11 < 0; attempt++) {
+            x11 = md_native_connect_unix("/tmp/.X11-unix/X0");
+            if (x11 < 0) usleep(100 * 1000);
+        }
+        if (x11 >= 0) close(x11);
+        // Keyboard and mouse input by XTEST, for a controller standing in for them (Gamepad.m).
+        if (x11 >= 0) {
+            if (md_native_x11_input_open("/tmp/.X11-unix/X0") != 0)
+                [self emit:@"controller as keyboard and mouse: the X server did not answer"];
+            else
+                pinguin_gamepad_session_opened();
+        }
+        if (self->_generation != session) { close(fd); return; }
+        dispatch_async(dispatch_get_main_queue(), ^{ attach(fd); });
+        // Sound through ALSA to the app (asound.conf), and the virtual controller where SDL looks without udev.
+        NSArray<NSString *> *clientEnv = [@[@"DISPLAY=:0", @"ALSA_CONFIG_PATH=/opt/metaldeck/x86/asound.conf",
+                                            @"SDL_AUDIODRIVER=alsa", @"SDL_JOYSTICK_DEVICE=/dev/input/event0",
+                                            @"SDL_JOYSTICK_DISABLE_UDEV=1"] arrayByAddingObjectsFromArray:env];
+        unsigned generation = session;
+        int (^runClient)(NSArray<NSString *> *) = ^int(NSArray<NSString *> *client) {
+            if (self->_generation != generation) return -1;  // stopped before this client started
+            // Steam's client exits with 42 to be started again (after its updater installed files), which Valve's
+            // steam.sh launcher does; the session starts the client directly, so it restarts it here.
+            for (int restarts = 0;; restarts++) {
+                [self emit:[@"running " stringByAppendingString:[client componentsJoinedByString:@" "]]];
+                int status = [self run:client root:root x18Raw:NO extraEnv:clientEnv];
+                [self emit:[NSString stringWithFormat:@"%@ exited with status %d", client.firstObject.lastPathComponent,
+                                                      status]];
+                if (!WIFEXITED(status) || WEXITSTATUS(status) != 42 || restarts == 5 || self->_generation != generation)
+                    return status;
+            }
+        };
+        NSArray<NSString *> *manager = @[@"/usr/bin/matchbox-window-manager", @"-use_titlebar", @"no"];
+        NSArray<NSArray<NSString *> *> *programs = [clients copy];
+        if (programs.count && [programs.firstObject.firstObject hasSuffix:@"/matchbox-window-manager"]) {
+            manager = programs.firstObject;
+            programs = [programs subarrayWithRange:NSMakeRange(1, programs.count - 1)];
+        }
+        dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+        dispatch_async(queue, ^{ runClient(manager); });
+        int64_t second = NSEC_PER_SEC;
+        if (together) {
+            for (NSUInteger i = 0; i < programs.count; i++) {
+                NSArray<NSString *> *client = programs[i];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, i ? 3 * second : 3 * second / 2), queue, ^{
+                    int status = runClient(client);
+                    if (clientExit && programs.count == 1) clientExit(status);
+                });
+            }
+            return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * second / 2), queue, ^{
+            for (NSArray<NSString *> *client in programs) runClient(client);
+        });
+    });
+}
+
+- (BOOL)hasRunningGuests { return _running > 0; }
+
+- (void)startMinesWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    [self startX11Clients:@[@[@"/opt/metaldeck/xdemineur", @"-geometry", @"24x14+135+50", @"-m", @"45"]] env:@[]
+                       gl:NO line:line attach:attach];
+}
+
+- (void)startDesktopWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    // matchbox shows one window at a time, full screen; its title bar menu switches between them.
+    [self startX11Clients:@[@[@"/usr/bin/matchbox-window-manager", @"-use_titlebar", @"yes"],
+                            @[@"/usr/bin/xsetroot", @"-solid", @"#24303c"],
+                            @[@"/opt/metaldeck/xdemineur", @"-m", @"45"],
+                            @[@"/opt/metaldeck/es2gears_x11"],
+                            @[@"/usr/bin/xmessage", @"-center", @"Pinguin desktop: switch windows from the title bar."]]
+                 together:YES env:@[@"LD_LIBRARY_PATH=/opt/metaldeck/gl"] gl:YES prepare:nil line:line attach:attach];
+}
+
+// The guest resolves names with the servers iOS uses now (Wi-Fi, cellular or a VPN), public ones as a fallback.
+- (void)writeResolver:(NSURL *)root {
+    NSMutableString *text = [NSMutableString stringWithString:@"# written by Pinguin from the iOS resolver\n"];
+    struct __res_state state;
+    if (res_ninit(&state) == 0) {
+        union res_sockaddr_union servers[8];
+        int n = res_getservers(&state, servers, 8);
+        for (int i = 0; i < n; i++) {
+            char address[INET6_ADDRSTRLEN] = "";
+            if (servers[i].sin.sin_family == AF_INET) inet_ntop(AF_INET, &servers[i].sin.sin_addr, address, sizeof(address));
+            else if (servers[i].sin6.sin6_family == AF_INET6)
+                inet_ntop(AF_INET6, &servers[i].sin6.sin6_addr, address, sizeof(address));
+            if (*address) [text appendFormat:@"nameserver %s\n", address];
+        }
+        res_ndestroy(&state);
+    }
+    [text appendString:@"nameserver 1.1.1.1\nnameserver 8.8.8.8\n"];
+    [text writeToURL:[root URLByAppendingPathComponent:@"etc/resolv.conf"] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
+
+- (NSURL *)steamDirectory:(NSURL *)root {
+    return [root URLByAppendingPathComponent:@"home/deck/.local/share/Steam" isDirectory:YES];
+}
+
+- (void)installSteamWithLine:(void (^)(NSString *))line done:(void (^)(NSString *))done {
+    _line = [line copy];
+    dispatch_async(_queue, ^{
+        NSURL *logURL = [[self supportDirectory] URLByAppendingPathComponent:@"SteamInstall.log"];
+        [@"" writeToURL:logURL atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        self->_logFile = [NSFileHandle fileHandleForWritingAtPath:logURL.path];
+        self->_began = NSDate.date.timeIntervalSince1970;
+        [self emitBuild];
+        NSURL *root = [self preparedRoot];
+        if (!root) { dispatch_async(dispatch_get_main_queue(), ^{ done(@"no Linux root"); }); return; }
+        NSURL *steam = [self steamDirectory:root];
+        [NSFileManager.defaultManager createDirectoryAtURL:steam withIntermediateDirectories:YES attributes:nil error:NULL];
+        // Steam's scripts reach the install through ~/.steam.
+        NSString *dot = [root.path stringByAppendingPathComponent:@"home/deck/.steam"];
+        [NSFileManager.defaultManager createDirectoryAtPath:dot withIntermediateDirectories:YES attributes:nil error:NULL];
+        for (NSString *name in @[@"steam", @"root"])
+            [NSFileManager.defaultManager createSymbolicLinkAtPath:[dot stringByAppendingPathComponent:name]
+                                               withDestinationPath:@"/home/deck/.local/share/Steam" error:NULL];
+        SteamInstaller *installer = [[SteamInstaller alloc] initWithSteamDirectory:steam];
+        dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+        __block NSString *error = nil;
+        [installer installWithLine:^(NSString *text) { [self emit:text]; } done:^(NSString *e) {
+            error = e;
+            dispatch_semaphore_signal(finished);
+        }];
+        dispatch_semaphore_wait(finished, DISPATCH_TIME_FOREVER);
+        [self emit:error ? [@"FAIL steam install: " stringByAppendingString:error] : @"steam install finished"];
+        dispatch_async(dispatch_get_main_queue(), ^{ done(error); });
+    });
+}
+
+- (BOOL)steamInstalled {
+    NSURL *root = [[self supportDirectory] URLByAppendingPathComponent:@"NativeRoot" isDirectory:YES];
+    return [[[SteamInstaller alloc] initWithSteamDirectory:[self steamDirectory:root]] installedVersion] != nil;
+}
+
+// Every 10 s: the app's memory footprint (iOS ends apps over it without a log) and translator activity.
+// Every 10 s: how busy the guest is (syscalls and translated blocks per second, so a still screen is not mistaken
+// for a hang), the app's memory footprint (iOS ends apps over it without a log) and translator resets. With a
+// `follow` file (Steam's bootstrap_log.txt), its new lines are copied into the log as they appear.
+- (void)startStatsFollowing:(NSString *)follow {
+    BOOL drawCounters = !(self.benchSettings & PinguinBenchLightCounters);
+    if (_stats) return;
+    __block uint64_t last_syscalls = md_stats.syscall_exits, last_blocks = md_stats.blocks_translated;
+    __block uint64_t last_pages = md_stats.pages_invalidated, last_dropped = md_stats.blocks_invalidated;
+    __block uint64_t last_translate = md_stats.translate_ns, last_cpu = 0, last_lookups = md_stats.lookup_exits;
+    __block uint64_t last_wait = md_stats.lock_wait_ns, last_emit = md_stats.emit_ns, last_watch = md_stats.watch_ns;
+    __block uint64_t last_faults = md_stats.write_faults, last_fault_ns = md_stats.write_fault_ns;
+    __block uint64_t last_remade = md_stats.remade;
+    __block uint64_t last_ic_lines = md_stats.ic_lines, last_ic_blocks = md_stats.ic_blocks;
+    __block uint64_t last_smc = md_stats.smc_faults, last_smc_near = md_stats.smc_neighbour_faults;
+    __block BOOL dumped = NO;
+    struct rusage first;
+    if (!getrusage(RUSAGE_SELF, &first))
+        last_cpu = ((uint64_t)first.ru_utime.tv_sec + (uint64_t)first.ru_stime.tv_sec) * 1000000000u +
+                   ((uint64_t)first.ru_utime.tv_usec + (uint64_t)first.ru_stime.tv_usec) * 1000u;
+    __block unsigned long long followed = 0;
+    __block BOOL started = NO;
+    _stats = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_timer(_stats, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), 2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
+    __block unsigned tick = 0;
+    dispatch_source_set_event_handler(_stats, ^{
+        if (follow) {
+            NSFileHandle *file = [NSFileHandle fileHandleForReadingAtPath:follow];
+            unsigned long long size = [file seekToEndOfFile];
+            if (!started) { followed = size; started = YES; }  // only what this run writes
+            if (size < followed) followed = 0;                  // the file was started over
+            if (size > followed) {
+                [file seekToFileOffset:followed];
+                NSData *data = [file readDataOfLength:(NSUInteger)MIN(size - followed, 64 * 1024)];
+                followed += data.length;
+                NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+                for (NSString *entry in [text componentsSeparatedByString:@"\n"])
+                    if (entry.length && ![entry containsString:@"Set percent complete"])
+                        [self emit:[@"steam: " stringByAppendingString:entry]];
+            }
+            [file closeFile];
+        }
+        if (++tick % 5) return;
+        if (tick % 30 == 0) md_native_memory_report();  // every minute
+        task_vm_info_data_t info;
+        mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+        long long footprint = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS ?
+            (long long)info.phys_footprint : -1;
+        uint64_t syscalls = md_stats.syscall_exits, blocks = md_stats.blocks_translated;
+        uint64_t pages = md_stats.pages_invalidated, dropped = md_stats.blocks_invalidated;
+        // CPU time of the whole app (all cores) against the time spent translating: whether the translator or
+        // the translated code itself is what keeps the phone busy.
+        uint64_t translate = md_stats.translate_ns, cpu = last_cpu;
+        struct rusage use;
+        if (!getrusage(RUSAGE_SELF, &use))
+            cpu = ((uint64_t)use.ru_utime.tv_sec + (uint64_t)use.ru_stime.tv_sec) * 1000000000u +
+                  ((uint64_t)use.ru_utime.tv_usec + (uint64_t)use.ru_stime.tv_usec) * 1000u;
+        // The first time a session that has run a while goes quiet, say what every thread is waiting in: a game that
+        // waits while it loads is waiting for something it may never get.
+        if (!dumped && (cpu - last_cpu) / 100000000u < 30 && self->_began &&
+            NSDate.date.timeIntervalSince1970 - self->_began > 30) {
+            dumped = YES;
+            [self emit:@"quiet: dumping what the threads are waiting in"];
+            md_native_dump();
+        }
+        // Lookups are indirect branches and returns that missed the 4096-entry table and left translated code.
+        uint64_t lookups = md_stats.lookup_exits;
+        [self emit:[NSString stringWithFormat:@"cpu: %llu%% of a core, translating %llu%% of a core; "
+                                              @"%llu dispatcher lookups/s",
+                                              (cpu - last_cpu) / 100000000u, (translate - last_translate) / 100000000u,
+                                              (lookups - last_lookups) / 10]];
+        // The translation cache: how full it is, the chains made through records because their target was out of a
+        // direct branch's reach, and how long reserving it took (the debugger prepares its pages then).
+        // Of the blocks translated, those whose loop check borrows a register they overwrite (cheaper), and the
+        // guest addresses made with adrp from the translation (near) or with a mov sequence (far).
+        [self emit:[NSString stringWithFormat:@"cache: %llu MB used, %llu far chains, reserved in %llu ms; "
+                                              @"%llu of %llu blocks with a fast check entry; addresses %llu near, "
+                                              @"%llu far",
+                                              (uint64_t)md_cache_used() >> 20, md_stats.far_chains,
+                                              md_stats.cache_init_ms, md_stats.fast_checks,
+                                              md_stats.blocks_translated, md_stats.near_addresses,
+                                              md_stats.far_addresses]];
+        // Where translation time goes: waiting for the translator's lock, translating while holding it, and of
+        // that, write-protecting the source pages. A busy lock is what translating in parallel would help.
+        uint64_t wait = md_stats.lock_wait_ns, emit = md_stats.emit_ns, watch = md_stats.watch_ns;
+        [self emit:[NSString stringWithFormat:@"translator: lock wait %llu%%, translating %llu%% (watching pages "
+                                              @"%llu%%) of a core",
+                                              (wait - last_wait) / 100000000u, (emit - last_emit) / 100000000u,
+                                              (watch - last_watch) / 100000000u]];
+        last_wait = wait;
+        last_emit = emit;
+        last_watch = watch;
+        last_lookups = lookups;
+        last_cpu = cpu;
+        last_translate = translate;
+        // Invalidations are guest writes to (or unmaps of) pages that hold translated code: each one discards
+        // those translations, which are made again when the code runs.
+        // What iOS still gives: free address space (an app without the increased memory limit gets far less: on
+        // an iPad, 6 GiB above iOS's guard against 64 on an iPhone) and memory before it ends the app.
+        uint64_t va_free, va_largest, left = md_host_memory_available();
+        md_host_va_free(&va_free, &va_largest);
+        [self emit:[NSString stringWithFormat:@"busy: %llu syscalls/s, %llu new blocks/s, %llu code pages/s "
+                                              @"invalidated (%llu blocks/s); footprint %lld MB, cache resets %llu "
+                                              @"(%llu full, %llu map); address space free %llu MiB (largest %llu), "
+                                              @"memory left %@",
+                                              (syscalls - last_syscalls) / 10, (blocks - last_blocks) / 10,
+                                              (pages - last_pages) / 10, (dropped - last_dropped) / 10,
+                                              footprint >> 20, md_stats.resets, md_stats.resets_space,
+                                              md_stats.resets_map, va_free >> 20, va_largest >> 20,
+                                              left == UINT64_MAX ? @"unlimited"
+                                                                 : [NSString stringWithFormat:@"%llu MB", left >> 20]]];
+        // When the last reset came, on the log's clock, and how long the threads stood still for it (each reset
+        // then translates everything again: a likely freeze).
+        if (md_stats.resets) {
+            struct timespec mono;
+            clock_gettime(CLOCK_MONOTONIC, &mono);
+            double ago = ((double)mono.tv_sec * 1000 + mono.tv_nsec / 1e6 - (double)md_stats.reset_at_ms) / 1000;
+            [self emit:[NSString stringWithFormat:@"last cache reset at %.1f s, threads held %.1f ms",
+                                                  NSDate.date.timeIntervalSince1970 - self->_began - ago,
+                                                  md_stats.reset_wait_us / 1000.0]];
+        }
+        // Where guest threads waited in host functions (Vulkan on MoltenVK): a pipeline compiled on first use, or a
+        // long wait for the GPU, holds up the frame.
+        char calls[400];
+        md_native_hostcall_report(calls, sizeof(calls), md_vk_host_call_name);
+        if (calls[0]) [self emit:[@"host calls, 10 s: " stringByAppendingString:@(calls)]];
+        // What the frames ask of the GPU besides pixels: submits, passes and what those load and store, barriers.
+        char vk[1536];
+        if (drawCounters && calls[0]) {
+            md_vk_call_report(vk, sizeof(vk), 10);
+            if (vk[0]) [self emit:@(vk)];
+            md_vk_store_report(vk, sizeof(vk), 10);
+            if (vk[0]) [self emit:@(vk)];
+            while (md_vk_pass_trace_line(vk, sizeof(vk))) [self emit:@(vk)];
+        }
+        char jit[400];
+        md_jit_report(jit, sizeof(jit));
+        if (jit[0]) [self emit:@(jit)];
+        md_jit_compiler_report(jit, sizeof(jit));
+        if (jit[0]) [self emit:@(jit)];
+        uint64_t faults = md_stats.write_faults, fault_ns = md_stats.write_fault_ns, remade = md_stats.remade;
+        uint64_t ic_lines = md_stats.ic_lines, ic_blocks = md_stats.ic_blocks;
+        [self emit:[NSString stringWithFormat:@"churn: %llu write faults/s (%llu%% of a core in their handling), "
+                                              @"%llu blocks/s translated again unchanged; %llu code lines/s cleaned "
+                                              @"(ic ivau), %llu blocks/s retired by them",
+                                              (faults - last_faults) / 10, (fault_ns - last_fault_ns) / 100000000u,
+                                              (remade - last_remade) / 10, (ic_lines - last_ic_lines) / 10,
+                                              (ic_blocks - last_ic_blocks) / 10]];
+        last_ic_lines = ic_lines;
+        last_ic_blocks = ic_blocks;
+        // FEX's own view of code changes: writes to x86 code it protected, and writes next to it on the same host
+        // page that it is told about as writes to that code (it drops and compiles that code again).
+        uint64_t smc = md_stats.smc_faults, smc_near = md_stats.smc_neighbour_faults;
+        [self emit:[NSString stringWithFormat:@"x86 code writes: %llu/s to protected code, %llu/s next to it",
+                                              (smc - last_smc) / 10, (smc_near - last_smc_near) / 10]];
+        last_smc = smc;
+        last_smc_near = smc_near;
+        // Which guest threads used the processor, by the name the program gave them.
+        md_native_thread_report();
+        last_faults = faults;
+        last_fault_ns = fault_ns;
+        last_remade = remade;
+        last_syscalls = syscalls;
+        last_blocks = blocks;
+        last_pages = pages;
+        last_dropped = dropped;
+    });
+    dispatch_resume(_stats);
+}
+
+// Steam's launch script links ~/.steam/sdk* to the matching folders; this session starts the client directly, so
+// game launches found no ~/.steam/sdkarm64/steam-launch-wrapper and exited with "command not found".
+- (void)linkSteamSDKs:(NSString *)root {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *dot = [root stringByAppendingPathComponent:@"home/deck/.steam"];
+    [files createDirectoryAtPath:dot withIntermediateDirectories:YES attributes:nil error:nil];
+    NSDictionary *links = @{@"sdkarm64" : @"linuxarm64", @"sdk64" : @"linux64", @"sdk32" : @"linux32"};
+    for (NSString *name in links) {
+        NSString *folder = links[name];
+        BOOL isDirectory = NO;
+        NSString *inRoot = [NSString stringWithFormat:@"%@/home/deck/.local/share/Steam/%@", root, folder];
+        if (![files fileExistsAtPath:inRoot isDirectory:&isDirectory] || !isDirectory) continue;
+        NSString *link = [dot stringByAppendingPathComponent:name];
+        if ([files attributesOfItemAtPath:link error:nil]) continue;
+        [files createSymbolicLinkAtPath:link
+                    withDestinationPath:[@"/home/deck/.local/share/Steam/" stringByAppendingString:folder]
+                                  error:nil];
+    }
+}
+
+- (void)startSteamWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    // Process exits with their program names: the client restarts helpers that fail.
+    setenv("MD_NATIVE_LOG_EXITS", "1", 1);
+    _geometry = self.steamGeometry ?: @"1280x800";  // the Steam Deck's screen, which this client build targets
+    NSString *steam = @"/home/deck/.local/share/Steam";
+    NSURL *root = [[self supportDirectory] URLByAppendingPathComponent:@"NativeRoot" isDirectory:YES];
+    PinguinBenchSettings settings = self.defaultGLXSettings;
+    BOOL useMesa = (settings & PinguinBenchMesa) != 0;
+    [self linkSteamSDKs:root.path];
+    [self startStatsFollowing:[root.path stringByAppendingPathComponent:@"home/deck/.local/share/Steam/logs/bootstrap_log.txt"]];
+    [self startX11Clients:@[@[[steam stringByAppendingString:@"/steamrtarm64/steam"], @"-no-cef-sandbox",
+                              @"-cef-ozone-platform=x11", @"-cef-disable-gpu"]]
+                 together:NO
+                      env:@[@"PATH=/opt/metaldeck/steam-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                            @"STEAM_RUNTIME=1", @"STEAM_STEAMRT_RECURSION_GUARD=1",
+                            // Chromium in one process: every guest process shares the app's address space, and each
+                            // renderer reserves about 8 GiB (V8), which failed with 50 GiB mapped and looped on crashes.
+                            // V8 keeps its JIT: --jitless (build 30) took the sign-in window from 2 min 42 s
+                            // to 4 min 46 s after Steam started.
+                            @"MD_WEBHELPER_FLAGS=--single-process --renderer-process-limit=1 --disable-smooth-scrolling --disable-background-networking --disable-component-update --disable-features=MediaRouter,OptimizationHints,Translate",
+                            // glibc gives each thread its own 64 MiB malloc arena reservation; with Steam's hundreds
+                            // of threads that is gigabytes of the 64 GiB the app can map. Two arenas are enough.
+                            @"MALLOC_ARENA_MAX=2",
+                            useMesa ? @"MD_PINGUIN_MESA=1" : @"MD_PINGUIN_MESA=0",
+                            PinguinLowInputLag() ? @"MD_PINGUIN_LOW_INPUT_LAG=1" : @"MD_PINGUIN_LOW_INPUT_LAG=0",
+                            [NSString stringWithFormat:@"LD_LIBRARY_PATH=%@/steamrtarm64:%@/steamrtarm64/panorama", steam, steam]]
+                       gl:YES
+                  prepare:^BOOL(NSURL *prepared) {
+                      [self linkSteamSDKs:prepared.path];
+                      if (![self checkGLXSettings:settings root:prepared]) return NO;
+                      if (![self fexInstalled:prepared]) {
+                          [self emit:@"Steam x86: FEX could not be set up (ARM64 only)"];
+                          return YES;
+                      }
+                      NSString *runtimeDir = [prepared.path stringByAppendingString:
+                                              @"/home/deck/.local/share/Steam/steamapps/common/SteamLinuxRuntime_4"];
+                      BOOL hasSLR4 = NO;
+                      for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:runtimeDir error:nil])
+                          if ([name hasPrefix:@"steamrt4_platform_"]) { hasSLR4 = YES; break; }
+                      BOOL assembled = hasSLR4 && [self prepareFEXRoot:prepared path:FEXRootPath];
+                      NSArray<NSString *> *fexEnv = assembled ? [self fexEnvironment] : with_x86_root([self fexEnvironment]);
+                      if (!assembled)
+                          [self emit:@"Steam x86 root: SteamLinuxRuntime_4 not installed yet; using bundled x86root"];
+                      [self startFEXServer:prepared env:fexEnv group:dispatch_group_create()];
+                      // Transparent x86/x86-64 binfmt_misc + compat-tool redirect so Steam -> Play runs unmodified
+                      // games (both SteamLinuxRuntime_* and "native") through Pinguin's FEX, KosmicKrisp and Zink.
+                      md_native_set_x86_interp("/opt/metaldeck/steam-bin/x86-exec");
+                      md_native_clear_exec_redirects();
+                      md_native_add_exec_redirect("/FEX-Emu/fex-compat-tool", "/opt/metaldeck/steam-bin/compat-exec");
+                      md_native_add_exec_redirect("/_v2-entry-point", "/opt/metaldeck/steam-bin/compat-exec");
+                      md_native_add_exec_redirect("/scout-on-soldier-entry-point-v2", "/opt/metaldeck/steam-bin/compat-exec");
+                      md_native_add_exec_redirect("/pressure-vessel-wrap", "/opt/metaldeck/steam-bin/compat-exec");
+                      md_native_add_exec_redirect("/FEX-Emu/usr/bin/FEX", "/opt/metaldeck/steam-bin/compat-exec");
+                      [self emit:@"Steam x86 launch chain ready (binfmt + compat-exec + KosmicKrisp/Zink)"];
+                      return YES;
+                  }
+                     line:line
+                   attach:attach];
+}
+
+// Khronos's vkcube on the guest's Vulkan; the library logs the frame rate.
+- (void)startCubeWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    [self startStatsFollowing:nil];
+    [self startX11Clients:@[@[@"/opt/metaldeck/vk/vkcube", @"--wsi", @"xcb", @"--width", @"360", @"--height", @"360"]]
+                      env:@[@"LD_LIBRARY_PATH=/opt/metaldeck/vk", @"MD_VK_STATS=1"] gl:YES line:line attach:attach];
+}
+
+- (PinguinBenchSettings)defaultGLXSettings {
+    return [[NSBundle.mainBundle objectForInfoDictionaryKey:@"PinguinIncludesMesa"] boolValue]
+        ? PinguinBenchMesa | PinguinBenchAsyncPresent : 0;
+}
+
+- (BOOL)checkGLXSettings:(PinguinBenchSettings)settings root:(NSURL *)root {
+    if (!(settings & PinguinBenchMesa)) return YES;
+    for (NSString *library in @[@"/opt/metaldeck/mesa/lib/libGLX_mesa.so.0", @"/opt/metaldeck/mesa/lib/dri/zink_dri.so"]) {
+        if ([NSFileManager.defaultManager fileExistsAtPath:[root.path stringByAppendingString:library]]) continue;
+        [self emit:[NSString stringWithFormat:@"FAIL GLX: missing bundled Mesa library %@", library]];
+        return NO;
+    }
+    return YES;
+}
+
+// OpenGL is Mesa's, with zink drawing it on the guest's Vulkan. glxinfo says what that gives and glxgears draws,
+// first as ARM64 programs for 10 s, then as PC programs under FEX, whose libGL is FEX's thunk to the same Mesa. The
+// PC glxgears stays on screen until Stop.
+- (void)startOpenGLWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    [self startStatsFollowing:nil];
+    NSString *fex = [FEXDirectory stringByAppendingString:@"/usr/bin/FEX"];
+    PinguinBenchSettings settings = self.defaultGLXSettings;
+    NSArray<NSString *> *env = [[self fexGraphicsEnvironment:YES settings:settings]
+                                  arrayByAddingObject:@"LIBGL_DEBUG=verbose"];
+    // The ARM64 programs: none of FEX's libraries, nor the x86 crash reporter.
+    NSArray<NSString *> *arm = [@[@"/usr/bin/env", @"-u", @"LD_PRELOAD"]
+        arrayByAddingObjectsFromArray:glx_environment(@"/opt/metaldeck/vk", settings)];
+    NSArray<NSString *> *gears = @[@"-geometry", @"360x360+247+60"];
+    // Bash counts the 10 s: Ubuntu's timeout is a Rust program, whose way of starting another does not work inside the
+    // layer yet.
+    NSArray<NSString *> *brief = @[@"/usr/bin/bash", @"-c",
+                                   @"\"$@\" & p=$!; sleep 10; kill $p; wait $p; echo \"gears ended with $?\"", @"bash"];
+    NSArray<NSString *> *armGears = [[arm arrayByAddingObject:@"/opt/metaldeck/glxgears"]
+        arrayByAddingObjectsFromArray:gears];
+    // gldepth reads back whether the depth test works (selftest/gldepth.c).
+    NSMutableArray<NSArray<NSString *> *> *clients = [NSMutableArray arrayWithArray:@[
+        [arm arrayByAddingObjectsFromArray:@[@"/opt/metaldeck/glxinfo", @"-B"]],
+        [arm arrayByAddingObject:@"/opt/metaldeck/gldepth"],
+        [brief arrayByAddingObjectsFromArray:armGears]]];
+    [self startX11Clients:clients
+                 together:NO
+                      env:env
+                       gl:YES
+                  prepare:^BOOL(NSURL *root) {
+                      if (![self checkGLXSettings:settings root:root]) return NO;
+                      // Without FEX, the ARM64 half still runs.
+                      if (![self fexInstalled:root] || ![self prepareFEXRoot:root path:FEXRootPath]) {
+                          [self emit:@"x86 OpenGL not checked: FEX could not be set up"];
+                      } else {
+                          [self startFEXServer:root env:env group:dispatch_group_create()];
+                          [clients addObject:@[fex, @"/opt/metaldeck/x86/glxinfo", @"-B"]];
+                          [clients addObject:[@[@"/usr/bin/env", @"MD_VK_STATS=1", fex, @"/opt/metaldeck/x86/glxgears"]
+                              arrayByAddingObjectsFromArray:gears]];
+                      }
+                      return YES;
+                  }
+                     line:line
+                   attach:attach];
+}
+
+// The guest path of the first installed Godot game whose engine tools/build-godot.sh can stand in for: a program
+// ending in "GDPC", its data appended, of the engine's minor version.
+- (NSString *)findGodotGame:(NSURL *)root major:(uint32_t)major minor:(uint32_t)minor {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *common = @"/home/deck/.local/share/Steam/steamapps/common";
+    for (NSString *folder in [files contentsOfDirectoryAtPath:[root.path stringByAppendingString:common] error:nil]) {
+        NSString *game = [common stringByAppendingPathComponent:folder];
+        for (NSString *entry in [files contentsOfDirectoryAtPath:[root.path stringByAppendingString:game] error:nil]) {
+            if (![entry hasSuffix:@".x86_64"]) continue;
+            NSString *program = [game stringByAppendingPathComponent:entry];
+            NSFileHandle *file =
+                [NSFileHandle fileHandleForReadingAtPath:[root.path stringByAppendingString:program]];
+            unsigned long long size = [file seekToEndOfFile];
+            if (size < 12) continue;
+            [file seekToFileOffset:size - 12];
+            NSData *tail = [file readDataOfLength:12];
+            uint64_t length = 0;
+            if (tail.length != 12 || memcmp((const char *)tail.bytes + 8, "GDPC", 4)) continue;
+            memcpy(&length, tail.bytes, 8);
+            if (length > size - 12) continue;
+            [file seekToFileOffset:size - 12 - length];
+            NSData *header = [file readDataOfLength:20];
+            uint32_t words[5] = {0};
+            if (header.length != 20) continue;
+            memcpy(words, header.bytes, 20);  // magic, format, major, minor, patch
+            if (words[2] != major || words[3] != minor) {
+                [self emit:[NSString stringWithFormat:@"%@ is made with Godot %u.%u, not %u.%u", folder, words[2],
+                                                      words[3], major, minor]];
+                continue;
+            }
+            return program;
+        }
+    }
+    return nil;
+}
+
+// A Godot game's program is its engine at a fixed low address, which iOS has not, with the game's data appended. A
+// position-independent build of the same engine (tools/build-godot.sh) runs that data instead, from a folder beside
+// the game holding links to its libraries: Godot looks for them next to its own program. The game's files are not
+// changed.
+- (NSArray<NSString *> *)prepareGodotGame:(NSURL *)root {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *engine = @"/home/deck/.pinguin-godot/godot-4.7.2.x86_64";
+    if (![files fileExistsAtPath:[root.path stringByAppendingString:engine]]) {
+        [self emit:@"FAIL Godot game: the engine is not on the phone (ios/tools/device.py --engine)"];
+        return nil;
+    }
+    NSString *program = [self findGodotGame:root major:4 minor:7];
+    if (!program) {
+        [self emit:@"FAIL Godot game: no installed Godot 4.7 game found"];
+        return nil;
+    }
+    NSString *game = program.stringByDeletingLastPathComponent, *name = program.lastPathComponent;
+    NSString *scratch = [@"/home/deck/.pinguin-godot/games/" stringByAppendingString:game.lastPathComponent];
+    NSString *dir = [root.path stringByAppendingString:scratch];
+    // Only links and a copy of the engine made here; removing a link leaves its target.
+    [files removeItemAtPath:dir error:nil];
+    [files createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    for (NSString *entry in [files contentsOfDirectoryAtPath:[root.path stringByAppendingString:game] error:nil]) {
+        if ([entry isEqualToString:name]) continue;
+        [files createSymbolicLinkAtPath:[dir stringByAppendingPathComponent:entry]
+                    withDestinationPath:[game stringByAppendingPathComponent:entry] error:nil];
+    }
+    NSError *error = nil;
+    NSString *copy = [dir stringByAppendingPathComponent:name];
+    if (![files copyItemAtPath:[root.path stringByAppendingString:engine] toPath:copy error:&error] ||
+        ![files setAttributes:@{NSFilePosixPermissions : @0755} ofItemAtPath:copy error:&error]) {
+        [self emit:[NSString stringWithFormat:@"FAIL Godot game: %@", error.localizedDescription]];
+        return nil;
+    }
+    [self emit:[NSString stringWithFormat:@"Godot game set up: %@", game.lastPathComponent]];
+    return @[[scratch stringByAppendingPathComponent:name], program];
+}
+
+// The first installed Godot game, on the rebuilt engine under FEX.
+- (void)startGodotGameWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    [self startStatsFollowing:nil];
+    // The engine reads this from the app's own environment, once per launch.
+    setenv("MD_NATIVE_LOG_EXITS", "1", 1);
+    NSString *fex = [FEXDirectory stringByAppendingString:@"/usr/bin/FEX"];
+    NSArray<NSString *> *env = [[self fexVulkanEnvironment] arrayByAddingObject:@"MD_VK_STATS=1"];
+    NSMutableArray<NSArray<NSString *> *> *clients = [NSMutableArray array];  // filled by prepare
+    [self startX11Clients:clients
+                 together:NO
+                      env:env
+                       gl:YES
+                  prepare:^BOOL(NSURL *root) {
+                      if (![self fexInstalled:root]) {
+                          [self emit:@"FAIL Godot game: FEX could not be set up"];
+                          return NO;
+                      }
+                      if (![self prepareFEXRoot:root path:FEXRootPath]) return NO;
+                      NSArray<NSString *> *game = [self prepareGodotGame:root];
+                      if (!game) return NO;
+                      [self startFEXServer:root env:env group:dispatch_group_create()];
+                      // A second or two: what a write fault costs here (tests/guest/churncost.c).
+                      [clients addObject:@[@"/opt/metaldeck/churncost"]];
+                      [clients addObject:@[fex, game[0], @"--main-pack", game[1], @"--display-driver", @"x11",
+                                           @"--rendering-driver", @"vulkan", @"--resolution",
+                                           self->_geometry ?: screen_geometry(), @"--position", @"0,0", @"--audio-driver",
+                                           @"ALSA"]];
+                      return YES;
+                  }
+                     line:line
+                   attach:attach];
+}
+
+// Java on its own, as Minecraft needs it: Mojang's x86 Java 8 under FEX, from the guest's home (ios/tools/device.py
+// --java), running a small program that computes, fills the heap from four threads and starts another program.
+// Unpacks `name` in the Java folder, if it is there and new; then says whether `needed` is in place.
+- (BOOL)prepareJava:(NSURL *)root archive:(NSString *)name folders:(NSArray<NSString *> *)folders
+             needed:(NSString *)needed {
+    NSURL *dir = [root URLByAppendingPathComponent:@"home/deck/.pinguin-java" isDirectory:YES];
+    NSURL *archiveURL = [dir URLByAppendingPathComponent:name];
+    NSURL *stamp = [dir URLByAppendingPathComponent:[@".unpacked-" stringByAppendingString:name]];
+    NSNumber *size = nil;
+    [archiveURL getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    if (size && ![size.stringValue isEqualToString:[NSString stringWithContentsOfURL:stamp encoding:NSUTF8StringEncoding
+                                                                              error:nil]]) {
+        [self emit:[@"unpacking " stringByAppendingString:name]];
+        // Only what the archive brings: the game's own saves and settings stay.
+        for (NSString *old in folders)
+            [NSFileManager.defaultManager removeItemAtURL:[dir URLByAppendingPathComponent:old] error:nil];
+        if ([self unpack:archiveURL into:dir])
+            [size.stringValue writeToURL:stamp atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+    if ([NSFileManager.defaultManager fileExistsAtPath:[dir.path stringByAppendingPathComponent:needed]]) return YES;
+    [self emit:[NSString stringWithFormat:@"FAIL Java: %@ is not on the phone (ios/tools/device.py --java)", name]];
+    return NO;
+}
+
+// Java's own `java` program loads at a fixed address iOS never gives: a position-independent copy of it goes beside it
+// (selftest/java_launcher.c).
+- (BOOL)prepareJavaLauncher:(NSURL *)root {
+    NSString *launcher = [root.path stringByAppendingString:@"/home/deck/.pinguin-java/jre/bin/java-pie"];
+    NSFileManager *files = NSFileManager.defaultManager;
+    [files removeItemAtPath:launcher error:nil];
+    NSError *error = nil;
+    if ([files copyItemAtPath:[root.path stringByAppendingString:@"/opt/metaldeck/x86/java-launcher"] toPath:launcher
+                        error:&error] &&
+        [files setAttributes:@{NSFilePosixPermissions : @0755} ofItemAtPath:launcher error:&error])
+        return YES;
+    [self emit:[NSString stringWithFormat:@"FAIL Java launcher: %@", error.localizedDescription]];
+    return NO;
+}
+
+- (void)startJavaWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    [self startStatsFollowing:nil];
+    setenv("MD_NATIVE_LOG_EXITS", "1", 1);
+    NSString *fex = [FEXDirectory stringByAppendingString:@"/usr/bin/FEX"];
+    NSString *java = @"/home/deck/.pinguin-java/jre/bin/java-pie";
+    NSArray<NSString *> *env = with_x86_root([self fexEnvironment]);
+    NSArray<NSString *> *probe = @[@"-Xmx256m", @"-cp", @"/home/deck/.pinguin-java/probe", @"Probe"];
+    NSMutableArray<NSArray<NSString *> *> *clients = [NSMutableArray array];  // filled by prepare
+    [self startX11Clients:clients
+                 together:NO
+                      env:env
+                       gl:NO
+                  prepare:^BOOL(NSURL *root) {
+                      if (![self fexInstalled:root] || ![self x86RootPresent:root] ||
+                          ![self prepareJava:root archive:@"java-test.tar" folders:@[@"jre", @"probe"]
+                                      needed:@"jre/bin/java"] ||
+                          ![self prepareJavaLauncher:root])
+                          return NO;
+                      [self startFEXServer:root env:env group:dispatch_group_create()];
+                      [clients addObject:@[fex, java, @"-version"]];
+                      [clients addObject:[[@[fex, java, @"-Xint"] arrayByAddingObjectsFromArray:probe]
+                          arrayByAddingObject:@"interpreted"]];
+                      [clients addObject:[[@[fex, java] arrayByAddingObjectsFromArray:probe]
+                          arrayByAddingObject:@"all done"]];
+                      return YES;
+                  }
+                     line:line
+                   attach:attach];
+}
+
+// Minecraft 1.7.10 from minecraft.tar (Mojang's own files for x86-64 Linux), on that Java under FEX, its OpenGL passed
+// through FEX's thunk to zink. It starts offline under a placeholder name, without an account.
+
+- (BOOL)prepareBench:(NSString *)game root:(NSURL *)root {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *base = [root.path stringByAppendingString:game];
+    NSString *bench = [base stringByAppendingString:@"/bench"];
+    NSString *world = [root.path stringByAppendingString:@"/opt/metaldeck/bench-world"];
+    BOOL worldCopy = (self.benchSettings & PinguinBenchWorldCopy) != 0;
+    NSURL *input = [self.supportDirectory URLByAppendingPathComponent:@"BenchWorldInput"];
+    if (worldCopy) world = [input URLByAppendingPathComponent:@"world"].path;
+    NSError *error = nil;
+    [files removeItemAtPath:[base stringByAppendingString:@"/bench-template"] error:nil];
+    [files removeItemAtPath:bench error:nil];
+    [files createDirectoryAtPath:[bench stringByAppendingString:@"/saves"] withIntermediateDirectories:YES attributes:nil
+                           error:nil];
+    NSString *save = [bench stringByAppendingString:worldCopy ? @"/saves/Replay" : @"/saves/Pinguin Port"];
+    if (![files copyItemAtPath:world toPath:save error:&error]) {
+        [self emit:[NSString stringWithFormat:@"FAIL bench: copying the bench world: %@", error.localizedDescription]];
+        return NO;
+    }
+    if (worldCopy) {
+        NSString *original = [NSString stringWithContentsOfURL:[input URLByAppendingPathComponent:@"options.txt"]
+                                                     encoding:NSUTF8StringEncoding error:&error];
+        if (original) {
+            NSMutableArray *options = [NSMutableArray array];
+            for (NSString *line in [original componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+                if (line.length && ![line hasPrefix:@"lang:"] &&
+                    ![line hasPrefix:@"pauseOnLostFocus:"] && ![line hasPrefix:@"fullscreen:"]) [options addObject:line];
+            }
+            [options addObjectsFromArray:@[@"lang:en_US", @"pauseOnLostFocus:false", @"fullscreen:false", @""]];
+            if ([[options componentsJoinedByString:@"\n"] writeToFile:[bench stringByAppendingString:@"/options.txt"]
+                                                           atomically:YES encoding:NSUTF8StringEncoding error:&error]) return YES;
+        }
+        [self emit:[NSString stringWithFormat:@"FAIL bench: preparing replay options: %@", error.localizedDescription]];
+        return NO;
+    }
+    // The player's usual settings, with the GUI scale the bench's clicks expect, no pause when the window loses focus,
+    // and no music (which plays at random).
+    NSString *options = @"invertYMouse:false\nmouseSensitivity:0.5\nfov:0.575\ngamma:1.0\nsaturation:0.0\n"
+                        @"renderDistance:8\nguiScale:2\nparticles:1\nbobView:true\nanaglyph3d:false\nadvancedOpengl:false\n"
+                        @"maxFps:260\ndifficulty:2\nfancyGraphics:false\nao:2\nclouds:false\n"
+                        @"resourcePacks:[]\nlastServer:\nlang:en_US\nsnooperEnabled:false\nfullscreen:false\n"
+                        @"enableVsync:false\npauseOnLostFocus:false\nshowInventoryAchievementHint:false\n"
+                        @"mipmapLevels:0\nanisotropicFiltering:1\nforceUnicodeFont:false\nsoundCategory_master:1.0\n"
+                        @"soundCategory_music:0.0\n";
+    options = [options stringByAppendingString:self.benchSettings & PinguinBenchNoFramebuffer
+                                              ? @"fboEnable:false\n" : @"fboEnable:true\n"];
+    return [options writeToFile:[bench stringByAppendingString:@"/options.txt"] atomically:YES
+                       encoding:NSUTF8StringEncoding error:nil];
+}
+
+- (void)startMinecraftWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    BOOL bench = self.benchMinecraft;
+    void (^clientExit)(int) = nil;
+    if (bench) clientExit = self.benchClientDidExit;
+    self.benchClientDidExit = nil;
+    PinguinBenchSettings settings = bench ? self.benchSettings : self.defaultGLXSettings;
+    md_profile_set_pc_sampling(!(settings & PinguinBenchNoPCSampling));
+    md_jit_trace_compiler(bench && (settings & PinguinBenchQuayTrace));
+    md_vk_set_pass_options(bench && (settings & PinguinBenchPassTrace), bench && (settings & PinguinBenchDepthPredict));
+    NSInteger benchRate = bench ? self.benchFrameRate : 0;
+    self.benchMinecraft = NO;
+    [self startStatsFollowing:nil];
+    setenv("MD_NATIVE_LOG_EXITS", "1", 1);
+    NSString *fex = [FEXDirectory stringByAppendingString:@"/usr/bin/FEX"];
+    NSString *home = @"/home/deck/.pinguin-java", *game = [home stringByAppendingString:@"/mc1710"];
+    NSMutableArray<NSString *> *env = [with_x86_root([self fexGraphicsEnvironment:YES settings:settings]) mutableCopy];
+    // Java hands a fault it cannot explain to whoever caught its signal before it: with the crash helper preloaded,
+    // that dies without Java's own report, which names the compiled method and its instructions.
+    [env removeObject:@"LD_PRELOAD=/opt/metaldeck/x86/crash.so"];
+    [env addObject:@"MD_VK_STATS=1"];
+    long width = screen_width(), height = screen_height();
+    if (bench) {
+        if (self.benchRenderSize.width > 0 && self.benchRenderSize.height > 0) {
+            width = (long)self.benchRenderSize.width;
+            height = (long)self.benchRenderSize.height;
+        }
+        [env addObject:[NSString stringWithFormat:@"MD_DISPLAY_HZ=%ld", (long)benchRate]];
+        if (settings & PinguinBenchPushDescriptors) [env addObject:@"MD_ZINK_PUSH_DESCRIPTORS=1"];
+        if (settings & PinguinBenchEagerReadback) [env addObject:@"MD_VK_EAGER_READBACK=1"];
+        _geometry = [NSString stringWithFormat:@"%ldx%ld", width, height];
+    }
+    NSMutableArray<NSArray<NSString *> *> *clients = [NSMutableArray array];  // filled by prepare
+    [self startX11Clients:clients
+                 together:YES
+                      env:env
+                       gl:YES
+                  prepare:^BOOL(NSURL *root) {
+                      if (bench) [self emit:[NSString stringWithFormat:@"bench settings: Mesa %@, async present %@, "
+                                               "descriptor pools %@, fast call timing %@, cap %ld, guest PC sampling %@, "
+                                               "frame generation %@",
+                          settings & PinguinBenchMesa ? @"comparison" : @"stock",
+                          settings & PinguinBenchAsyncPresent ? @"on" : @"off",
+                          settings & PinguinBenchPushDescriptors ? @"off" : @"on",
+                          settings & PinguinBenchLightCounters ? @"off" : @"on", (long)benchRate,
+                          md_profile_pc_sampling() ? @"on" : @"off",
+                          settings & PinguinBenchFrameGeneration
+                              ? @"performance, balanced, quality and off in turn, 5 s each" : @"off"]];
+                      if (![self checkGLXSettings:settings root:root] ||
+                          ![self fexInstalled:root] || ![self x86RootPresent:root] ||
+                          ![self prepareJava:root archive:@"java-test.tar" folders:@[@"jre", @"probe"]
+                                      needed:@"jre/bin/java"] ||
+                          ![self prepareJavaLauncher:root] ||
+                          ![self prepareJava:root archive:@"minecraft.tar"
+                                     folders:@[@"mc1710/libraries", @"mc1710/natives", @"mc1710/assets"]
+                                      needed:@"mc1710/client.jar"])
+                          return NO;
+                      NSString *at = [root.path stringByAppendingString:game];
+                      // Outside the bench, mc1710/launch-play.json says what to run when it is there: the player's own
+                      // setup, such as a client jar with a mod like OptiFine merged in. The bench always runs
+                      // launch.json, Mojang's own jars, so its runs stay comparable from one build to the next.
+                      NSData *data = bench ? nil : [NSData dataWithContentsOfFile:[at stringByAppendingString:@"/launch-play.json"]];
+                      if (data) [self emit:@"Minecraft: launching the player's setup (launch-play.json)"];
+                      else data = [NSData dataWithContentsOfFile:[at stringByAppendingString:@"/launch.json"]];
+                      NSDictionary *launch = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+                      NSMutableArray<NSString *> *jars = [NSMutableArray array];
+                      for (NSString *jar in launch[@"classpath"])
+                          [jars addObject:[game stringByAppendingPathComponent:jar]];
+                      if (!jars.count) {
+                          [self emit:@"FAIL Minecraft: launch.json does not say what to run"];
+                          return NO;
+                      }
+                      NSString *world = [game stringByAppendingString:bench ? @"/bench" : @"/game"];
+                      if (bench && ![self prepareBench:game root:root]) return NO;
+                      [NSFileManager.defaultManager createDirectoryAtPath:[root.path stringByAppendingString:world]
+                                              withIntermediateDirectories:YES attributes:nil error:nil];
+                      [self startFEXServer:root env:env group:dispatch_group_create()];
+                      NSInteger maxMB = bench ? 1024 : [NSUserDefaults.standardUserDefaults integerForKey:PinguinMinecraftMemoryMBKey];
+                      if (maxMB <= 0) {
+                          NSNumber *profileMB = [launch[@"memoryMB"] isKindOfClass:NSNumber.class] ? launch[@"memoryMB"] : nil;
+                          maxMB = profileMB.integerValue > 0 ? profileMB.integerValue : PinguinMinecraftDefaultMemoryMB();
+                      }
+                      maxMB = MIN(MAX(maxMB, 512), PinguinMinecraftMaxMemoryMB());
+                      NSInteger minMB = MIN(512, maxMB / 2);
+                      [self emit:[NSString stringWithFormat:@"Minecraft: JVM heap %ld-%ld MiB (G1GC)",
+                                                            (long)minMB, (long)maxMB]];
+                      NSMutableArray<NSString *> *java = [NSMutableArray arrayWithObjects:
+                          fex, [home stringByAppendingString:@"/jre/bin/java-pie"],
+                          [NSString stringWithFormat:@"-Xms%ldm", (long)minMB],
+                          [NSString stringWithFormat:@"-Xmx%ldm", (long)maxMB],
+                          @"-XX:+UseG1GC", @"-XX:MaxGCPauseMillis=15",
+                          @"-XX:+UnlockExperimentalVMOptions", @"-XX:G1NewSizePercent=20",
+                          @"-XX:G1ReservePercent=15", @"-XX:InitiatingHeapOccupancyPercent=45", nil];
+                      if (!bench && [launch[@"jvmArgs"] isKindOfClass:NSArray.class]) {
+                          for (id arg in launch[@"jvmArgs"])
+                              if ([arg isKindOfClass:NSString.class]) [java addObject:arg];
+                      }
+                      if (bench && (settings & PinguinBenchQuayTrace)) {
+                          [java addObjectsFromArray:@[@"-XX:+PrintGC", @"-XX:+PrintGCTimeStamps",
+                                                      @"-XX:+PrintGCDateStamps", @"-XX:+PrintGCApplicationStoppedTime"]];
+                          BOOL worldCopy = (settings & PinguinBenchWorldCopy) != 0;
+                          if (worldCopy) [java addObject:@"-Dpinguin.bench.trackPlayer=true"];
+                          NSString *agent = [game stringByAppendingPathComponent:worldCopy ? @"world-trace.jar" : @"quay-trace.jar"];
+                          if ([NSFileManager.defaultManager fileExistsAtPath:[root.path stringByAppendingString:agent]])
+                              [java addObject:[NSString stringWithFormat:@"-javaagent:%@=%@", agent, game]];
+                          else if (worldCopy) {
+                              [self emit:@"FAIL bench: missing world-trace.jar"];
+                              return NO;
+                          } else
+                              [self emit:@"quay trace: missing quay-trace.jar, recording JVM pauses only"];
+                      }
+                      [java addObjectsFromArray:@[
+                                           [@"-Djava.library.path=" stringByAppendingString:
+                                               [game stringByAppendingString:@"/natives"]],
+                                           @"-Dorg.lwjgl.util.Debug=true",
+                                           [@"-XX:ErrorFile=" stringByAppendingString:
+                                               [game stringByAppendingString:@"/hs_err.log"]], @"-cp", [jars componentsJoinedByString:@":"],
+                                           launch[@"mainClass"], @"--username", @"Pinguin", @"--version", @"1.7.10",
+                                           @"--gameDir", world, @"--assetsDir", [game stringByAppendingString:@"/assets"],
+                                           @"--assetIndex", launch[@"assetIndex"],
+                                           @"--uuid", @"00000000000000000000000000000000", @"--accessToken", @"0",
+                                           @"--userProperties", @"{}", @"--userType", @"legacy",
+                                           @"--width", @(width).stringValue, @"--height", @(height).stringValue]];
+                      [clients addObject:java];
+                      return YES;
+                  }
+                     line:line
+                   attach:attach
+               clientExit:clientExit];
+}
+
+// The PC's own vkcube through FEX and its Vulkan thunk. FEX's helper is the first client; vkcube starts 1.5 s later
+// (the helper is ready within 0.1 s on the phone).
+- (void)startX86CubeWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    [self startStatsFollowing:nil];
+    NSString *bin = [FEXDirectory stringByAppendingString:@"/usr/bin/"];
+    [self startX11Clients:@[@[[bin stringByAppendingString:@"FEXServer"], @"-f", @"-p", @"60"],
+                            @[[bin stringByAppendingString:@"FEX"], [FEXRootPath stringByAppendingString:@"/usr/bin/vkcube"],
+                              @"--wsi", @"xcb", @"--width", @"360", @"--height", @"360"]]
+                 together:YES
+                      env:[[self fexVulkanEnvironment] arrayByAddingObject:@"MD_VK_STATS=1"]
+                       gl:YES
+                  prepare:^BOOL(NSURL *root) {
+                      if (![self fexInstalled:root]) {
+                          [self emit:@"FAIL x86 cube: FEX could not be set up"];
+                          return NO;
+                      }
+                      if (![self prepareFEXRoot:root path:FEXRootPath]) return NO;
+                      [self clearFEXServer:root];
+                      return YES;
+                  }
+                     line:line
+                   attach:attach];
+}
+
+- (void)startGearsWithLine:(void (^)(NSString *))line attach:(void (^)(int))attach {
+    [self startX11Clients:@[@[@"/opt/metaldeck/es2_info"],
+                            @[@"/opt/metaldeck/es2gears_x11", @"-geometry", @"420x420+217+30"]]
+                      env:@[@"LD_LIBRARY_PATH=/opt/metaldeck/gl"] gl:YES line:line attach:attach];
+}
+
+@end

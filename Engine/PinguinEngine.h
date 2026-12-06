@@ -1,0 +1,122 @@
+#import <Foundation/Foundation.h>
+#import <CoreGraphics/CGGeometry.h>
+
+// The X screen's size for a render scale in percent; 0 for the Render setting's (NSUserDefaults "renderScale", a
+// percent that need not be whole: DLSS's presets are 77, 66.7, 58, 50 and 33.3).
+CGSize PinguinRenderSize(CGSize target, NSInteger percent);
+CGSize PinguinRenderSizeAt(CGSize target, double percent);  // the same for any percent
+// Frame generation while playing (the app's Frame gen setting: NSUserDefaults "frameGeneration"), on any screen: a game
+// then draws at the screen's rate divided by the multiplier (MD_DISPLAY_HZ) and the app makes the other frames, between
+// each two of the game's (on a 60 Hz screen, x2 has the game draw 30).
+BOOL PinguinFrameGeneration(void);
+// Its preset (NSUserDefaults PinguinFrameGenerationPresetKey): 0 performance (the default), 1 balanced, 2 quality.
+extern NSString *const PinguinFrameGenerationPresetKey;
+NSInteger PinguinFrameGenerationPreset(void);
+// Its multiplier (NSUserDefaults PinguinFrameGenerationMultiplierKey): the frames shown for each of the game's, 2 (the
+// default), 3 or 4; or 0, auto: from 2, the app adds frames when the game falls short of the screen's rate, and tries
+// fewer again later (Screen useMultiplier:).
+extern NSString *const PinguinFrameGenerationMultiplierKey;
+NSInteger PinguinFrameGenerationMultiplier(void);
+// The frames a second the screen is to show (the FPS button, NSUserDefaults "maxFps"): the screen's highest, or 80, 60
+// or 30 (ProMotion's rates: asked for 90, iOS gave 80). Without frame generation a game draws at most that many; with
+// it, that divided by the multiplier, and the app makes the rest.
+NSInteger PinguinShownRate(void);
+// The frames shown for each of the game's at `shown` a second: the multiplier (0, auto, counts as its start, 2), but no
+// more than keeps the game at 10 a second or more (guest pacing starts there): x3 at most for 30 shown.
+NSInteger PinguinFactor(NSInteger shown, NSInteger multiplier);
+// The game's rate for that, rounded up: with x3 for 80 shown the game is paced to 27 and the screen holds it at 26.7;
+// paced to 26, a frame would be shown twice now and then.
+NSInteger PinguinGameRate(NSInteger shown, NSInteger factor);
+// Low input lag (NSUserDefaults PinguinLowInputLagKey, on unless set off), read when a game starts: an OpenGL game
+// waits for its frame's turn at the end of its swap, before it reads input for the next frame (zink's flushsync),
+// rather than on zink's flush thread after the present, where the game had drawn its next frame with older input.
+extern NSString *const PinguinLowInputLagKey;
+BOOL PinguinLowInputLag(void);
+// The short screen queue (NSUserDefaults PinguinShortScreenQueueKey, on unless set off): the game's schedule moves
+// later when 3 or more shown frames wait ahead of its frames with at least 50 ms of excess wait (Screen watchQueue:).
+extern NSString *const PinguinShortScreenQueueKey;
+BOOL PinguinShortScreenQueue(void);
+// Minecraft's maximum JVM heap in MiB (NSUserDefaults PinguinMinecraftMemoryMBKey): 0 for automatic (2048 MiB on
+// >= 8 GB devices, 1536 on 6 GB, 768 otherwise), or an explicit limit in MiB up to the device's Jetsam ceiling
+// (PinguinMinecraftMaxMemoryMB); read when Minecraft starts.
+extern NSString *const PinguinMinecraftMemoryMBKey;
+NSInteger PinguinMinecraftDefaultMemoryMB(void);
+NSInteger PinguinMinecraftMaxMemoryMB(void);
+NSInteger PinguinMinecraftMemoryMB(void);
+
+typedef NS_OPTIONS(NSUInteger, PinguinBenchSettings) {
+    PinguinBenchLightCounters = 1 << 0,
+    PinguinBenchAsyncPresent = 1 << 1,
+    PinguinBenchPushDescriptors = 1 << 2,  // zink with push descriptors, as before build 198 (pools by default)
+    PinguinBenchEagerReadback = 1 << 4,
+    PinguinBenchMesa = 1 << 5,
+    PinguinBenchNoFramebuffer = 1 << 6,
+    PinguinBenchQuayTrace = 1 << 7,
+    PinguinBenchWorldCopy = 1 << 8,
+    PinguinBenchNoPCSampling = 1 << 10,
+    PinguinBenchPassTrace = 1 << 11,
+    PinguinBenchDepthPredict = 1 << 12,
+    PinguinBenchFrameGeneration = 1 << 13,  // the screen makes a frame between each two (FrameGen.h); set by the app
+};
+
+// Runs Linux programs from the bundled NativeRoot through Pinguin. Output lines are prefixed "MD NATIVE " and go to
+// `line` on the main queue and to a log file in Application Support/Pinguin.
+@interface PinguinEngine : NSObject
+// The M1 self-test and the host register probes (NativeSelfTest.log).
+- (void)runSelfTestWithLine:(void (^)(NSString *line))line done:(void (^)(void))done;
+// Ends the running session (SIGKILL to every guest process) so another can start in the same launch: the JIT
+// region authorized at the first run stays usable.
+- (void)stopWithDone:(void (^)(void))done;
+// Xtigervnc with xdemineur (NativeSession.log). `attach` receives the X server's RFB socket on the main queue.
+- (void)startMinesWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// Xtigervnc with matchbox-window-manager, Mines, GL gears and xmessage running together (NativeSession.log).
+- (void)startDesktopWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// Xtigervnc with es2_info and es2gears_x11 drawing through ANGLE (NativeSession.log).
+- (void)startGearsWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// Xtigervnc with vkcube drawing through KosmicKrisp (NativeSession.log).
+- (void)startCubeWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// Xtigervnc with the PC (x86-64) vkcube run by FEX through its Vulkan thunk (NativeSession.log).
+- (void)startX86CubeWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// Xtigervnc with glxinfo and glxgears on OpenGL through Mesa's zink and KosmicKrisp, as ARM64 and then as PC programs
+// under FEX through its OpenGL thunk (NativeSession.log).
+- (void)startOpenGLWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// Xtigervnc with the first installed Godot game, run by a position-independent build of its engine under FEX
+// (NativeSession.log).
+- (void)startGodotGameWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// Mojang's x86 Java 8, from the guest's home, run by FEX: its version, then a small program interpreted and compiled
+// (NativeSession.log).
+- (void)startJavaWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// Minecraft 1.7.10, as a Linux PC runs it, on that Java (NativeSession.log).
+- (void)startMinecraftWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// The next Minecraft start is a bench (Bench.h): its game folder is mc1710/bench, with a fresh copy of the bench world
+// and fixed options.
+@property(nonatomic) BOOL benchMinecraft;
+// Invoked on the client's runner queue with the Linux wait status, only for the next Minecraft bench.
+@property(nonatomic, copy) void (^benchClientDidExit)(int status);
+@property(nonatomic, readonly) BOOL hasRunningGuests;
+@property(nonatomic) PinguinBenchSettings benchSettings;
+@property(nonatomic) NSInteger benchFrameRate;
+@property(nonatomic) CGSize benchRenderSize;
+- (PinguinBenchSettings)defaultGLXSettings;
+// Application Support/Pinguin, where the logs are.
+- (NSURL *)supportDirectory;
+// Downloads and unpacks Valve's ARM64 Linux Steam client into the guest's home (SteamInstall.log). Runs no guest
+// code, so it does not use the launch's single JIT authorization.
+- (void)installSteamWithLine:(void (^)(NSString *line))line done:(void (^)(NSString *error))done;
+- (BOOL)steamInstalled;
+// The X screen size Steam gets, "WIDTHxHEIGHT"; nil for the Steam Deck's 1280x800.
+@property(nonatomic, copy) NSString *steamGeometry;
+// Xtigervnc (at steamGeometry) with matchbox and the Steam client (NativeSession.log; Steam's own logs in its logs/ folder).
+- (void)startSteamWithLine:(void (^)(NSString *line))line attach:(void (^)(int fd))attach;
+// Runs a small x86-64 program through the FEX-Emu that Steam installed, inside the guest root (NativeFEXTest.log).
+- (void)runFEXTestWithLine:(void (^)(NSString *line))line done:(void (^)(void))done;
+// Checks the guest's Vulkan on KosmicKrisp: lists the GPU and has it fill a buffer, then runs the PC's
+// vulkaninfo through FEX's Vulkan thunk if FEX is installed (NativeVulkanTest.log).
+- (void)runVulkanTestWithLine:(void (^)(NSString *line))line done:(void (^)(void))done;
+// The test ios/tools/device.py asked to run as the app opens ("fextest", "selftest", "vktest", "vkcube", "x86cube", "opengl" or "godot"), once; nil otherwise.
+- (NSString *)takeAutorun;
+// Logs every guest process and thread with the syscall it is in (to the open log).
+- (void)dumpState;
+// Writes a line from the app shell to the open log.
+- (void)record:(NSString *)line;
+@end

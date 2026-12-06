@@ -1,0 +1,4 @@
+[submodule "external/pinguin"]
+	path = external/pinguin
+	url = https://github.com/raph559/pinguin.git
+	branch = main
