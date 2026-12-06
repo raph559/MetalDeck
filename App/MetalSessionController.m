@@ -218,10 +218,11 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     case MetalSessionSteam:
     case MetalSessionSteamDeck:
     case MetalSessionSteamDeckCPU:
-        // The Deck interface keeps the Deck's 800 lines, widened to the display's shape; the desktop one is 600 high.
+        // The Deck interface keeps the Deck's 800 lines, widened to the whole display; the desktop one is 600 high.
         engine.steamDeckInterface = kind != MetalSessionSteam;
         engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
-        engine.steamGeometry = [self steamGeometryWithHeight:engine.steamDeckInterface ? 800 : 600];
+        engine.steamGeometry = [self steamGeometryWithHeight:engine.steamDeckInterface ? 800 : 600
+                                                wholeDisplay:engine.steamDeckInterface];
         [engine startSteamWithLine:line attach:attach];
         break;
     case MetalSessionMines: [engine startMinesWithLine:line attach:attach]; break;
@@ -233,14 +234,15 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
 }
 
-// Steam's X screen in the display's landscape shape. 600 lines is the desktop client's minimum window height.
-- (NSString *)steamGeometryWithHeight:(unsigned)height {
+// Steam's X screen in the display's landscape shape: the whole display for the Deck interface, the safe area for the
+// desktop one, whose windows must stay clear of the camera housing. 600 lines is the desktop client's minimum height.
+- (NSString *)steamGeometryWithHeight:(unsigned)height wholeDisplay:(BOOL)whole {
     CGSize size = self.view.window.bounds.size;
-    UIEdgeInsets insets = self.view.window.safeAreaInsets;
+    UIEdgeInsets insets = whole ? UIEdgeInsetsZero : self.view.window.safeAreaInsets;
     CGFloat longSide = MAX(size.width, size.height), shortSide = MIN(size.width, size.height);
-    CGFloat side = MAX(insets.top, MAX(insets.left, insets.right));
-    CGFloat aspect = shortSide > 21 ? (longSide - 2 * side) / (shortSide - 21) : 1.6;
-    unsigned width = ((unsigned)(height * aspect) + 7) & ~7u;
+    CGFloat side = MAX(insets.top, MAX(insets.left, insets.right)), bottom = whole ? 0 : 21;
+    CGFloat aspect = shortSide > bottom ? (longSide - 2 * side) / (shortSide - bottom) : 1.6;
+    unsigned width = ((unsigned)(height * aspect + 4)) & ~7u;
     return [NSString stringWithFormat:@"%ux%u", MIN(MAX(width, height * 8 / 5), height * 8 / 3), height];
 }
 
