@@ -7,6 +7,7 @@ typedef NS_ENUM(NSInteger, MetalSessionKind) {
     MetalSessionSteam,
     MetalSessionSteamDeck,
     MetalSessionSteamDeckCPU,
+    MetalSessionSteamHidden,
     MetalSessionMines,
     MetalSessionGears,
     MetalSessionCube,

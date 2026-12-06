@@ -218,9 +218,11 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     case MetalSessionSteam:
     case MetalSessionSteamDeck:
     case MetalSessionSteamDeckCPU:
+    case MetalSessionSteamHidden:
         // The Deck interface keeps the Deck's 800 lines, widened to the whole display; the desktop one is 600 high.
-        engine.steamDeckInterface = kind != MetalSessionSteam;
+        engine.steamDeckInterface = kind == MetalSessionSteamDeck || kind == MetalSessionSteamDeckCPU;
         engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
+        engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent" ] : nil;
         engine.steamGeometry = [self steamGeometryWithHeight:engine.steamDeckInterface ? 800 : 600
                                                 wholeDisplay:engine.steamDeckInterface];
         [engine startSteamWithLine:line attach:attach];

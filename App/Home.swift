@@ -135,6 +135,7 @@ final class HomeModel: ObservableObject {
         case "steam": play(.steam)
         case "steamdeck": play(.steamDeck)
         case "steamdeckcpu": play(.steamDeckCPU)
+        case "steamhidden": play(.steamHidden)
         default: break
         }
     }
@@ -160,6 +161,11 @@ struct HomeView: View {
                                 detail: "The same, drawn on the CPU as before, to compare",
                                 symbol: "rectangle.on.rectangle") {
                             model.play(.steamDeckCPU)
+                        }
+                        PlayRow(title: "Steam hidden (test)",
+                                detail: "The client signed in without its window; leave it 3 minutes for its memory",
+                                symbol: "eye.slash") {
+                            model.play(.steamHidden)
                         }
                     } else {
                         PlayRow(title: "Install Steam", detail: "About 650 MB from Valve, no JIT needed",
