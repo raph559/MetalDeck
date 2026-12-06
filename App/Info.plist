@@ -7,8 +7,11 @@
     <key>CFBundleIdentifier</key><string>io.github.raph559.metaldeck</string>
     <key>CFBundleName</key><string>MetalDeck</string>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict>
+        <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
+    </dict></dict>
     <key>CFBundleShortVersionString</key><string>0.4.0</string>
-    <key>CFBundleVersion</key><string>51</string>
+    <key>CFBundleVersion</key><string>52</string>
     <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
     <key>MinimumOSVersion</key><string>16.0</string>
     <key>LSRequiresIPhoneOS</key><true/>
