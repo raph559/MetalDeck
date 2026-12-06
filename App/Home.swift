@@ -15,14 +15,29 @@ public final class MDHome: NSObject {
 final class HomeModel: ObservableObject {
     @Published private(set) var lines: [String] = []
     @Published private(set) var busy = false
-    @Published private(set) var steamInstalled: Bool
+    @Published private(set) var steamInstalled = false
+    @Published private(set) var pcRuntimeInstalled = false
     weak var host: UIViewController?
     private let engine = MetalSessionController.engine
     private var autorunChecked = false
 
     init() {
-        steamInstalled = MetalSessionController.engine.steamInstalled()
+        refresh()
         append("MetalDeck \(version). Open it with Launch with JIT in LiveContainer.")
+    }
+
+    func refresh() {
+        steamInstalled = engine.steamInstalled()
+        pcRuntimeInstalled = Self.hasPCRuntime(in: engine.supportDirectory())
+    }
+
+    // Pinguin's x86 tests take their programs and libraries from Steam's Linux runtime (PinguinEngine's
+    // prepareFEXRoot), which Steam downloads with the first PC game.
+    private static func hasPCRuntime(in support: URL) -> Bool {
+        let runtime = support.appendingPathComponent(
+            "NativeRoot/home/deck/.local/share/Steam/steamapps/common/SteamLinuxRuntime_4")
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: runtime.path)) ?? []
+        return names.contains { $0.hasPrefix("steamrt4_platform_") }
     }
 
     var version: String {
@@ -46,7 +61,7 @@ final class HomeModel: ObservableObject {
         session.endHandler = { [weak self] in
             guard let self else { return }
             self.busy = false
-            self.steamInstalled = self.engine.steamInstalled()
+            self.refresh()
             self.append("The session has ended.")
         }
         session.presentSession(kind, from: host)
@@ -63,7 +78,7 @@ final class HomeModel: ObservableObject {
             guard let self else { return }
             UIApplication.shared.isIdleTimerDisabled = false
             self.busy = false
-            self.steamInstalled = self.engine.steamInstalled()
+            self.refresh()
             if let error {
                 self.append("Steam install failed: \(error)")
             } else {
@@ -78,7 +93,10 @@ final class HomeModel: ObservableObject {
         guard !busy else { return }
         busy = true
         let line: (String?) -> Void = { [weak self] text in self?.append(text) }
-        let done: () -> Void = { [weak self] in self?.busy = false }
+        let done: () -> Void = { [weak self] in
+            self?.busy = false
+            self?.refresh()
+        }
         switch check {
         case .selfTest: engine.runSelfTest(line: line, done: done)
         case .vulkan: engine.runVulkanTest(line: line, done: done)
@@ -127,41 +145,15 @@ struct HomeView: View {
                 }
                 .disabled(model.busy)
                 Section {
-                    PlayRow(title: "Mines", detail: "X11 with xdemineur", symbol: "square.grid.3x3.fill") {
-                        model.play(.mines)
+                    NavigationLink {
+                        DiagnosticsView(model: model)
+                    } label: {
+                        Label("Diagnostics", systemImage: "stethoscope")
                     }
-                    PlayRow(title: "Vulkan cube", detail: "vkcube on KosmicKrisp", symbol: "cube.fill") {
-                        model.play(.cube)
-                    }
-                    PlayRow(title: "OpenGL", detail: "glxgears on zink, ARM64 then x86 under FEX",
-                            symbol: "gearshape.2.fill") {
-                        model.play(.openGL)
-                    }
-                    PlayRow(title: "x86 cube", detail: "The PC's vkcube under FEX", symbol: "cpu") {
-                        model.play(.x86Cube)
-                    }
-                } header: {
-                    Text("Test sessions")
+                } footer: {
+                    Text("Engine checks and test sessions.")
                 }
-                .disabled(model.busy)
-                Section {
-                    Button("Self-test") { model.run(.selfTest) }
-                    Button("Vulkan check") { model.run(.vulkan) }
-                    Button("FEX check") { model.run(.fex) }
-                } header: {
-                    Text("Checks")
-                }
-                .disabled(model.busy)
-                Section {
-                    ForEach(Array(model.lines.suffix(80).enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                } header: {
-                    Text("Log")
-                }
+                LogSection(lines: model.lines)
             }
             .navigationTitle("MetalDeck")
             .toolbar {
@@ -176,6 +168,79 @@ struct HomeView: View {
         .onAppear {
             // A session is presented from the hosting controller, which is in the window only after this pass.
             DispatchQueue.main.async { model.runAutorun() }
+        }
+    }
+}
+
+private struct DiagnosticsView: View {
+    @ObservedObject var model: HomeModel
+    private let needsRuntime = "Needs Steam's Linux runtime, which comes with the first PC game"
+
+    var body: some View {
+        List {
+            Section {
+                PlayRow(title: "Self-test", detail: "Shell, Python, signals and the JIT", symbol: "checkmark.seal") {
+                    model.run(.selfTest)
+                }
+                PlayRow(title: "Vulkan check",
+                        detail: model.pcRuntimeInstalled ? "The GPU through KosmicKrisp, then the PC's vulkaninfo"
+                            : "The GPU through KosmicKrisp. The PC half needs Steam's Linux runtime",
+                        symbol: "cpu.fill") {
+                    model.run(.vulkan)
+                }
+                PlayRow(title: "FEX check",
+                        detail: model.pcRuntimeInstalled ? "PC programs and libraries under FEX" : needsRuntime,
+                        symbol: "memorychip") {
+                    model.run(.fex)
+                }
+                .disabled(!model.pcRuntimeInstalled)
+            } header: {
+                Text("Checks")
+            }
+            .disabled(model.busy)
+            Section {
+                PlayRow(title: "Mines", detail: "X11 with xdemineur", symbol: "square.grid.3x3.fill") {
+                    model.play(.mines)
+                }
+                PlayRow(title: "Vulkan cube", detail: "vkcube on KosmicKrisp", symbol: "cube.fill") {
+                    model.play(.cube)
+                }
+                PlayRow(title: "OpenGL",
+                        detail: model.pcRuntimeInstalled ? "glxgears on zink, ARM64 then x86 under FEX"
+                            : "glxgears on zink, ARM64 only. The x86 half needs Steam's Linux runtime",
+                        symbol: "gearshape.2.fill") {
+                    model.play(.openGL)
+                }
+                PlayRow(title: "x86 cube",
+                        detail: model.pcRuntimeInstalled ? "The PC's vkcube under FEX" : needsRuntime,
+                        symbol: "cube") {
+                    model.play(.x86Cube)
+                }
+                .disabled(!model.pcRuntimeInstalled)
+            } header: {
+                Text("Test sessions")
+            }
+            .disabled(model.busy)
+            LogSection(lines: model.lines)
+        }
+        .navigationTitle("Diagnostics")
+        .onAppear { model.refresh() }
+    }
+}
+
+private struct LogSection: View {
+    let lines: [String]
+
+    var body: some View {
+        Section {
+            ForEach(Array(lines.suffix(80).enumerated()), id: \.offset) { _, line in
+                Text(line)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+        } header: {
+            Text("Log")
         }
     }
 }

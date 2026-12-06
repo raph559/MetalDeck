@@ -6,7 +6,7 @@ MetalDeck is sideload-only. It needs JIT, so it runs from LiveContainer opened w
 
 ## Status
 
-Milestone 0: the app builds on Linux or WSL and starts Pinguin's sessions fullscreen. The home screen offers Steam (or its installer), four test sessions (Mines, Vulkan cube, OpenGL, x86 cube) and Pinguin's self-test, Vulkan and FEX checks.
+Milestone 0: the app builds on Linux or WSL and starts Pinguin's sessions fullscreen. The home screen offers Steam (or its installer). A Diagnostics screen holds Pinguin's self-test, Vulkan and FEX checks and four test sessions (Mines, Vulkan cube, OpenGL, x86 cube). The FEX check and the x86 cube stay greyed out until Steam's Linux runtime is installed: Pinguin takes their PC programs and libraries from it.
 
 Next:
 
@@ -34,7 +34,7 @@ The build runs on Linux or WSL. It needs:
 
 - an iPhoneOS SDK installed as a Swift SDK (`~/.swiftpm/swift-sdks`, for example from xtool), or `IPHONEOS_SDK` set to its directory;
 - swiftly's Swift and clang first on `PATH`. Ubuntu's clang cannot read the iPhoneOS 27 SDK headers;
-- Pinguin's guest root and cross toolchain: run `external/pinguin/tools/host-toolchain.sh`, then the FEX, x86 root, Mesa and benchmark-world steps that Pinguin's [iOS README](external/pinguin/ios/README.md) lists. They write to `~/.cache/metaldeck-native`.
+- Pinguin's guest root and cross toolchain: run `external/pinguin/tools/host-toolchain.sh`, then the FEX, x86 root, Mesa and benchmark-world steps that Pinguin's [iOS README](external/pinguin/ios/README.md) lists. They write to `~/.cache/pinguin` (`MD_NATIVE_CACHE`).
 
 ```sh
 export PATH="$HOME/.local/share/swiftly/bin:$PATH"
