@@ -34,7 +34,7 @@ The build runs on Linux or WSL. It needs:
 
 - an iPhoneOS SDK installed as a Swift SDK (`~/.swiftpm/swift-sdks`, for example from xtool), or `IPHONEOS_SDK` set to its directory;
 - swiftly's Swift and clang first on `PATH`. Ubuntu's clang cannot read the iPhoneOS 27 SDK headers;
-- Pinguin's guest root and cross toolchain: run `external/pinguin/tools/host-toolchain.sh`, then the FEX, x86 root, Mesa and benchmark-world steps that Pinguin's [iOS README](external/pinguin/ios/README.md) lists. They write to `~/.cache/pinguin` (`MD_NATIVE_CACHE`).
+- Pinguin's guest root and cross toolchain: run `external/pinguin/tools/host-toolchain.sh`, then the FEX, x86 root, Mesa and benchmark-world steps that Pinguin's [iOS README](external/pinguin/ios/README.md) lists. They write to `~/.cache/pinguin` (`PINGUIN_NATIVE_CACHE`).
 
 ```sh
 export PATH="$HOME/.local/share/swiftly/bin:$PATH"
@@ -42,7 +42,7 @@ python3 tools/package.py --check     # compile what changed and link the app, a 
 python3 tools/package.py             # build/MetalDeck-<version>.ipa
 ```
 
-Raise `--build` with every install: the app unpacks its Linux root only when the build number changes. Objective-C and C compile with `-Werror`, Swift with `-warnings-as-errors`. The packager fails on any linker output except the iOS platform notice that this toolchain's `ld64.lld` prints for every object file.
+The app unpacks its Linux root again only when the root's archives change (`NativeRoot.digest`), so an app-only build starts at once. Objective-C and C compile with `-Werror`, Swift with `-warnings-as-errors`. The packager fails on any linker output except the iOS platform notice that this toolchain's `ld64.lld` prints for every object file.
 
 ## Run
 

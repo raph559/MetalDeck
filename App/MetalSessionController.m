@@ -2,7 +2,7 @@
 #import "Gamepad.h"
 #import "PerformanceHUD.h"
 #import "Screen.h"
-#include "mdnative.h"
+#include "pinguin.h"
 #include "RFB.h"
 #include <fcntl.h>
 #include <stdatomic.h>
@@ -30,7 +30,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     double now = CFAbsoluteTimeGetCurrent();
     if (frames == 1 || now - last >= 5) {
         double seconds = frames == 1 ? 1 : now - last;
-        NSString *line = [NSString stringWithFormat:@"MD NATIVE display: %.1f frames/s received, %.1f shown, %ux%u "
+        NSString *line = [NSString stringWithFormat:@"PINGUIN display: %.1f frames/s received, %.1f shown, %ux%u "
                                                     @"(%u received, %u shown in all)",
                                                     (frames - reported_frames) / seconds, (shown - reported_shown) / seconds,
                                                     width, height, frames, shown];
@@ -183,11 +183,11 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 }
 
 // A line from the session: to the home screen's log and, until the screen attaches, under the spinner. The failed-call
-// trace (MD_NATIVE_TRACE_ERRORS) is mostly programs probing for features and stays in the session log.
+// trace (PINGUIN_NATIVE_TRACE_ERRORS) is mostly programs probing for features and stays in the session log.
 - (void)show:(NSString *)line {
     if ([line rangeOfString:@") failed with -"].location != NSNotFound) return;
     [self emit:line];
-    if (!_status.hidden) _statusLabel.text = [line stringByReplacingOccurrencesOfString:@"MD NATIVE " withString:@""];
+    if (!_status.hidden) _statusLabel.text = [line stringByReplacingOccurrencesOfString:@"PINGUIN " withString:@""];
 }
 
 - (void)startSession:(MetalSessionKind)kind {
@@ -216,7 +216,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     [self updateMenu];
     switch (kind) {
     case MetalSessionSteam:
-        engine.steamGeometry = [self steamGeometry];
+    case MetalSessionSteamDeck:
+        // The Deck interface runs at the Deck's own 1280x800 (the engine's default), the desktop one as large as fits.
+        engine.steamDeckInterface = kind == MetalSessionSteamDeck;
+        engine.steamGeometry = engine.steamDeckInterface ? nil : [self steamGeometry];
         [engine startSteamWithLine:line attach:attach];
         break;
     case MetalSessionMines: [engine startMinesWithLine:line attach:attach]; break;
@@ -241,10 +244,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 }
 
 - (void)attachScreen:(int)fd {
-    MDRFB *rfb = md_rfb_new(fd);
+    PinguinRFB *rfb = pinguin_rfb_new(fd);
     if (!rfb) {
         close(fd);
-        [self show:@"MD NATIVE FAIL display: out of memory"];
+        [self show:@"PINGUIN FAIL display: out of memory"];
         return;
     }
     _screen.rfb = rfb;
@@ -260,8 +263,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     Screen *screen = _screen;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         char message[128] = "";
-        md_rfb_run(rfb, receive_frame, (__bridge void *)screen, message, sizeof(message));
-        NSString *text = [NSString stringWithFormat:@"MD NATIVE display closed: %s", message];
+        pinguin_rfb_run(rfb, receive_frame, (__bridge void *)screen, message, sizeof(message));
+        NSString *text = [NSString stringWithFormat:@"PINGUIN display closed: %s", message];
         // Input stops going to this connection before it is freed.
         dispatch_sync(dispatch_get_main_queue(), ^{
             MetalSessionController *strong = weakSelf;
@@ -277,7 +280,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         });
         dispatch_async(screen.input, ^{
             close(rfb->fd);
-            md_rfb_free(rfb);
+            pinguin_rfb_free(rfb);
         });
     });
 }
@@ -462,7 +465,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 
     UIAction *dump = [UIAction actionWithTitle:@"Log guest state" image:[UIImage systemImageNamed:@"doc.text.magnifyingglass"]
                                     identifier:nil handler:^(UIAction *action) {
-        [weak show:@"MD NATIVE dumping guest processes"];
+        [weak show:@"PINGUIN dumping guest processes"];
         [MetalSessionController.engine dumpState];
     }];
     UIAction *stop = [UIAction actionWithTitle:@"Stop session" image:[UIImage systemImageNamed:@"stop.fill"] identifier:nil
@@ -478,12 +481,12 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 + (void)sceneWillResignActive {
     fprintf(stderr, "MetalDeck: not in front, guest paused\n");
     pinguin_gamepad_release();
-    md_native_set_paused(1);
+    pinguin_native_set_paused(1);
 }
 
 + (void)sceneDidBecomeActive {
     fprintf(stderr, "MetalDeck: in front, guest resumed\n");
-    md_native_set_paused(0);
+    pinguin_native_set_paused(0);
     [existing updateHUDVisibility];
 }
 

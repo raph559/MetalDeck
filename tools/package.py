@@ -214,8 +214,7 @@ if __name__ == "__main__":
     with (REPO / "App/Info.plist").open("rb") as source:
         defaults = plistlib.load(source)
     parser.add_argument("--version", default=defaults["CFBundleShortVersionString"])
-    parser.add_argument("--build", default=defaults["CFBundleVersion"],
-                        help="CFBundleVersion; raise it with every install, the app unpacks its root once per build")
+    parser.add_argument("--build", default=defaults["CFBundleVersion"], help="CFBundleVersion")
     parser.add_argument("--check", action="store_true", help="only compile and link the app binary into build/")
     mesa = parser.add_mutually_exclusive_group()
     mesa.add_argument("--mesa", type=Path, default=pinguin.RELEASE_MESA, metavar="ARCHIVE",

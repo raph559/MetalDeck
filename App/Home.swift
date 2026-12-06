@@ -39,7 +39,7 @@ final class HomeModel: ObservableObject {
 
     func append(_ line: String?) {
         guard let line else { return }
-        lines.append(line.replacingOccurrences(of: "MD NATIVE ", with: ""))
+        lines.append(line.replacingOccurrences(of: "PINGUIN ", with: ""))
         if lines.count > 5000 { lines.removeFirst(lines.count - 4000) }
     }
 
@@ -65,7 +65,7 @@ final class HomeModel: ObservableObject {
         return String(decoding: data, as: UTF8.self)
             .replacingOccurrences(of: "\0", with: "")
             .split(separator: "\n", omittingEmptySubsequences: false)
-            .map { $0.replacingOccurrences(of: "MD NATIVE ", with: "") }
+            .map { $0.replacingOccurrences(of: "PINGUIN ", with: "") }
     }
 
     func play(_ kind: MetalSessionKind) {
@@ -133,6 +133,7 @@ final class HomeModel: ObservableObject {
         case "x86cube": play(.x86Cube)
         case "opengl": play(.openGL)
         case "steam": play(.steam)
+        case "steamdeck": play(.steamDeck)
         default: break
         }
     }
@@ -148,6 +149,11 @@ struct HomeView: View {
                     if model.steamInstalled {
                         PlayRow(title: "Steam", detail: "Valve's ARM64 Linux client", symbol: "gamecontroller.fill") {
                             model.play(.steam)
+                        }
+                        PlayRow(title: "Steam Deck interface (test)",
+                                detail: "Steam's gamepad interface, as on a Steam Deck; time how long it takes to appear",
+                                symbol: "rectangle.on.rectangle") {
+                            model.play(.steamDeck)
                         }
                     } else {
                         PlayRow(title: "Install Steam", detail: "About 650 MB from Valve, no JIT needed",
