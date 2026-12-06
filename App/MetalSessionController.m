@@ -50,6 +50,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     UILabel *_statusLabel;
     NSTimer *_stall;
     BOOL _running;
+    BOOL _steam;
 }
 
 + (MetalSessionController *)shared {
@@ -196,6 +197,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     __weak MetalSessionController *weak = self;
     void (^line)(NSString *) = ^(NSString *text) { [weak show:text]; };
     void (^attach)(int) = ^(int fd) { [weak attachScreen:fd]; };
+    _steam = kind == MetalSessionSteam || kind == MetalSessionSteamDeck || kind == MetalSessionSteamDeckCPU ||
+             kind == MetalSessionSteamHidden;
     // Frame generation while playing: the engine paces the game to the frames a second to show divided by the
     // multiplier, and the screen makes the frames between.
     if (PinguinFrameGeneration()) {
@@ -223,6 +226,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         engine.steamDeckInterface = kind == MetalSessionSteamDeck || kind == MetalSessionSteamDeckCPU;
         engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
         engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent" ] : nil;
+        // Test: with no client yet, the engine must refuse the URL.
+        [engine record:[NSString stringWithFormat:@"MetalDeck: steam://open/main before Steam starts: %@",
+                                                  [engine openSteamURL:@"steam://open/main"] ? @"handed" : @"refused"]];
         engine.steamGeometry = [self steamGeometryWithHeight:engine.steamDeckInterface ? 800 : 600
                                                 wholeDisplay:engine.steamDeckInterface];
         [engine startSteamWithLine:line attach:attach];
@@ -473,6 +479,28 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [weak show:@"PINGUIN dumping guest processes"];
         [MetalSessionController.engine dumpState];
     }];
+    NSMutableArray<UIMenuElement *> *steamActions = [NSMutableArray array];
+    // Test: commands handed to the running Steam client, as the native home screen will send them.
+    NSArray<NSArray<NSString *> *> *commands = @[
+        @[ @"Show Steam window", @"" ], @[ @"Steam main window", @"steam://open/main" ],
+        @[ @"Steam Big Picture", @"steam://open/bigpicture" ], @[ @"Play Upload Labs", @"steam://rungameid/3606890" ],
+        @[ @"Install Doki Doki Literature Club", @"steam://install/698780" ]
+    ];
+    for (NSArray<NSString *> *command in commands) {
+        NSString *url = command[1];
+        UIAction *item = [UIAction actionWithTitle:command[0] image:nil identifier:nil handler:^(UIAction *action) {
+            PinguinEngine *engine = MetalSessionController.engine;
+            BOOL handed = url.length ? [engine openSteamURL:url] : [engine showSteamWindow];
+            NSString *text = [NSString stringWithFormat:@"MetalDeck: %@ %@", url.length ? url : @"show window",
+                                                        handed ? @"handed to Steam" : @"refused"];
+            [engine record:text];
+            [weak show:text];
+        }];
+        if (url.length) item.subtitle = url;
+        [steamActions addObject:item];
+    }
+    UIMenu *steam = [UIMenu menuWithTitle:@"Steam commands (test)" image:[UIImage systemImageNamed:@"paperplane"]
+                               identifier:nil options:0 children:steamActions];
     UIAction *stop = [UIAction actionWithTitle:@"Stop session" image:[UIImage systemImageNamed:@"stop.fill"] identifier:nil
                                        handler:^(UIAction *action) { [weak stop]; }];
     stop.attributes = UIMenuElementAttributesDestructive;
@@ -480,7 +508,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
                                   children:@[lowLag, shortQueue]];
     UIMenu *end = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
                                children:@[dump, stop]];
-    _menuButton.menu = [UIMenu menuWithTitle:@"" children:@[keyboard, hud, frames, scale, tuning, end]];
+    NSArray<UIMenuElement *> *items = @[ keyboard, hud, frames, scale, tuning, end ];
+    if (_steam) items = [@[ steam ] arrayByAddingObjectsFromArray:items];
+    _menuButton.menu = [UIMenu menuWithTitle:@"" children:items];
 }
 
 + (void)sceneWillResignActive {
