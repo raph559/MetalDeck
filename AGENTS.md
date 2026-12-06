@@ -11,7 +11,7 @@
 - Every build starts with `git submodule update --remote external/pinguin`, so MetalDeck builds on Pinguin's latest `main`. Commit the new pin with that build, so each build records the exact engine commit. If Pinguin's `main` breaks the build, report it to the Pinguin project instead of patching around it here.
 - Builds run in WSL (Ubuntu-24.04). From Windows, put the commands in a script file and run `wsl.exe -d Ubuntu-24.04 -- bash -l /mnt/c/.../script.sh`; `wsl.exe -- bash -lc '...'` expands `$VARS` in the outer shell. From Git Bash, prefix `MSYS_NO_PATHCONV=1`.
 - swiftly's toolchain must come first on `PATH` (`~/.local/share/swiftly/bin`). Ubuntu's clang fails on the iPhoneOS 27 SDK headers.
-- `python3 tools/package.py --check` compiles and links the app in about a minute. Use it for each change. `python3 tools/package.py` builds the IPA with the guest root.
+- `python3 tools/package.py --check` compiles what changed into `build/objects` and links the app in seconds. Use it for each change. `python3 tools/package.py` builds the IPA with the guest root.
 - The build must stay free of compiler and linker warnings. The only accepted output is `ld64.lld`'s iOS platform notice, which the packager filters by its exact text.
 - Swift calls Objective-C through `App/MetalDeck-Bridging.h`. Objective-C calls Swift through the generated `MetalDeck-Swift.h`. Keep `main`, the app delegate and the scene delegate in Objective-C, so the SwiftUI home screen stays one replaceable view controller.
 

@@ -11,10 +11,13 @@ unsigned: LiveContainer signs it on install.
 
 from pathlib import Path
 import argparse
+import concurrent.futures
 import importlib.util
+import os
 import platform
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,6 +29,8 @@ PINGUIN = REPO / "external/pinguin"
 # Pinguin's iOS runtime that any embedding app needs: the screen, sound, controller, HUD, Steam installer.
 ENGINE = PINGUIN / "ios/Engine"
 BUILD = REPO / "build"
+# Compiled objects, kept between builds: only sources that changed are compiled again.
+OBJECTS = BUILD / "objects"
 DEPLOYMENT = "16.0"
 sys.path.insert(0, str(PINGUIN / "ios/tools"))
 _spec = importlib.util.spec_from_file_location("pinguin_package", PINGUIN / "ios/tools/package.py")
@@ -55,10 +60,25 @@ def compiler():
     return flags
 
 
-def compile_swift(objects):
+def unchanged(output, stamp, key, inputs):
+    """Whether `output` came from the same command and no input changed since."""
+    if not output.exists() or not stamp.exists() or stamp.read_text() != key:
+        return False
+    built = output.stat().st_mtime
+    return all(path.exists() and path.stat().st_mtime <= built for path in inputs)
+
+
+def dependencies(depfile):
+    if not depfile.exists():
+        return [depfile]
+    rule = depfile.read_text().replace("\\\n", " ").split(":", 1)[1]
+    return [Path(name.replace("\\ ", " ")) for name in re.split(r"(?<!\\)\s+", rule.strip()) if name]
+
+
+def compile_swift():
     sdk = pinguin.apple_sdk()
     sources = sorted((REPO / "App").glob("*.swift"))
-    header = objects / "include/MetalDeck-Swift.h"
+    header = OBJECTS / "include/MetalDeck-Swift.h"
     header.parent.mkdir(parents=True, exist_ok=True)
     if platform.system() == "Darwin":
         swiftc = ["xcrun", "--sdk", "iphoneos", "swiftc"]
@@ -66,38 +86,74 @@ def compile_swift(objects):
     else:
         swiftc = ["swiftc", "-resource-dir", swift_resources(sdk), "-Xfrontend", "-enable-cross-import-overlays"]
         resources = [swift_resources(sdk)]
-    subprocess.run([*swiftc, "-target", f"arm64-apple-ios{DEPLOYMENT}", "-sdk", sdk, "-O", "-wmo",
-                    "-parse-as-library", "-swift-version", "5", "-warnings-as-errors", "-module-name", "MetalDeck",
-                    "-import-objc-header", REPO / "App/MetalDeck-Bridging.h",
-                    "-Xcc", "-I", "-Xcc", ENGINE,
-                    "-emit-object", "-o", objects / "swift.o", "-emit-objc-header-path", header, *sources], check=True)
-    return objects / "swift.o", header.parent, resources
+    output = OBJECTS / "swift.o"
+    command = [str(part) for part in [
+        *swiftc, "-target", f"arm64-apple-ios{DEPLOYMENT}", "-sdk", sdk, "-O", "-wmo",
+        "-parse-as-library", "-swift-version", "5", "-warnings-as-errors", "-module-name", "MetalDeck",
+        "-import-objc-header", REPO / "App/MetalDeck-Bridging.h", "-Xcc", "-I", "-Xcc", ENGINE,
+        "-emit-object", "-o", output, "-emit-objc-header-path", header, *sources]]
+    # The bridging header pulls in the app's and the engine's headers.
+    inputs = [*sources, *(REPO / "App").glob("*.h"), *ENGINE.glob("*.h"), *(PINGUIN / "include").rglob("*.h")]
+    stamp = OBJECTS / "swift.cmd"
+    if not unchanged(output, stamp, shlex.join(command), inputs) or not header.exists():
+        stamp.unlink(missing_ok=True)
+        subprocess.run(command, check=True)
+        stamp.write_text(shlex.join(command))
+    return output, header.parent, resources
 
 
-def compile_app(app, objects):
-    swift_object, swift_headers, resources = compile_swift(objects)
+def compile_object(flags, source):
+    """Compiles one C or Objective-C file into OBJECTS, unless its object is current. Returns the object and any
+    compiler output, which fails the build."""
+    output = OBJECTS / (source.relative_to(REPO).as_posix().replace("/", "__") + ".o")
+    depfile, stamp = output.with_suffix(".d"), output.with_suffix(".cmd")
+    command = [str(part) for part in [*flags, "-c", source, "-o", output, "-MMD", "-MF", depfile]]
+    key = shlex.join(command)
+    if unchanged(output, stamp, key, dependencies(depfile)):
+        return output, ""
+    stamp.unlink(missing_ok=True)
+    result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+    if result.returncode or result.stderr.strip():
+        output.unlink(missing_ok=True)
+        return output, result.stderr.strip() or f"{source} failed to compile"
+    stamp.write_text(key)
+    return output, ""
+
+
+def compile_app(binary):
+    """Compiles what changed since the last build into build/objects and links the app binary."""
+    OBJECTS.mkdir(parents=True, exist_ok=True)
+    swift_object, swift_headers, resources = compile_swift()
     sdk = pinguin.apple_sdk()
     engine = [*sorted((PINGUIN / "core").glob("*.c")), *sorted((PINGUIN / "core").glob("*_darwin.S")),
               PINGUIN / "host/host_darwin.c", PINGUIN / "gl/host_gl.c", PINGUIN / "vk/host_vk.c"]
     shell = [*sorted(ENGINE.glob("*.m")), *sorted(ENGINE.glob("*.c")), *sorted((REPO / "App").glob("*.m"))]
+    flags = [*(flag for flag in compiler() if not str(flag).endswith(".a")),  # the runtime library is a link input
+             "-fobjc-arc", "-Wno-unused-command-line-argument", "-Wno-missing-field-initializers",
+             "-I", PINGUIN / "ios/external/libarchive", "-I", ENGINE, "-I", REPO / "App", "-I", swift_headers,
+             "-I", PINGUIN / "include", "-I", PINGUIN / "core", "-I", PINGUIN / "host", "-I", PINGUIN / "gl",
+             "-I", PINGUIN / "vk"]
+    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+        compiled = list(pool.map(lambda source: compile_object(flags, source), [*shell, *engine]))
+    failures = [message for _, message in compiled if message]
+    for message in failures:
+        print(message, file=sys.stderr)
+    if failures:
+        raise SystemExit("The app build failed or printed warnings.")
     swift_libraries = [flag for path in resources for flag in ("-L", path / "iphoneos")]
     command = [*compiler(), "-fobjc-arc", "-framework", "Foundation", "-framework", "UIKit",
                "-framework", "SwiftUI", "-framework", "CoreGraphics", "-framework", "Metal",
                "-framework", "QuartzCore", "-framework", "AVFoundation", "-framework", "GameController",
                "-weak_framework", "MetalFX", "-Wl,-rpath,@executable_path/Frameworks", "-Wl,-rpath,/usr/lib/swift",
                *swift_libraries, "-L", sdk / "usr/lib/swift",
-               "-I", PINGUIN / "ios/external/libarchive", "-larchive", "-lz", "-lresolv",
-               "-I", ENGINE, "-I", REPO / "App", "-I", swift_headers,
-               "-I", PINGUIN / "include", "-I", PINGUIN / "core", "-I", PINGUIN / "host", "-I", PINGUIN / "gl",
-               "-I", PINGUIN / "vk", "-Wno-missing-field-initializers",
-               *shell, *engine, swift_object, "-o", app / "MetalDeck"]
+               "-larchive", "-lz", "-lresolv", *(output for output, _ in compiled), swift_object, "-o", binary]
     result = subprocess.run([str(part) for part in command], stderr=subprocess.PIPE, text=True)
     output = [line for line in result.stderr.splitlines() if line.strip()]
     unexpected = [line for line in output if not KNOWN_LINKER_NOTICE.match(line)]
     for line in unexpected:
         print(line, file=sys.stderr)
     if result.returncode or unexpected:
-        raise SystemExit(f"The app build {'failed' if result.returncode else 'printed warnings'}.")
+        raise SystemExit(f"The app link {'failed' if result.returncode else 'printed warnings'}.")
     if output:
         print(f"ld64.lld printed its iOS platform notice {len(output)} times and nothing else.", flush=True)
 
@@ -122,9 +178,7 @@ def notices(app):
 
 
 def check():
-    BUILD.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="metaldeck-check-") as tmp:
-        compile_app(BUILD, Path(tmp))
+    compile_app(BUILD / "MetalDeck")
     print(BUILD / "MetalDeck")
 
 
@@ -137,7 +191,7 @@ def package(version, build, mesa):
         work = Path(tmp)
         app = work / "Payload/MetalDeck.app"
         app.mkdir(parents=True)
-        compile_app(app, work / "objects")
+        compile_app(app / "MetalDeck")
         pinguin.embed_graphics(app)
         pinguin.BUILD.mkdir(parents=True, exist_ok=True)
         pinguin.guest_root(app, mesa)

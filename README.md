@@ -38,7 +38,7 @@ The build runs on Linux or WSL. It needs:
 
 ```sh
 export PATH="$HOME/.local/share/swiftly/bin:$PATH"
-python3 tools/package.py --check     # compile and link the app only, about a minute
+python3 tools/package.py --check     # compile what changed and link the app, a few seconds
 python3 tools/package.py             # build/MetalDeck-<version>.ipa
 ```
 
