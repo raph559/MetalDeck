@@ -242,7 +242,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 - (void)setScreenShown:(BOOL)shown {
     _screenShown = shown;
     if (shown) {
-        if (_mode != MetalScreenSteam) [self watchForStall];
+        [self watchForStall];
     } else {
         [_stall invalidate];
         _stall = nil;
@@ -549,16 +549,15 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         leave = [UIAction actionWithTitle:@"Stop session" image:[UIImage systemImageNamed:@"stop.fill"] identifier:nil
                                   handler:^(UIAction *action) { [weak stop]; }];
     } else {
-        BOOL game = _mode == MetalScreenGame;
-        leave = [UIAction actionWithTitle:game ? @"Close the game" : @"Back to MetalDeck"
-                                    image:[UIImage systemImageNamed:game ? @"xmark.circle.fill" : @"chevron.backward"]
+        leave = [UIAction actionWithTitle:@"Close the game"
+                                    image:[UIImage systemImageNamed:@"xmark.circle.fill"]
                                identifier:nil
                                   handler:^(UIAction *action) {
             void (^handler)(void) = weak.leaveHandler;
             if (handler) handler();
         }];
     }
-    if (_mode != MetalScreenSteam) leave.attributes = UIMenuElementAttributesDestructive;
+    leave.attributes = UIMenuElementAttributesDestructive;
     UIMenu *tuning = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
                                   children:@[lowLag, shortQueue]];
     UIMenu *end = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline

@@ -688,7 +688,7 @@ fn pread_exact_at(file: &File, offset: u64, buf: &mut [u8]) -> std::io::Result<(
     file.read_exact_at(buf, offset)
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "ios"))]
 pub fn available_space_bytes(path: &Path) -> Option<u64> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -700,7 +700,7 @@ pub fn available_space_bytes(path: &Path) -> Option<u64> {
     Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "ios")))]
 pub fn available_space_bytes(_path: &Path) -> Option<u64> {
     None
 }

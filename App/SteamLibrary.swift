@@ -1,5 +1,27 @@
 import Foundation
 
+struct StoreLibraryLaunch: Equatable, Sendable {
+    let executable: String
+    let arguments: String
+    let workingDir: String
+}
+
+struct StoreLibraryGame: Equatable, Sendable {
+    let appId: UInt32
+    let name: String
+    let installDir: String
+    let launch: StoreLibraryLaunch?
+    let linuxDownload: Int64
+    let linuxDisk: Int64
+    let developer: String
+    let publisher: String
+    let released: TimeInterval
+    let reviewScore: Int
+    let reviewPercent: Int
+    let metacritic: Int
+    let controllerSupport: String
+}
+
 struct LaunchEntry: Equatable {
     let executable: String
     let arguments: [String]
@@ -159,6 +181,51 @@ enum SteamLibrary {
         for (appid, game) in games {
             let state = install(appid: appid, folders: folders, guestRoot: guestRoot)
             if state != game.install { games[appid]?.install = state }
+        }
+        return Library(games: games)
+    }
+
+    // Merges owned games fetched directly from Steam CM (native Stores) into the local VDF library, so a fresh
+    // install without appinfo.vdf or newly bought games appear without ever running the web helper.
+    static func merge(local: Library, remote: [StoreLibraryGame], steamRoot: URL, guestRoot: URL) -> Library {
+        guard !remote.isEmpty else { return local }
+        let folders = libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot)
+        let cache = steamRoot.appendingPathComponent("appcache/librarycache")
+        var games = local.games
+        for entry in remote {
+            if games[entry.appId] != nil { continue }
+            var details = GameDetails()
+            if !entry.developer.isEmpty { details.developer = entry.developer }
+            if !entry.publisher.isEmpty { details.publisher = entry.publisher }
+            if entry.released > 0 { details.released = Date(timeIntervalSince1970: entry.released) }
+            if (1...9).contains(entry.reviewScore) {
+                details.review = GameReview(score: entry.reviewScore, percent: entry.reviewPercent)
+            }
+            if entry.metacritic > 0 { details.metacritic = entry.metacritic }
+            switch entry.controllerSupport {
+            case "full": details.controller = .full
+            case "partial": details.controller = .partial
+            default: break
+            }
+            details.download = entry.linuxDownload
+            details.disk = entry.linuxDisk
+            let launch = entry.launch.map {
+                LaunchEntry(executable: $0.executable, arguments: splitArguments($0.arguments),
+                            workingDir: $0.workingDir.isEmpty ? nil : $0.workingDir)
+            }
+            let folder = cache.appendingPathComponent(String(entry.appId))
+            func cached(_ names: [String]) -> URL? {
+                names.lazy.map { folder.appendingPathComponent($0) }
+                    .first { FileManager.default.fileExists(atPath: $0.path) }
+            }
+            let art = GameArt(cover: cached(["library_600x900_2x.jpg", "library_600x900.jpg"]),
+                              hero: cached(["library_hero.jpg"]),
+                              heroBlur: nil,
+                              logo: cached(["logo.png"]))
+            games[entry.appId] = Game(id: entry.appId, name: entry.name, art: art, lastPlayed: nil,
+                                      playtimeMinutes: 0,
+                                      install: install(appid: entry.appId, folders: folders, guestRoot: guestRoot),
+                                      launch: launch, details: details)
         }
         return Library(games: games)
     }

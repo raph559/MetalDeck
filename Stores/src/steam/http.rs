@@ -13,6 +13,7 @@ const MAX_ERROR_BODY_BYTES: usize = 64 << 10;
 pub struct Response {
     pub status: u16,
     pub content_length: Option<u64>,
+    pub eresult: Option<i32>,
     pub body: Vec<u8>,
 }
 
@@ -21,10 +22,28 @@ pub fn get(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result<Respons
         .enable_all()
         .build()
         .map_err(|err| format!("runtime: {err}"))?;
-    runtime.block_on(get_async(url, timeout, ca_bundle_path))
+    runtime.block_on(send_async(url, None, timeout, ca_bundle_path))
 }
 
-async fn get_async(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result<Response, String> {
+pub fn post_form(
+    url: &str,
+    form_body: &str,
+    timeout: Duration,
+    ca_bundle_path: &str,
+) -> Result<Response, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|err| format!("runtime: {err}"))?;
+    runtime.block_on(send_async(url, Some(form_body), timeout, ca_bundle_path))
+}
+
+async fn send_async(
+    url: &str,
+    form_body: Option<&str>,
+    timeout: Duration,
+    ca_bundle_path: &str,
+) -> Result<Response, String> {
     let mut builder = reqwest::Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(crate::fetch_tuning::connect_timeout())
@@ -40,13 +59,27 @@ async fn get_async(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result
     let client = builder
         .build()
         .map_err(|err| format!("http client: {err}"))?;
-    let response = client
-        .get(url)
+    let request = match form_body {
+        Some(body) => client
+            .post(url)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                "application/x-www-form-urlencoded",
+            )
+            .body(body.to_string()),
+        None => client.get(url),
+    };
+    let response = request
         .send()
         .await
-        .map_err(|err| format!("http get: {}", err.without_url()))?;
+        .map_err(|err| format!("http request: {}", err.without_url()))?;
     let status = response.status().as_u16();
     let content_length = response.content_length();
+    let eresult = response
+        .headers()
+        .get("x-eresult")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<i32>().ok());
     let limit = if status == 200 {
         MAX_BODY_BYTES
     } else {
@@ -74,6 +107,7 @@ async fn get_async(url: &str, timeout: Duration, ca_bundle_path: &str) -> Result
     Ok(Response {
         status,
         content_length,
+        eresult,
         body,
     })
 }

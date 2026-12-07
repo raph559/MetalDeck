@@ -2,6 +2,7 @@
 //! the client's library folder and registers it the way the client does. Derived from WinNative's
 //! wn-steam-client (GPL-3.0-or-later); see `NOTICE.md` in this directory.
 
+pub mod auth;
 pub mod base64;
 pub mod cdn;
 pub mod cm_client;
@@ -38,7 +39,16 @@ pub mod vdf;
 pub mod wire_format;
 pub mod ws_connection;
 
-pub const LOG_TAG: &str = "DroidDeckSteam";
+pub const LOG_TAG: &str = "MetalDeckSteam";
+
+static LOGGER: std::sync::Mutex<Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>> =
+    std::sync::Mutex::new(None);
+
+pub fn set_logger(logger: Option<std::sync::Arc<dyn Fn(&str) + Send + Sync>>) {
+    if let Ok(mut slot) = LOGGER.lock() {
+        *slot = logger;
+    }
+}
 
 #[cfg(target_os = "android")]
 #[link(name = "log")]
@@ -46,8 +56,13 @@ unsafe extern "C" {
     fn __android_log_write(prio: i32, tag: *const i8, text: *const i8) -> i32;
 }
 
-/// One line to logcat under [`LOG_TAG`]. Never pass a token or any other secret.
+/// Logs one line without tokens or secrets.
 pub fn log(message: &str) {
+    if let Ok(guard) = LOGGER.lock() {
+        if let Some(cb) = guard.as_ref() {
+            cb(message);
+        }
+    }
     #[cfg(target_os = "android")]
     {
         use std::ffi::CString;
@@ -60,9 +75,5 @@ pub fn log(message: &str) {
         unsafe {
             let _ = __android_log_write(4, tag.as_ptr().cast(), text.as_ptr().cast());
         }
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        let _ = message;
     }
 }

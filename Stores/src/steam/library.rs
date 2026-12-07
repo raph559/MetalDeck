@@ -11,12 +11,32 @@ const PACKAGE_BATCH: usize = 200;
 const APP_BATCH: usize = 100;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LaunchEntry {
+    pub executable: String,
+    pub arguments: String,
+    pub working_dir: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Game {
     pub app_id: u32,
     pub name: String,
     pub install_dir: String,
     pub app_type: String,
     pub free: bool,
+    pub linux_launch: Option<LaunchEntry>,
+    pub linux_download: u64,
+    pub linux_disk: u64,
+    pub developer: String,
+    pub publisher: String,
+    pub released: u64,
+    pub review_score: u32,
+    pub review_percent: u32,
+    pub metacritic: u32,
+    pub controller_support: String,
+    pub cover_path: String,
+    pub hero_path: String,
+    pub logo_path: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -51,6 +71,130 @@ pub fn package_depot_ids(buffer: &[u8]) -> Vec<u32> {
     package_ids(buffer, "depotids")
 }
 
+fn str_at(node: &KVNode, path: &[&str]) -> String {
+    let mut cur = node;
+    for key in path {
+        match cur.child(key) {
+            Some(next) => cur = next,
+            None => return String::new(),
+        }
+    }
+    if cur.is_object() {
+        String::new()
+    } else {
+        cur.as_string("")
+    }
+}
+
+fn linux_launch_entry(info: &KVNode) -> Option<LaunchEntry> {
+    let launch = info.child("config")?.child("launch")?;
+    let mut entries: Vec<&KVNode> = launch.children.iter().filter(|c| c.is_object()).collect();
+    entries.sort_by_key(|c| c.name.parse::<u32>().unwrap_or(u32::MAX));
+    let mut best: Option<(u8, LaunchEntry)> = None;
+    for entry in entries {
+        let kind = str_at(entry, &["type"]).to_ascii_lowercase();
+        let rank = match kind.as_str() {
+            "" | "default" => 0,
+            "none" => 1,
+            k if k.starts_with("option") => 2,
+            _ => continue,
+        };
+        if best.as_ref().is_some_and(|(r, _)| rank >= *r) {
+            continue;
+        }
+        let executable = str_at(entry, &["executable"]).replace('\\', "/");
+        if executable.is_empty() {
+            continue;
+        }
+        let oslist = str_at(entry, &["config", "oslist"]).to_ascii_lowercase();
+        let systems: Vec<&str> = oslist
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        let lower = executable.to_ascii_lowercase();
+        let is_linux = systems.contains(&"linux")
+            || (systems.is_empty() && !lower.ends_with(".exe") && !lower.ends_with(".bat"));
+        if !is_linux {
+            continue;
+        }
+        let working_dir = str_at(entry, &["workingdir"]).replace('\\', "/");
+        best = Some((
+            rank,
+            LaunchEntry {
+                executable,
+                arguments: str_at(entry, &["arguments"]),
+                working_dir,
+            },
+        ));
+        if rank == 0 {
+            break;
+        }
+    }
+    best.map(|(_, e)| e)
+}
+
+fn linux_depot_sizes(info: &KVNode) -> (u64, u64) {
+    let Some(depots) = info.child("depots") else {
+        return (0, 0);
+    };
+    let (mut dl, mut disk) = (0u64, 0u64);
+    for depot in &depots.children {
+        if depot.name.parse::<u32>().is_err() || !depot.is_object() {
+            continue;
+        }
+        if depot.child("dlcappid").is_some()
+            || depot.child("sharedinstall").is_some()
+            || depot.child("depotfromapp").is_some()
+            || depot.child("optional").is_some()
+        {
+            continue;
+        }
+        let config = depot.child("config");
+        let oslist = config
+            .map(|c| str_at(c, &["oslist"]).to_ascii_lowercase())
+            .unwrap_or_default();
+        let lang = config
+            .map(|c| str_at(c, &["language"]).to_ascii_lowercase())
+            .unwrap_or_default();
+        let low_v = config.is_some_and(|c| c.child("lowviolence").is_some());
+        if !(oslist.is_empty() || oslist.contains("linux"))
+            || !(lang.is_empty() || lang == "english")
+            || low_v
+        {
+            continue;
+        }
+        if let Some((_, size, download)) = crate::steam::plan::public_manifest(depot) {
+            dl = dl.saturating_add(download);
+            disk = disk.saturating_add(size);
+        }
+    }
+    (dl, disk)
+}
+
+fn asset_path(common: &KVNode, key: &str) -> String {
+    let Some(asset) = common.child("library_assets_full").and_then(|a| a.child(key)) else {
+        return String::new();
+    };
+    for size in ["image2x", "image"] {
+        if let Some(images) = asset.child(size) {
+            if let Some(en) = images.child("english") {
+                let s = en.as_string("");
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+            if let Some(first) = images.children.first() {
+                let s = first.as_string("");
+                if !s.is_empty() {
+                    return s;
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 /// A library entry for an app, or `None` when it is not a game.
 pub fn game_from_appinfo(app_id: u32, appinfo: &KVNode) -> Option<Game> {
     let info = crate::steam::plan::appinfo_root(appinfo);
@@ -62,12 +206,79 @@ pub fn game_from_appinfo(app_id: u32, appinfo: &KVNode) -> Option<Game> {
     if name.is_empty() {
         return None;
     }
+    let (linux_download, linux_disk) = linux_depot_sizes(info);
+    let common = info.child("common");
+    let mut developer = String::new();
+    let mut publisher = String::new();
+    if let Some(assocs) = common.and_then(|c| c.child("associations")) {
+        for assoc in &assocs.children {
+            let n = str_at(assoc, &["name"]);
+            if n.is_empty() {
+                continue;
+            }
+            match str_at(assoc, &["type"]).as_str() {
+                "developer" if developer.is_empty() => developer = n,
+                "publisher" if publisher.is_empty() => publisher = n,
+                _ => {}
+            }
+        }
+    }
+    if developer.is_empty() {
+        developer = str_at(info, &["extended", "developer"]);
+    }
+    if publisher.is_empty() {
+        publisher = str_at(info, &["extended", "publisher"]);
+    }
+    let released = common
+        .and_then(|c| {
+            c.child("steam_release_date")
+                .or_else(|| c.child("original_release_date"))
+        })
+        .map(|n| n.as_uint(0))
+        .unwrap_or(0);
+    let review_score = common
+        .and_then(|c| c.child("review_score"))
+        .map(|n| n.as_uint(0) as u32)
+        .unwrap_or(0);
+    let review_percent = common
+        .and_then(|c| c.child("review_percentage"))
+        .map(|n| n.as_uint(0) as u32)
+        .unwrap_or(0);
+    let metacritic = common
+        .and_then(|c| c.child("metacritic_score"))
+        .map(|n| n.as_uint(0) as u32)
+        .unwrap_or(0);
+    let controller_support = common
+        .map(|c| str_at(c, &["controller_support"]).to_ascii_lowercase())
+        .unwrap_or_default();
+    let (cover_path, hero_path, logo_path) = common
+        .map(|c| {
+            (
+                asset_path(c, "library_capsule"),
+                asset_path(c, "library_hero"),
+                asset_path(c, "library_logo"),
+            )
+        })
+        .unwrap_or_default();
     Some(Game {
         app_id,
         name,
         install_dir: crate::steam::plan::app_install_dir(info),
         app_type: app_type.to_ascii_lowercase(),
         free: crate::steam::plan::is_free(info),
+        linux_launch: linux_launch_entry(info),
+        linux_download,
+        linux_disk,
+        developer,
+        publisher,
+        released,
+        review_score,
+        review_percent,
+        metacritic,
+        controller_support,
+        cover_path,
+        hero_path,
+        logo_path,
     })
 }
 
@@ -89,6 +300,23 @@ pub fn games_json(games: &[Game]) -> Value {
             "installDir": g.install_dir,
             "type": g.app_type,
             "free": g.free,
+            "launch": g.linux_launch.as_ref().map(|l| json!({
+                "executable": l.executable,
+                "arguments": l.arguments,
+                "workingDir": l.working_dir,
+            })),
+            "linuxDownload": g.linux_download,
+            "linuxDisk": g.linux_disk,
+            "developer": g.developer,
+            "publisher": g.publisher,
+            "released": g.released,
+            "reviewScore": g.review_score,
+            "reviewPercent": g.review_percent,
+            "metacritic": g.metacritic,
+            "controllerSupport": g.controller_support,
+            "coverPath": g.cover_path,
+            "heroPath": g.hero_path,
+            "logoPath": g.logo_path,
         })).collect::<Vec<_>>(),
     })
 }

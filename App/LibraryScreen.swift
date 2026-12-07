@@ -3,6 +3,7 @@ import SwiftUI
 // Every game, in tabs, sorted and searched; the controller moves over the grid and types with its own keyboard.
 struct LibraryScreen: View {
     @ObservedObject var state: HomeState
+    @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
     let insets: EdgeInsets
     @FocusState private var searchFocused: Bool
@@ -217,7 +218,7 @@ struct LibraryScreen: View {
                               alignment: .leading, spacing: 16) {
                         ForEach(Array(shelf.enumerated()), id: \.element.id) { index, game in
                             VStack(alignment: .leading, spacing: 6) {
-                                CoverCard(game: game, height: coverHeight,
+                                CoverCard(game: game, download: service.downloads[game.id], height: coverHeight,
                                           focused: pad.connected && !state.keyboardOpen && index == state.grid.index)
                                 Text(game.name)
                                     .font(.system(size: 12, weight: .medium))

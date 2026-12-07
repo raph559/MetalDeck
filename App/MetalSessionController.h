@@ -12,12 +12,11 @@ typedef NS_ENUM(NSInteger, MetalSessionKind) {
     MetalSessionDesktop,
 };
 
-// What the screen shows, which sets the menu's last item: a test session (Stop session), a Steam game (Close the
-// game) or Steam's own window (Back to MetalDeck).
+// What the screen shows, which sets the menu's last item: a test session (Stop session) or a Steam game (Close the
+// game).
 typedef NS_ENUM(NSInteger, MetalScreenMode) {
     MetalScreenTest,
     MetalScreenGame,
-    MetalScreenSteam,
 };
 
 // The X server's screen with the performance HUD, touch, keyboard and controller input. Its view stays in the window

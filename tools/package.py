@@ -28,6 +28,8 @@ REPO = Path(__file__).resolve().parents[1]
 PINGUIN = REPO / "external/pinguin"
 # Pinguin's iOS runtime that any embedding app needs: the screen, sound, controller, HUD, Steam installer.
 ENGINE = PINGUIN / "ios/Engine"
+STORES = REPO / "Stores"
+STORES_INCLUDE = STORES / "include"
 BUILD = REPO / "build"
 # Compiled objects, kept between builds: only sources that changed are compiled again.
 OBJECTS = BUILD / "objects"
@@ -75,6 +77,30 @@ def dependencies(depfile):
     return [Path(name.replace("\\ ", " ")) for name in re.split(r"(?<!\\)\s+", rule.strip()) if name]
 
 
+def compile_stores(sdk):
+    """Builds Stores/ as an arm64 iOS static library unless its inputs are unchanged."""
+    output = STORES / "target/aarch64-apple-ios/release/libmetaldeckstores.a"
+    stamp = OBJECTS / "stores.cmd"
+    clang = shutil.which("clang") or "clang"
+    ar = shutil.which("llvm-ar") or shutil.which("ar") or "ar"
+    command = ["cargo", "rustc", "--lib", "--release", "--target", "aarch64-apple-ios", "--", "-D", "warnings"]
+    env = {
+        **os.environ,
+        "SDKROOT": str(sdk),
+        "IPHONEOS_DEPLOYMENT_TARGET": DEPLOYMENT,
+        "CC_aarch64_apple_ios": clang,
+        "AR_aarch64_apple_ios": ar,
+        "CFLAGS_aarch64_apple_ios": f"-target arm64-apple-ios{DEPLOYMENT} -isysroot {sdk}",
+    }
+    key = shlex.join([*command, str(sdk), clang, ar])
+    inputs = [STORES / "Cargo.toml", STORES / "Cargo.lock", *sorted((STORES / "src").rglob("*.rs"))]
+    if not unchanged(output, stamp, key, inputs):
+        stamp.unlink(missing_ok=True)
+        subprocess.run(command, cwd=STORES, env=env, check=True)
+        stamp.write_text(key)
+    return output
+
+
 def compile_swift():
     sdk = pinguin.apple_sdk()
     sources = sorted((REPO / "App").glob("*.swift"))
@@ -91,13 +117,15 @@ def compile_swift():
         *swiftc, "-target", f"arm64-apple-ios{DEPLOYMENT}", "-sdk", sdk, "-O", "-wmo",
         "-parse-as-library", "-swift-version", "5", "-warnings-as-errors", "-module-name", "MetalDeck",
         "-import-objc-header", REPO / "App/MetalDeck-Bridging.h", "-Xcc", "-I", "-Xcc", ENGINE,
+        "-Xcc", "-I", "-Xcc", STORES_INCLUDE,
         "-emit-object", "-o", output, "-emit-objc-header-path", header, *sources]]
-    # The bridging header pulls in the app's and the engine's headers.
-    inputs = [*sources, *(REPO / "App").glob("*.h"), *ENGINE.glob("*.h"), *(PINGUIN / "include").rglob("*.h")]
+    # The bridging header pulls in the app's, stores' and engine's headers.
+    inputs = [*sources, *(REPO / "App").glob("*.h"), *STORES_INCLUDE.glob("*.h"), *ENGINE.glob("*.h"),
+              *(PINGUIN / "include").rglob("*.h")]
     stamp = OBJECTS / "swift.cmd"
     if not unchanged(output, stamp, shlex.join(command), inputs) or not header.exists():
         stamp.unlink(missing_ok=True)
-        subprocess.run(command, check=True)
+        subprocess.run(command, cwd=OBJECTS, check=True)
         stamp.write_text(shlex.join(command))
     return output, header.parent, resources
 
@@ -123,16 +151,17 @@ def compile_object(flags, source):
 def compile_app(binary):
     """Compiles what changed since the last build into build/objects and links the app binary."""
     OBJECTS.mkdir(parents=True, exist_ok=True)
-    swift_object, swift_headers, resources = compile_swift()
     sdk = pinguin.apple_sdk()
+    stores_lib = compile_stores(sdk)
+    swift_object, swift_headers, resources = compile_swift()
     engine = [*sorted((PINGUIN / "core").glob("*.c")), *sorted((PINGUIN / "core").glob("*_darwin.S")),
               PINGUIN / "host/host_darwin.c", PINGUIN / "gl/host_gl.c", PINGUIN / "vk/host_vk.c"]
     shell = [*sorted(ENGINE.glob("*.m")), *sorted(ENGINE.glob("*.c")), *sorted((REPO / "App").glob("*.m"))]
     flags = [*(flag for flag in compiler() if not str(flag).endswith(".a")),  # the runtime library is a link input
              "-fobjc-arc", "-Wno-unused-command-line-argument", "-Wno-missing-field-initializers",
-             "-I", PINGUIN / "ios/external/libarchive", "-I", ENGINE, "-I", REPO / "App", "-I", swift_headers,
-             "-I", PINGUIN / "include", "-I", PINGUIN / "core", "-I", PINGUIN / "host", "-I", PINGUIN / "gl",
-             "-I", PINGUIN / "vk"]
+             "-I", PINGUIN / "ios/external/libarchive", "-I", ENGINE, "-I", STORES_INCLUDE, "-I", REPO / "App",
+             "-I", swift_headers, "-I", PINGUIN / "include", "-I", PINGUIN / "core", "-I", PINGUIN / "host",
+             "-I", PINGUIN / "gl", "-I", PINGUIN / "vk"]
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         compiled = list(pool.map(lambda source: compile_object(flags, source), [*shell, *engine]))
     failures = [message for _, message in compiled if message]
@@ -142,11 +171,13 @@ def compile_app(binary):
         raise SystemExit("The app build failed or printed warnings.")
     swift_libraries = [flag for path in resources for flag in ("-L", path / "iphoneos")]
     command = [*compiler(), "-fobjc-arc", "-framework", "Foundation", "-framework", "UIKit",
-               "-framework", "SwiftUI", "-framework", "CoreGraphics", "-framework", "Metal",
-               "-framework", "QuartzCore", "-framework", "AVFoundation", "-framework", "GameController",
-               "-weak_framework", "MetalFX", "-Wl,-rpath,@executable_path/Frameworks", "-Wl,-rpath,/usr/lib/swift",
+               "-framework", "SwiftUI", "-framework", "CoreGraphics", "-framework", "CoreImage",
+               "-framework", "Metal", "-framework", "QuartzCore", "-framework", "AVFoundation",
+               "-framework", "GameController", "-weak_framework", "MetalFX",
+               "-Wl,-rpath,@executable_path/Frameworks", "-Wl,-rpath,/usr/lib/swift",
                *swift_libraries, "-L", sdk / "usr/lib/swift",
-               "-larchive", "-lz", "-lresolv", *(output for output, _ in compiled), swift_object, "-o", binary]
+               "-larchive", "-lz", "-lresolv", *(output for output, _ in compiled), swift_object, stores_lib,
+               "-o", binary]
     result = subprocess.run([str(part) for part in command], stderr=subprocess.PIPE, text=True)
     output = [line for line in result.stderr.splitlines() if line.strip()]
     unexpected = [line for line in output if not KNOWN_LINKER_NOTICE.match(line)]

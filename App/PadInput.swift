@@ -128,7 +128,6 @@ final class InputRouter {
         guard let root, root.screenInFront else { return .none }
         switch root.session.mode {
         case .game: return .game
-        case .steam: return .steam
         default: return .test
         }
     }
@@ -220,12 +219,12 @@ final class InputRouter {
             }
             switch button {
             case .a:
-                switch pageCommand(state.pageFocus, notSignedIn: service.state == .notSignedIn) {
+                switch pageCommand(state.pageFocus, notSignedIn: !game.isInstalled && !service.storeState.isSignedIn) {
                 case .primary:
                     primary(game)
                 case .signIn:
                     Haptics.medium()
-                    service.showSteam(reason: .signIn)
+                    state.cover = .signIn
                 case .openShot(let index):
                     Haptics.light()
                     state.viewer = index
@@ -264,7 +263,7 @@ final class InputRouter {
             switch button {
             case .a:
                 Haptics.medium()
-                service.showSteam(reason: .signIn)
+                state.cover = .signIn
             case .menu: openMenu()
             default: break
             }
@@ -293,17 +292,16 @@ final class InputRouter {
     }
 
     func primary(_ game: Game) {
-        guard game.canRunHere, service.canPlay, service.installs[game.id] == nil else { return }
+        guard game.canRunHere, service.downloads[game.id] == nil else { return }
         switch game.install {
         case .installed:
+            guard service.canPlay else { return }
             Haptics.medium()
             service.play(game)
-        case .notInstalled:
+        case .notInstalled, .downloading:
+            guard service.canInstall else { return }
             Haptics.medium()
             service.install(game)
-            state.followDownloads()
-        case .downloading:
-            break
         }
     }
 
@@ -324,8 +322,6 @@ final class InputRouter {
             root?.showHomeOverScreen(true)
         case .closeOverlay:
             resume()
-        case .leaveSteam:
-            service.leaveSteam()
         case .openMenu:
             openMenu()
         case .closeMenu:

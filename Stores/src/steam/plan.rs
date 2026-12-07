@@ -15,6 +15,22 @@ use crate::steam::vdf::KVNode;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum TargetOs {
+    Linux,
+    #[default]
+    Windows,
+}
+
+impl TargetOs {
+    fn tag(self) -> &'static str {
+        match self {
+            TargetOs::Linux => "linux",
+            TargetOs::Windows => "windows",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PlannedDepot {
     pub depot_id: u32,
@@ -167,12 +183,12 @@ pub fn public_manifest(depot: &KVNode) -> Option<(u64, u64, u64)> {
     }
 }
 
-fn os_ok(config: Option<&KVNode>) -> bool {
+fn os_ok(config: Option<&KVNode>, target_os: TargetOs) -> bool {
     let oslist = config.map(|c| str_at(c, &["oslist"])).unwrap_or_default();
     oslist.trim().is_empty()
         || oslist
             .split(',')
-            .any(|os| os.trim().eq_ignore_ascii_case("windows"))
+            .any(|os| os.trim().eq_ignore_ascii_case(target_os.tag()))
 }
 
 fn arch_of(config: Option<&KVNode>) -> String {
@@ -238,14 +254,26 @@ fn language_from(tags: &HashSet<String>, requested: String) -> String {
     }
 }
 
-/// Plans the app's own depots and lists the shared depots it references (resolved later with
-/// [`resolve_shared`] from the owning apps' appinfo).
+/// Plans the app's own Windows depots and shared references.
 pub fn plan_app(
     app_id: u32,
     appinfo: &KVNode,
     owned_apps: &HashSet<u32>,
     owned_depots: Option<&HashSet<u32>>,
     language: &str,
+) -> Result<AppPlan, String> {
+    plan_app_for_os(app_id, appinfo, owned_apps, owned_depots, language, TargetOs::Windows)
+}
+
+/// Plans the app's own depots for `target_os` and lists the shared depots it references
+/// (resolved later with [`resolve_shared`] from the owning apps' appinfo).
+pub fn plan_app_for_os(
+    app_id: u32,
+    appinfo: &KVNode,
+    owned_apps: &HashSet<u32>,
+    owned_depots: Option<&HashSet<u32>>,
+    language: &str,
+    target_os: TargetOs,
 ) -> Result<AppPlan, String> {
     let appinfo = appinfo_root(appinfo);
     let mut plan = AppPlan {
@@ -278,7 +306,7 @@ pub fn plan_app(
             continue;
         }
         let config = depot.child("config");
-        if !os_ok(config) || low_violence(config) {
+        if !os_ok(config, target_os) || low_violence(config) {
             continue;
         }
         let dlc = uint_at(depot, &["dlcappid"]) as u32;
@@ -343,11 +371,10 @@ pub fn plan_app(
         });
     }
     if plan.depots.is_empty() {
-        // The client installs the Linux build of a game that has no Windows depot.
-        return Err(if plan.linux_build {
-            "linux_build".to_string()
-        } else {
-            "no installable Windows depot".to_string()
+        return Err(match target_os {
+            TargetOs::Linux => "no installable Linux depot".to_string(),
+            TargetOs::Windows if plan.linux_build => "linux_build".to_string(),
+            TargetOs::Windows => "no installable Windows depot".to_string(),
         });
     }
     Ok(plan)
@@ -681,5 +708,40 @@ pub mod tests {
                 "1" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "1" } } } } }"#,
         );
         assert!(plan_app(1, &info, &HashSet::new(), None, "english").unwrap().linux_build);
+    }
+
+    #[test]
+    fn plans_linux_and_neutral_depots_excluding_windows() {
+        let info = parse(
+            r#""appinfo" {
+                "common" { "name" "Upload Labs" "type" "Game" "oslist" "windows,linux" }
+                "config" { "installdir" "Upload Labs" }
+                "depots" {
+                    "101" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "11" "size" "100" "download" "50" } } }
+                    "102" { "config" { "oslist" "linux" "osarch" "64" } "manifests" { "public" { "gid" "22" "size" "200" "download" "80" } } }
+                    "103" { "config" { "oslist" "linux" "osarch" "32" } "manifests" { "public" { "gid" "33" "size" "150" } } }
+                    "104" { "manifests" { "public" { "gid" "44" "size" "300" "download" "120" } } }
+                    "105" { "config" { "oslist" "macos" } "manifests" { "public" { "gid" "55" "size" "10" } } }
+                    "branches" { "public" { "buildid" "999" } }
+                }
+            }"#,
+        );
+        let plan =
+            plan_app_for_os(3606890, &info, &HashSet::new(), None, "english", TargetOs::Linux)
+                .unwrap();
+        let ids: Vec<u32> = plan.depots.iter().map(|d| d.depot_id).collect();
+        assert_eq!(ids, vec![102, 104]);
+        assert_eq!(plan.install_bytes(), 500);
+        assert_eq!(plan.download_bytes(), 200);
+
+        let win_only = parse(
+            r#""appinfo" { "config" { "installdir" "W" } "depots" {
+                "1" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "1" "size" "1" } } } } }"#,
+        );
+        assert_eq!(
+            plan_app_for_os(1, &win_only, &HashSet::new(), None, "english", TargetOs::Linux)
+                .unwrap_err(),
+            "no installable Linux depot"
+        );
     }
 }

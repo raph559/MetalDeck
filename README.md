@@ -1,6 +1,6 @@
 # MetalDeck
 
-MetalDeck is a handheld game launcher for iPhone and iPad. It runs Valve's ARM64 Linux Steam client and Linux games on the [Pinguin](https://github.com/raph559/pinguin) engine: ARM64 Linux programs run natively through the JIT that iOS grants to a debugged app, x86 programs run under FEX, and Vulkan and OpenGL go to Metal through KosmicKrisp.
+MetalDeck is a handheld game launcher for iPhone and iPad. It signs in to Steam, lists owned games, and downloads Linux builds natively through its Rust `Stores/` crate, and runs Linux games on the [Pinguin](https://github.com/raph559/pinguin) engine: ARM64 Linux programs run natively through the JIT that iOS grants to a debugged app, x86 programs run under FEX, and Vulkan and OpenGL go to Metal through KosmicKrisp. Neither Valve's Steam client nor `steamwebhelper` is ever launched.
 
 MetalDeck is sideload-only. It needs JIT, so it runs from LiveContainer opened with **Launch with JIT** (StikDebug).
 
@@ -8,11 +8,11 @@ MetalDeck is sideload-only. It needs JIT, so it runs from LiveContainer opened w
 
 Milestone 1, the native home (`docs/superpowers/specs/2026-12-07-native-home-design.md`):
 
-1. The home reads Steam's own files (`appinfo.vdf`, `packageinfo.vdf`, `localconfig.vdf`, `libraryfolders.vdf`, `appmanifest_*.acf`) for the owned games, their cached art, playtime, installs and Linux launch entries, and the engine launches games itself next to the client.
-2. Steam's client starts in the background once JIT is there, signs in, and stays signed in without its interface (the web helper) until Quit. Install hands the game to the client's console (`app_install`) through Pinguin's `installSteamApp:done:`. The client takes console lines only while its interface runs, so when it doesn't take the line within 8 s, Pinguin brings the web helper back, unseen, until the client has taken it (about 30 s), then ends it again. The page says "Asking Steam…" meanwhile, then follows the download from its appmanifest; MetalDeck keeps the screen on, as iOS pauses Steam in the background. A first sign-in opens Steam's own window, and so does Install in Steam when the client didn't take the install or wrote no manifest within 45 s of taking it; leaving it ends the web helper again.
-3. The home shows Recent, Installed (with downloads) and Ready to install (Linux games not installed yet), and a download in progress in its top bar. The Library screen holds every game in three tabs (Installed, Runs here, All games), sorted A–Z, by last played or by playtime, and searched by name. A game's page shows appinfo's details (developer, release, reviews, controller support, languages, the Linux download size) and, from Steam's public store page API, its description, genres, features and screenshots, kept in the app's caches for three days, so a page opened before keeps its description and the screenshots it showed offline (`docs/superpowers/specs/2026-12-07-home-v2-design.md`).
+1. The home merges Steam's local files (`appinfo.vdf`, `packageinfo.vdf`, `localconfig.vdf`, `libraryfolders.vdf`, `appmanifest_*.acf`) with the owned library fetched directly from Steam's CM servers by `Stores/`.
+2. Sign-in (saved `local.vdf` token, or native QR code / account + password + Steam Guard via `IAuthenticationService`), Linux depot downloads directly into `steamapps/common/` with `appmanifest_*.acf` and `libraryfolders.vdf` registration, cancellation, and uninstalls all run natively in MetalDeck with zero `steamwebhelper`. Pinguin's clientless game session (`startSteamGameSessionWithLine:attach:`, Pinguin `5e76d0c`) starts Xtigervnc, matchbox, FEXServer and the x86 launch chain once JIT is available and launches installed games via `launchSteamGame:`. Games that require Steamworks (`SteamAPI_Init`) still wait on headless Steamworks support in Pinguin.
+3. The home shows Recent, Installed (with live downloads) and Ready to install (Linux games not installed yet), and a download in progress in its top bar. The Library screen holds every game in three tabs (Installed, Runs here, All games), sorted A–Z, by last played or by playtime, and searched by name. A game's page shows appinfo / CM details (developer, release, reviews, controller support, languages, the Linux download size), Cancel and Uninstall actions, and, from Steam's public store page API, its description, genres, features and screenshots, kept in the app's caches for three days, so a page opened before keeps its description and the screenshots it showed offline (`docs/superpowers/specs/2026-12-07-home-v2-design.md`).
 
-A controller moves through the home, the Library and the game pages: X opens the Library and Y the search with an on-screen keyboard, L1 and R1 switch tabs, and PS opens the game's menu over the running game. Every one of these has a touch control too. The home's menu holds the Library, the search, Steam's window, a Diagnostics screen (Pinguin's self-test, Vulkan and FEX checks and four test sessions: Mines, Vulkan cube, OpenGL, x86 cube) and Quit. Before Steam installs its Linux runtime, Pinguin runs the x86 tests on its own x86 root.
+A controller moves through the home, the Library and the game pages: X opens the Library and Y the search with an on-screen keyboard, L1 and R1 switch tabs, and PS opens the game's menu over the running game. Every one of these has a touch control too. The home's menu holds the Library, the search, Steam Account (native sign-in / refresh / sign-out), a Diagnostics screen (Pinguin's self-test, Vulkan and FEX checks and four test sessions: Mines, Vulkan cube, OpenGL, x86 cube) and Quit. Before `SteamLinuxRuntime_4` is present, Pinguin runs x86 programs on its own bundled x86 root.
 
 Next:
 
@@ -26,8 +26,8 @@ Next:
 | Path | Contents |
 | --- | --- |
 | `external/pinguin` | The Pinguin engine, a git submodule (Apache-2.0). Its `ios/Engine/` holds the iOS runtime MetalDeck compiles in: the screen, frame generation and scaling, sound, controller, HUD and Steam installer |
-| `App/` | The app: an Objective-C entry point and scene delegate, `MetalSessionController` (the guest's screen with its menu), and the SwiftUI home: the library read from Steam's files, the Steam client's lifecycle and controller input |
-| `Stores/` | The Steam client from DroidDeck's store crate: sign-in, owned games, depot downloads. Not linked into the app yet |
+| `App/` | The app: an Objective-C entry point and scene delegate, `MetalSessionController` (the guest's screen with its menu), and the SwiftUI home: the library, native Steam sign-in, downloads, the game session's lifecycle and controller input |
+| `Stores/` | Rust static library (`libmetaldeckstores.a`) linked into the app: native Steam auth (QR / password / saved `local.vdf` token), CM library sync, Linux depot downloads, cancel, and uninstall |
 | `reference/droiddeck/` | DroidDeck's `droiddeck-proton-run` and `steam-compatibility` launch scripts, kept for the Proton milestone |
 | `tools/` | `package.py` builds the IPA |
 
@@ -39,10 +39,11 @@ The build runs on Linux or WSL. It needs:
 
 - an iPhoneOS SDK installed as a Swift SDK (`~/.swiftpm/swift-sdks`, for example from xtool), or `IPHONEOS_SDK` set to its directory;
 - swiftly's Swift and clang first on `PATH`. Ubuntu's clang cannot read the iPhoneOS 27 SDK headers;
+- Rust (`cargo` + `rust-std` for `aarch64-apple-ios`) to cross-compile `Stores/` into `libmetaldeckstores.a`;
 - Pinguin's guest root and cross toolchain: run `external/pinguin/tools/host-toolchain.sh`, then the FEX, x86 root, Mesa and benchmark-world steps that Pinguin's [iOS README](external/pinguin/ios/README.md) lists. They write to `~/.cache/pinguin` (`PINGUIN_NATIVE_CACHE`).
 
 ```sh
-export PATH="$HOME/.local/share/swiftly/bin:$PATH"
+export PATH="$HOME/.local/share/swiftly/bin:$HOME/.cargo/bin:$PATH"
 python3 tools/package.py --check     # compile what changed and link the app, a few seconds
 python3 tools/package.py             # build/MetalDeck-<version>.ipa
 ```
@@ -53,7 +54,7 @@ The app unpacks its Linux root again only when the root's archives change (`Nati
 
 1. Install `build/MetalDeck-<version>.ipa` in LiveContainer.
 2. Open it with **Launch with JIT**.
-3. Tap **Install Steam** once. The download needs no JIT. Then the library appears and Steam signs in in the background; the first time, sign in once in Steam's own window.
+3. Sign in to Steam natively with a QR code (Steam mobile app) or your account name, password and Steam Guard code (existing `local.vdf` tokens sign in automatically). Download any Linux game directly from its page and tap **Play**.
 
 A game runs fullscreen in landscape. The `...` button holds the keyboard, the performance HUD, frame generation, scaling, input lag settings and **Close the game**. A paired controller drives a virtual Xbox 360 pad in the guest; its PS button opens the game's menu.
 

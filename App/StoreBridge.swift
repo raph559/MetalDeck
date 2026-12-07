@@ -1,0 +1,242 @@
+import Foundation
+
+struct StoreAccount: Equatable, Sendable {
+    let account: String
+    let steamId: String
+}
+
+struct StoreDownload: Equatable, Sendable {
+    var done: Int64
+    var total: Int64
+    var phase: String
+}
+
+struct StoreAuthConfirmation: Equatable, Sendable {
+    let type: UInt32
+    let message: String
+}
+
+struct StoreQRSession: Equatable, Sendable {
+    let sessionId: UInt64
+    let challengeUrl: String
+    let interval: Double
+}
+
+struct StoreCredentialsSession: Equatable, Sendable {
+    let sessionId: UInt64
+    let steamId: String
+    let interval: Double
+    let confirmations: [StoreAuthConfirmation]
+}
+
+enum StorePollResult: Equatable, Sendable {
+    case pending(challengeUrl: String, hadInteraction: Bool)
+    case approved(StoreAccount)
+    case expired(String)
+}
+
+enum StoreInstallResult: Equatable, Sendable {
+    case ok(alreadyInstalled: Bool)
+    case cancelled
+    case failed(String)
+}
+
+enum StoreError: LocalizedError, Equatable {
+    case noSavedLogin
+    case rememberMeOff
+    case message(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noSavedLogin: return "Not signed in to Steam"
+        case .rememberMeOff: return "Sign in to Steam"
+        case .message(let text): return text
+        }
+    }
+}
+
+private final class ProgressBox: @unchecked Sendable {
+    let handler: (Int64, Int64, String) -> Void
+    init(_ handler: @escaping (Int64, Int64, String) -> Void) { self.handler = handler }
+}
+
+private func storeProgressTrampoline(_ done: UInt64, _ total: UInt64, _ phase: UnsafePointer<CChar>?,
+                                     _ ctx: UnsafeMutableRawPointer?) {
+    guard let ctx else { return }
+    let box = Unmanaged<ProgressBox>.fromOpaque(ctx).takeUnretainedValue()
+    let name = phase.map { String(cString: $0) } ?? ""
+    box.handler(Int64(clamping: done), Int64(clamping: total), name)
+}
+
+private func storeLogTrampoline(_ line: UnsafePointer<CChar>?) {
+    guard let line else { return }
+    let text = String(cString: line)
+    DispatchQueue.main.async { StoreBridge.logSink?(text) }
+}
+
+// Thin async Swift wrapper over `libmetaldeckstores.a` (native Steam CM, auth and CDN downloader).
+enum StoreBridge {
+    @MainActor static var logSink: ((String) -> Void)?
+
+    @MainActor static func installLogger(_ sink: @escaping (String) -> Void) {
+        logSink = sink
+        md_stores_set_logger(storeLogTrampoline)
+    }
+
+    private static func takeJSON(_ ptr: UnsafeMutablePointer<CChar>?) -> [String: Any] {
+        guard let ptr else { return ["ok": false, "error": "null_response"] }
+        defer { md_stores_free_string(ptr) }
+        let data = Data(bytes: ptr, count: strlen(ptr))
+        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])
+            ?? ["ok": false, "error": "invalid_json"]
+    }
+
+    static func signInSaved(steamRoot: String, registryVdf: String) async -> Result<StoreAccount, StoreError> {
+        await Task.detached(priority: .userInitiated) {
+            let obj = takeJSON(md_stores_sign_in_saved(steamRoot, registryVdf))
+            if obj["ok"] as? Bool == true, let account = obj["account"] as? String {
+                return .success(StoreAccount(account: account, steamId: obj["steamId"] as? String ?? ""))
+            }
+            let code = obj["code"] as? String ?? obj["error"] as? String ?? "sign_in_failed"
+            switch code {
+            case "no_saved_login": return .failure(.noSavedLogin)
+            case "remember_me_off": return .failure(.rememberMeOff)
+            default: return .failure(.message(code))
+            }
+        }.value
+    }
+
+    static func beginQR() async -> Result<StoreQRSession, StoreError> {
+        await Task.detached(priority: .userInitiated) {
+            let obj = takeJSON(md_stores_auth_begin_qr())
+            if obj["ok"] as? Bool == true,
+               let id = (obj["sessionId"] as? NSNumber)?.uint64Value,
+               let url = obj["challengeUrl"] as? String {
+                let interval = (obj["interval"] as? NSNumber)?.doubleValue ?? 5.0
+                return .success(StoreQRSession(sessionId: id, challengeUrl: url, interval: max(interval, 2.0)))
+            }
+            return .failure(.message(obj["error"] as? String ?? "Could not start QR sign-in"))
+        }.value
+    }
+
+    static func beginCredentials(account: String, password: String) async -> Result<StoreCredentialsSession, StoreError> {
+        await Task.detached(priority: .userInitiated) {
+            let obj = takeJSON(md_stores_auth_begin_credentials(account, password))
+            if obj["ok"] as? Bool == true,
+               let id = (obj["sessionId"] as? NSNumber)?.uint64Value {
+                let steamId = obj["steamId"] as? String ?? ""
+                let interval = (obj["interval"] as? NSNumber)?.doubleValue ?? 5.0
+                let rawConfs = obj["confirmations"] as? [[String: Any]] ?? []
+                let confs = rawConfs.compactMap { item -> StoreAuthConfirmation? in
+                    guard let type = (item["type"] as? NSNumber)?.uint32Value else { return nil }
+                    return StoreAuthConfirmation(type: type, message: item["message"] as? String ?? "")
+                }
+                return .success(StoreCredentialsSession(sessionId: id, steamId: steamId,
+                                                        interval: max(interval, 2.0), confirmations: confs))
+            }
+            return .failure(.message(obj["error"] as? String ?? "Sign-in failed"))
+        }.value
+    }
+
+    static func submitGuardCode(sessionId: UInt64, code: String, codeType: UInt32) async -> Result<Void, StoreError> {
+        await Task.detached(priority: .userInitiated) {
+            let obj = takeJSON(md_stores_auth_submit_code(sessionId, code, codeType))
+            if obj["ok"] as? Bool == true { return .success(()) }
+            return .failure(.message(obj["error"] as? String ?? "Invalid Steam Guard code"))
+        }.value
+    }
+
+    static func pollAuth(sessionId: UInt64, steamRoot: String,
+                         registryVdf: String) async -> Result<StorePollResult, StoreError> {
+        await Task.detached(priority: .userInitiated) {
+            let obj = takeJSON(md_stores_auth_poll(sessionId, steamRoot, registryVdf))
+            guard obj["ok"] as? Bool == true else {
+                return .failure(.message(obj["error"] as? String ?? "Auth poll failed"))
+            }
+            switch obj["state"] as? String ?? "" {
+            case "approved":
+                let account = obj["account"] as? String ?? ""
+                let steamId = obj["steamId"] as? String ?? ""
+                return .success(.approved(StoreAccount(account: account, steamId: steamId)))
+            case "expired":
+                return .success(.expired(obj["error"] as? String ?? "Sign-in session expired"))
+            default:
+                return .success(.pending(challengeUrl: obj["challengeUrl"] as? String ?? "",
+                                         hadInteraction: obj["hadInteraction"] as? Bool ?? false))
+            }
+        }.value
+    }
+
+    static func cancelAuth(sessionId: UInt64) {
+        md_stores_auth_cancel(sessionId)
+    }
+
+    static func signOut(steamRoot: String, registryVdf: String, clearSaved: Bool) async {
+        await Task.detached(priority: .userInitiated) {
+            md_stores_sign_out(steamRoot, registryVdf, clearSaved)
+        }.value
+    }
+
+    static func loadLibrary() async -> [StoreLibraryGame]? {
+        await Task.detached(priority: .utility) {
+            let obj = takeJSON(md_stores_load_library())
+            guard obj["ok"] as? Bool == true, let list = obj["games"] as? [[String: Any]] else { return nil }
+            return list.compactMap { item in
+                guard let appId = (item["appId"] as? NSNumber)?.uint32Value,
+                      let name = item["name"] as? String else { return nil }
+                var launch: StoreLibraryLaunch?
+                if let l = item["launch"] as? [String: Any], let exe = l["executable"] as? String, !exe.isEmpty {
+                    launch = StoreLibraryLaunch(executable: exe,
+                                                arguments: l["arguments"] as? String ?? "",
+                                                workingDir: l["workingDir"] as? String ?? "")
+                }
+                return StoreLibraryGame(
+                    appId: appId,
+                    name: name,
+                    installDir: item["installDir"] as? String ?? "",
+                    launch: launch,
+                    linuxDownload: (item["linuxDownload"] as? NSNumber)?.int64Value ?? 0,
+                    linuxDisk: (item["linuxDisk"] as? NSNumber)?.int64Value ?? 0,
+                    developer: item["developer"] as? String ?? "",
+                    publisher: item["publisher"] as? String ?? "",
+                    released: (item["released"] as? NSNumber)?.doubleValue ?? 0,
+                    reviewScore: (item["reviewScore"] as? NSNumber)?.intValue ?? 0,
+                    reviewPercent: (item["reviewPercent"] as? NSNumber)?.intValue ?? 0,
+                    metacritic: (item["metacritic"] as? NSNumber)?.intValue ?? 0,
+                    controllerSupport: item["controllerSupport"] as? String ?? ""
+                )
+            }
+        }.value
+    }
+
+    static func installApp(appId: UInt32, targetOs: String = "linux", language: String = "english",
+                           steamRoot: String, libraryHost: String, libraryGuest: String, journalDir: String,
+                           onProgress: @escaping @Sendable (Int64, Int64, String) -> Void) async -> StoreInstallResult {
+        await Task.detached(priority: .userInitiated) {
+            let box = ProgressBox(onProgress)
+            let opaque = Unmanaged.passRetained(box).toOpaque()
+            defer { Unmanaged<ProgressBox>.fromOpaque(opaque).release() }
+            let obj = takeJSON(md_stores_install_app(appId, targetOs, language, steamRoot, libraryHost,
+                                                     libraryGuest, journalDir, storeProgressTrampoline, opaque))
+            if obj["ok"] as? Bool == true {
+                return .ok(alreadyInstalled: obj["alreadyInstalled"] as? Bool ?? false)
+            }
+            let error = obj["error"] as? String ?? "Install failed"
+            if error == "cancelled" { return .cancelled }
+            return .failed(error)
+        }.value
+    }
+
+    static func cancelInstall(appId: UInt32) {
+        md_stores_cancel_install(appId)
+    }
+
+    static func uninstallApp(appId: UInt32, steamRoot: String, libraryHost: String,
+                             libraryGuest: String) async -> Result<Void, StoreError> {
+        await Task.detached(priority: .userInitiated) {
+            let obj = takeJSON(md_stores_uninstall_app(appId, steamRoot, libraryHost, libraryGuest))
+            if obj["ok"] as? Bool == true { return .success(()) }
+            return .failure(.message(obj["error"] as? String ?? "Uninstall failed"))
+        }.value
+    }
+}

@@ -18,10 +18,15 @@
 //!
 //! The token stays in memory only, is never logged or written anywhere, and is zeroized on drop.
 
-use crate::steam::crypto::{aes256_cbc_decrypt, aes256_ecb_decrypt_block, sha256};
+use crate::steam::crypto::{
+    aes256_cbc_decrypt, aes256_cbc_encrypt, aes256_ecb_decrypt_block, aes256_ecb_encrypt_block,
+    secure_random_bytes, sha256,
+};
+use crate::steam::kv;
 use crate::steam::vdf::{self, KVNode};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 use zeroize::{Zeroize, Zeroizing};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -323,6 +328,147 @@ pub fn load_saved_login(
     })
 }
 
+/// Encrypts `refresh_token` in the ConnectCache format (`AES-256-ECB(IV) || AES-256-CBC(token)`).
+pub fn encrypt_connect_cache(refresh_token: &str, account_name: &str) -> Option<String> {
+    let mut key = sha256(account_name.to_lowercase().as_bytes());
+    let mut iv = [0u8; 16];
+    if !secure_random_bytes(&mut iv) {
+        key.zeroize();
+        return None;
+    }
+    let wrapped = aes256_ecb_encrypt_block(&key, &iv);
+    let cipher = wrapped.and_then(|w| {
+        let mut out = w.to_vec();
+        out.extend(aes256_cbc_encrypt(&key, &iv, refresh_token.as_bytes())?);
+        Some(out)
+    });
+    key.zeroize();
+    iv.zeroize();
+    let bytes = Zeroizing::new(cipher?);
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Persists a native Steam sign-in in the same files the Linux Steam client reads:
+/// `config/loginusers.vdf`, `local.vdf` (`ConnectCache`), and `~/.steam/registry.vdf`.
+pub fn save_login(
+    steam_root: &Path,
+    registry_vdf: Option<&Path>,
+    account: &str,
+    steam_id: u64,
+    refresh_token: &str,
+) -> Result<SavedLogin, String> {
+    if account.is_empty() || steam_id == 0 || refresh_token.is_empty() {
+        return Err("missing account, steam_id, or token".to_string());
+    }
+    let hex_blob = Zeroizing::new(
+        encrypt_connect_cache(refresh_token, account)
+            .ok_or_else(|| "encrypt_connect_cache failed".to_string())?,
+    );
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+
+    let config_dir = steam_root.join("config");
+    fs::create_dir_all(&config_dir).map_err(|err| format!("mkdir config: {err}"))?;
+    let users_path = config_dir.join("loginusers.vdf");
+    let mut users = kv::parse_file(&users_path)
+        .filter(|r| r.name.eq_ignore_ascii_case("users"))
+        .unwrap_or_else(|| kv::object("users"));
+    for entry in &mut users.children {
+        if entry.is_object() {
+            kv::set(entry, "MostRecent", "0");
+        }
+    }
+    let user = kv::object_mut(&mut users, &steam_id.to_string());
+    kv::set(user, "AccountName", account);
+    if kv::get_str(user, "PersonaName").unwrap_or_default().is_empty() {
+        kv::set(user, "PersonaName", account);
+    }
+    kv::set(user, "RememberPassword", "1");
+    kv::set(user, "WantsOfflineMode", "0");
+    kv::set(user, "SkipOfflineModeWarning", "0");
+    kv::set(user, "AllowAutoLogin", "1");
+    kv::set(user, "MostRecent", "1");
+    kv::set(user, "Timestamp", now.to_string());
+    kv::write_file(&users_path, &users)?;
+
+    let local_path = steam_root.join("local.vdf");
+    let mut local = kv::parse_file(&local_path)
+        .filter(|r| r.name.eq_ignore_ascii_case("MachineUserConfigStore"))
+        .unwrap_or_else(|| kv::object("MachineUserConfigStore"));
+    let cache = {
+        let s = kv::object_mut(&mut local, "Software");
+        let v = kv::object_mut(s, "Valve");
+        let st = kv::object_mut(v, "Steam");
+        kv::object_mut(st, "ConnectCache")
+    };
+    let prefix = connect_cache_key_prefix(account);
+    cache.children.retain(|c| {
+        !c.name
+            .get(..prefix.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(&prefix))
+    });
+    kv::set(cache, &format!("{prefix}1"), hex_blob.as_str());
+    kv::write_file(&local_path, &local)?;
+
+    if let Some(reg_path) = registry_vdf {
+        if let Some(parent) = reg_path.parent() {
+            fs::create_dir_all(parent).map_err(|err| format!("mkdir registry dir: {err}"))?;
+        }
+        let mut reg = kv::parse_file(reg_path)
+            .filter(|r| r.name.eq_ignore_ascii_case("Registry"))
+            .unwrap_or_else(|| kv::object("Registry"));
+        let steam = {
+            let hkcu = kv::object_mut(&mut reg, "HKCU");
+            let s = kv::object_mut(hkcu, "Software");
+            let v = kv::object_mut(s, "Valve");
+            kv::object_mut(v, "Steam")
+        };
+        kv::set(steam, "AutoLoginUser", account);
+        kv::write_file(reg_path, &reg)?;
+    }
+
+    Ok(SavedLogin {
+        account: account.to_string(),
+        steam_id,
+        steam_root: steam_root.to_path_buf(),
+        token: Zeroizing::new(refresh_token.to_string()),
+    })
+}
+
+/// Clears saved ConnectCache token and AutoLoginUser for an explicit sign-out.
+pub fn clear_saved_login(steam_root: &Path, registry_vdf: Option<&Path>) -> Result<(), String> {
+    let local_path = steam_root.join("local.vdf");
+    if let Some(mut local) = kv::parse_file(&local_path) {
+        if let Some(s) = kv::get_mut(&mut local, "Software") {
+            if let Some(v) = kv::get_mut(s, "Valve") {
+                if let Some(st) = kv::get_mut(v, "Steam") {
+                    if let Some(cache) = kv::get_mut(st, "ConnectCache") {
+                        cache.children.clear();
+                        kv::write_file(&local_path, &local)?;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(reg_path) = registry_vdf {
+        if let Some(mut reg) = kv::parse_file(reg_path) {
+            if let Some(hkcu) = kv::get_mut(&mut reg, "HKCU") {
+                if let Some(s) = kv::get_mut(hkcu, "Software") {
+                    if let Some(v) = kv::get_mut(s, "Valve") {
+                        if let Some(st) = kv::get_mut(v, "Steam") {
+                            kv::set(st, "AutoLoginUser", "");
+                            kv::write_file(reg_path, &reg)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,5 +661,27 @@ mod tests {
             2
         );
         assert!(choose_account(&[], None).is_none());
+    }
+
+    #[test]
+    fn save_login_roundtrips_with_load_saved_login_and_clear() {
+        let root = temp_dir("save_roundtrip");
+        let reg = root.join("registry.vdf");
+        let token = jwt_for(ID);
+        let saved = save_login(&root, Some(&reg), "AdaLovelace", ID, &token).unwrap();
+        assert_eq!(saved.account, "AdaLovelace");
+        assert_eq!(saved.steam_id, ID);
+
+        let loaded = load_saved_login(std::slice::from_ref(&root), Some(&reg)).unwrap();
+        assert_eq!(loaded.account, "AdaLovelace");
+        assert_eq!(loaded.steam_id, ID);
+        assert_eq!(loaded.token.as_str(), token);
+
+        clear_saved_login(&root, Some(&reg)).unwrap();
+        assert_eq!(
+            load_saved_login(std::slice::from_ref(&root), Some(&reg)).unwrap_err(),
+            SigninError::RememberMeOff
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

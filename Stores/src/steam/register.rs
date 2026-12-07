@@ -542,6 +542,59 @@ pub fn library_registered(steam_root: &Path, guest_path: &str) -> bool {
     })
 }
 
+/// Creates default `libraryfolders.vdf` files when a fresh Steam install has neither yet.
+pub fn ensure_default_library(steam_root: &Path, guest_path: &str) -> Result<(), String> {
+    let _guard = LIBRARYFOLDERS_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let want = normalize_guest(guest_path);
+    for path in libraryfolders_paths(steam_root) {
+        if let Some(root) = kv::parse_file(&path) {
+            let exists = root.children.iter().any(|entry| {
+                entry.is_object()
+                    && kv::get_str(entry, "path").is_some_and(|p| normalize_guest(&p) == want)
+            });
+            if exists {
+                continue;
+            }
+            let mut root = root;
+            let next_idx = (0u32..)
+                .find(|i| root.child(&i.to_string()).is_none())
+                .unwrap_or(0);
+            let mut entry = kv::object(&next_idx.to_string());
+            kv::set(&mut entry, "path", &want);
+            kv::set(&mut entry, "label", "");
+            kv::object_mut(&mut entry, "apps");
+            root.children.push(entry);
+            kv::write_file(&path, &root)?;
+            continue;
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("mkdir '{}': {err}", parent.display()))?;
+        }
+        let mut root = kv::object("libraryfolders");
+        let mut entry = kv::object("0");
+        kv::set(&mut entry, "path", &want);
+        kv::set(&mut entry, "label", "");
+        kv::object_mut(&mut entry, "apps");
+        root.children.push(entry);
+        kv::write_file(&path, &root)?;
+    }
+    Ok(())
+}
+
+/// Removes an unfinished app manifest (`StateFlags` without `STATE_FULLY_INSTALLED`) after cancel,
+/// leaving any downloaded chunks on disk so a later install resumes from them.
+pub fn remove_unfinished_acf(library: &LibraryRoot, app_id: u32) {
+    let path = library.acf_path(app_id);
+    let finished = kv::parse_file(&path)
+        .is_some_and(|acf| kv::get_u64(&acf, "StateFlags") & STATE_FULLY_INSTALLED != 0);
+    if !finished {
+        let _ = fs::remove_file(path);
+    }
+}
+
 /// Adds (`add = true`) or removes `"<appid>"` in the `apps` block of the entry whose `path` is
 /// `guest_path`, in both copies. Returns how many copies had that entry.
 /// Serializes the read-modify-write of `libraryfolders.vdf` between installs and uninstalls.

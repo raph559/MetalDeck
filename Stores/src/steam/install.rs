@@ -6,7 +6,7 @@
 use crate::steam::depot_config::{app_journal_dir, DepotConfigStore};
 use crate::steam::depot_downloader::{download_prepared, prepare_depot, DepotError, PreparedDepot};
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
-use crate::steam::plan::AppPlan;
+use crate::steam::plan::{AppPlan, TargetOs};
 use crate::steam::register::{self, InstalledDepot, LibraryRoot, SharedInstall, Takeover};
 use crate::steam::session::Session;
 use serde_json::{json, Value};
@@ -25,6 +25,7 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 pub struct StartRequest {
     pub app_id: u32,
     pub language: String,
+    pub target_os: TargetOs,
     pub steam_root: PathBuf,
     pub game_library: LibraryRoot,
     pub libraries: Vec<LibraryRoot>,
@@ -71,6 +72,22 @@ pub fn build_plan(
     language: &str,
     request_free_license: bool,
 ) -> Result<AppPlan, String> {
+    build_plan_for_os(
+        session,
+        app_id,
+        language,
+        request_free_license,
+        TargetOs::Windows,
+    )
+}
+
+pub fn build_plan_for_os(
+    session: &Session,
+    app_id: u32,
+    language: &str,
+    request_free_license: bool,
+    target_os: TargetOs,
+) -> Result<AppPlan, String> {
     let appinfo = session
         .app_info(app_id)
         .ok_or_else(|| "appinfo unavailable".to_string())?;
@@ -91,12 +108,13 @@ pub fn build_plan(
     }
     // An app planned without its license (a free one, for sizes) has no granted depots to go by.
     let owned_depots = library.owns(app_id).then_some(&library.owned_depots);
-    let mut plan = crate::steam::plan::plan_app(
+    let mut plan = crate::steam::plan::plan_app_for_os(
         app_id,
         &appinfo,
         &library.owned_apps,
         owned_depots,
         language,
+        target_os,
     )?;
     crate::steam::plan::resolve_shared(&mut plan, &|from| session.app_info(from))?;
     Ok(plan)
@@ -172,12 +190,18 @@ pub fn run(
     let log = |line: &str| crate::steam::log(line);
     let cancelled = || cancel.load(Ordering::Relaxed);
 
-    let plan = match build_plan(session, req.app_id, &req.language, true) {
+    let plan = match build_plan_for_os(session, req.app_id, &req.language, true, req.target_os) {
         Ok(plan) => plan,
         Err(err) => return fail(err),
     };
     if cancelled() {
         return fail("cancelled");
+    }
+    if req.game_library.host == req.steam_root {
+        if let Err(err) = register::ensure_default_library(&req.steam_root, &req.game_library.guest)
+        {
+            return fail(format!("libraryfolders: {err}"));
+        }
     }
     // Checked before takeover, which removes a half-finished client download's staging.
     if !register::library_registered(&req.steam_root, &req.game_library.guest) {
@@ -324,6 +348,7 @@ pub fn run(
             continue;
         }
         if cancelled() {
+            register::remove_unfinished_acf(&req.game_library, req.app_id);
             return fail("cancelled");
         }
         journal.begin_depot(prepared.depot_id);
@@ -339,6 +364,7 @@ pub fn run(
             &log,
         );
         if outcome.cancelled {
+            register::remove_unfinished_acf(&req.game_library, req.app_id);
             return fail("cancelled");
         }
         if let Some(err) = outcome.error {
@@ -351,6 +377,7 @@ pub fn run(
     progress.phase(PHASE_SHARED);
     for (prepared, install) in &shared_jobs {
         if cancelled() {
+            register::remove_unfinished_acf(&req.game_library, req.app_id);
             return fail("cancelled");
         }
         let servers = servers_for(&all_servers, install.from_app_id);
@@ -374,6 +401,7 @@ pub fn run(
                 &log,
             );
             if outcome.cancelled {
+                register::remove_unfinished_acf(&req.game_library, req.app_id);
                 return fail("cancelled");
             }
             if let Some(err) = outcome.error {

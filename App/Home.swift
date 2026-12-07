@@ -18,10 +18,10 @@ public final class MDHome: NSObject {
         model.state = state
         service.root = root
         service.log = { [weak model] line in model?.append(line) }
+        StoreBridge.installLogger { [weak model] line in model?.append("store: \(line)") }
         service.willPlay = { Task { await ArtLoader.shared.empty() } }
-        service.onLeftSteam = { [weak state] in state?.reload() }
-        state.installsPending = { [weak service] in !(service?.installs.isEmpty ?? true) }
-        state.onInstallStates = { [weak service] library in service?.followInstalls(library) }
+        service.onLibraryChanged = { [weak state] in state?.reload() }
+        service.onRemoteLibrary = { [weak state] games in state?.applyRemote(games) }
         // Steam writes the playtime a little after the game ends.
         service.onGameEnded = { [weak state] appid in
             state?.overlay = nil
@@ -37,7 +37,7 @@ public final class MDHome: NSObject {
 // iOS pauses the guest once MetalDeck leaves the screen, so the screen stays on while a download needs it.
 @MainActor
 enum ScreenAwake {
-    enum Reason { case steamInstall, downloads }
+    enum Reason { case downloads }
     private static var reasons: Set<Reason> = []
 
     static func keep(_ reason: Reason, _ on: Bool) {
@@ -50,7 +50,6 @@ enum ScreenAwake {
 final class HomeModel: ObservableObject {
     @Published private(set) var lines: [String] = []
     @Published private(set) var busy = false
-    @Published private(set) var steamInstalled = false
     weak var root: RootController?
     var service: SteamService?
     weak var state: HomeState?
@@ -61,12 +60,7 @@ final class HomeModel: ObservableObject {
     private var support: URL { engine.supportDirectory() }
 
     init() {
-        refresh()
         append("MetalDeck \(version). Open it with Launch with JIT in LiveContainer.")
-    }
-
-    func refresh() {
-        steamInstalled = engine.steamInstalled()
     }
 
     var version: String {
@@ -130,7 +124,6 @@ final class HomeModel: ObservableObject {
                 guard let self else { return }
                 self.busy = false
                 self.root?.showScreen(false, animated: true)
-                self.refresh()
                 self.append("The session has ended.")
                 self.restartSteam()
             }
@@ -138,27 +131,6 @@ final class HomeModel: ObservableObject {
             session.startTestSession(kind)
             self.root?.showScreen(true, animated: true)
         }
-    }
-
-    func installSteam() {
-        guard !busy else { return }
-        busy = true
-        ScreenAwake.keep(.steamInstall, true)
-        append("Installing Steam (about 650 MB). Keep MetalDeck open; the screen stays on.")
-        engine.installSteam(line: { [weak self] line in
-            self?.append(line)
-        }, done: { [weak self] error in
-            guard let self else { return }
-            ScreenAwake.keep(.steamInstall, false)
-            self.busy = false
-            self.refresh()
-            if let error {
-                self.append("Steam install failed: \(error)")
-            } else {
-                self.append("Steam is installed.")
-                self.restartSteam()
-            }
-        })
     }
 
     enum Check { case selfTest, vulkan, fex }
@@ -171,7 +143,6 @@ final class HomeModel: ObservableObject {
             let line: (String?) -> Void = { [weak self] text in self?.append(text) }
             let done: () -> Void = { [weak self] in
                 self?.busy = false
-                self?.refresh()
                 self?.restartSteam()
             }
             switch check {
@@ -204,15 +175,15 @@ final class HomeModel: ObservableObject {
         return true
     }
 
-    // Steam starts as usual; the game starts once the client is signed in and the library lists it.
+    // Headless runtime starts as usual; the game starts once the runtime is ready and the library lists it.
     private func playWhenSignedIn(_ appid: UInt32) {
         guard let service, let state else { return }
-        append("MetalDeck: autorun plays \(appid) once Steam is signed in")
+        append("MetalDeck: autorun plays \(appid) once the runtime is ready")
         // @Published sends before the property changes: the main queue hop reads both after it.
-        autoplay = service.$state.combineLatest(state.$library)
+        autoplay = service.$engineState.combineLatest(state.$library)
             .receive(on: DispatchQueue.main)
-            .sink { [weak self, weak service, weak state] steam, library in
-                guard steam == .signedIn, let game = library.games[appid], let service, let state else { return }
+            .sink { [weak self, weak service, weak state] engineState, library in
+                guard engineState == .ready, let game = library.games[appid], let service, let state else { return }
                 self?.autoplay = nil
                 guard game.isInstalled, game.canRunHere else {
                     self?.append("MetalDeck: autorun can't play \(game.name): it isn't an installed Linux game")
@@ -286,7 +257,6 @@ struct DiagnosticsView: View {
         .navigationDestination(isPresented: $showLog) {
             LogView(model: model)
         }
-        .onAppear { model.refresh() }
     }
 
     // A check's results are its log, so it opens as the check starts.

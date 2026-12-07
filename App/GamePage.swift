@@ -150,9 +150,10 @@ struct GamePage: View {
 
     private var metaLine: String {
         guard game.canRunHere else { return "Windows only" }
+        if service.downloads[game.id] != nil { return "Linux · downloading" }
         switch game.install {
         case .installed: return "Linux · runs on MetalDeck"
-        case .downloading: return "Linux · downloading"
+        case .downloading: return "Linux · partial download"
         case .notInstalled: return "Linux · not installed"
         }
     }
@@ -184,12 +185,16 @@ private struct Fact: View {
     }
 }
 
-// Play or Install, or why neither works now; and Steam's sign-in while the client isn't signed in.
+// Play, Install, Cancel or Uninstall, driven natively by `Stores/` and Pinguin without any web helper.
 struct PrimaryAction: View {
     let game: Game
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     var focused = false
+    @State private var confirmUninstall = false
+
+    private var download: StoreDownload? { service.downloads[game.id] }
+    private var uninstalling: Bool { service.uninstalling.contains(game.id) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -239,102 +244,118 @@ struct PrimaryAction: View {
             }
             if let reason {
                 Text(reason)
-                    .font(.system(size: 13))
+                    .font(.system(size: 13).monospacedDigit())
                     .foregroundStyle(Palette.secondary)
             }
         }
-        .animation(.easeInOut(duration: 0.25), value: service.state)
-        .animation(.easeInOut(duration: 0.25), value: service.opening)
-        .animation(.easeInOut(duration: 0.25), value: asked)
-    }
-
-    // Brings Steam back when it is the reason nothing works, or Steam's own install window when its console
-    // didn't start the download.
-    private var secondary: (title: String, symbol: String, action: () -> Void)? {
-        switch service.state {
-        case .notSignedIn: return ("Sign in to Steam", "person.crop.circle", { service.showSteam(reason: .signIn) })
-        case .stopped: return ("Start Steam again", "arrow.clockwise", { service.restart() })
-        case .signedIn where unanswered && game.install == .notInstalled && !service.opening:
-            return ("Install in Steam", "macwindow", {
-                state.installAsked = game.id
-                service.showSteam(reason: .install(game.id))
-            })
-        default: return nil
+        .animation(.easeInOut(duration: 0.25), value: service.storeState)
+        .animation(.easeInOut(duration: 0.25), value: service.engineState)
+        .animation(.easeInOut(duration: 0.25), value: download != nil)
+        .confirmationDialog("Uninstall \(game.name)?", isPresented: $confirmUninstall, titleVisibility: .visible) {
+            Button("Uninstall", role: .destructive) { service.uninstall(game) }
+        } message: {
+            Text("The game files will be removed from this device.")
         }
     }
 
-    private var asked: Bool { service.installs[game.id] != nil }
-    private var handed: Bool { service.installsHanded.contains(game.id) }
-    private var unanswered: Bool { service.installsUnanswered.contains(game.id) }
-
-    private var preparing: Bool {
-        if case .downloading(_, 0) = game.install { return true }
-        return false
+    private var secondary: (title: String, symbol: String, action: () -> Void)? {
+        if download != nil {
+            return ("Cancel", "xmark", { service.cancelInstall(game.id) })
+        }
+        if game.isInstalled && !uninstalling && service.playing != game.id && service.launching != game.id {
+            return ("Uninstall", "trash", { confirmUninstall = true })
+        }
+        if !game.isInstalled && game.canRunHere {
+            switch service.storeState {
+            case .notSignedIn:
+                return ("Sign in to Steam", "person.crop.circle", { state.cover = .signIn })
+            case .error:
+                return ("Reconnect", "arrow.clockwise", { service.connectStore() })
+            default: break
+            }
+        }
+        if game.isInstalled && service.engineState == .stopped {
+            return ("Start runtime again", "arrow.clockwise", { service.restartEngine() })
+        }
+        return nil
     }
 
-    private var actionable: Bool {
-        guard game.canRunHere, !asked else { return false }
-        if case .downloading = game.install { return false }
-        return true
+    private var enabled: Bool {
+        guard game.canRunHere, download == nil, !uninstalling else { return false }
+        return game.isInstalled ? service.canPlay : service.canInstall
     }
-
-    private var enabled: Bool { actionable && service.canPlay }
 
     private var waiting: Bool {
-        service.opening || asked || preparing
-            || (actionable && [.checkingJIT, .starting, .connecting].contains(service.state))
+        if uninstalling { return true }
+        if let download {
+            return download.total == 0 || download.phase == "preparing" || download.phase == "registering"
+        }
+        guard game.canRunHere else { return false }
+        if game.isInstalled {
+            return [.checkingJIT, .starting].contains(service.engineState)
+        }
+        return service.storeState == .connecting
     }
 
     private var symbol: String {
         guard game.canRunHere else { return "xmark.octagon" }
-        switch game.install {
-        case .installed: return "play.fill"
-        case .downloading: return "arrow.down"
-        case .notInstalled: return "arrow.down.to.line"
-        }
+        if download != nil { return "arrow.down" }
+        return game.isInstalled ? "play.fill" : "arrow.down.to.line"
     }
 
     private var title: String {
         guard game.canRunHere else { return "Needs Windows support" }
-        if service.opening { return "Opening Steam…" }
-        if handed { return "Asking Steam…" }
-        if asked { return "Starting download…" }
-        switch game.install {
-        case .installed: return "Play"
-        case .downloading(let done, let total):
-            return total > 0 ? "Downloading \(Int(done * 100 / total))%" : "Preparing download…"
-        case .notInstalled: return "Install"
+        if uninstalling { return "Uninstalling…" }
+        if let download {
+            switch download.phase {
+            case "preparing": return "Preparing…"
+            case "registering": return "Finishing…"
+            default:
+                return download.total > 0
+                    ? "Downloading \(Int(min(download.done, download.total) * 100 / download.total))%"
+                    : "Downloading…"
+            }
         }
+        if game.isInstalled { return "Play" }
+        if case .downloading = game.install { return "Resume install" }
+        return "Install"
     }
 
     private var reason: String? {
         guard game.canRunHere else { return "Comes with Windows support, later" }
-        if handed { return "Up to a minute. Keep MetalDeck on screen meanwhile" }
-        if asked || (game.install != .notInstalled && !game.isInstalled) {
-            return "Keep MetalDeck on screen: iOS pauses Steam while it's in the background"
+        if uninstalling { return "Removing game files…" }
+        if let download {
+            if download.total > 0 {
+                return "\(formatSize(bytes: min(download.done, download.total))) / \(formatSize(bytes: download.total)) · Keep MetalDeck on screen"
+            }
+            return "Connecting to Steam CDN · Keep MetalDeck on screen"
         }
-        guard actionable, !service.opening else { return nil }
-        if service.playing != nil { return "Another game is running" }
-        switch service.state {
-        case .checkingJIT, .starting, .connecting: return "Connecting to Steam…"
-        case .notSignedIn: return "Steam isn't signed in"
-        case .stopped: return "Steam stopped"
-        case .noJIT: return "Open MetalDeck with Launch with JIT"
-        case .notInstalled: return "Steam isn't installed"
-        case .stopping: return "Steam is stopping"
-        case .signedIn:
-            if game.isInstalled { return nil }
-            return unanswered ? "Steam didn't start the download" : "Downloads in the background, without Steam's window"
+        if game.isInstalled {
+            if service.playing != nil { return "Another game is running" }
+            switch service.engineState {
+            case .checkingJIT, .starting: return "Starting runtime…"
+            case .noJIT: return "Open MetalDeck with Launch with JIT"
+            case .stopped: return "Runtime stopped"
+            case .stopping: return "Runtime is stopping"
+            case .ready: return nil
+            }
+        }
+        switch service.storeState {
+        case .connecting: return "Connecting to Steam…"
+        case .notSignedIn: return "Sign in to Steam to download"
+        case .error(let err): return "Steam connection failed: \(err)"
+        case .signedIn: return "Downloads directly in MetalDeck, without Steam's web helper"
         }
     }
 
     @ViewBuilder
     private var progressBar: some View {
-        if case .downloading(let done, let total) = game.install, total > 0 {
+        if let download, download.total > 0 {
+            let fraction = min(max(CGFloat(download.done) / CGFloat(download.total), 0), 1)
             GeometryReader { geometry in
                 Capsule()
                     .fill(Palette.accent)
-                    .frame(width: geometry.size.width * CGFloat(done) / CGFloat(total), height: 3)
+                    .frame(width: geometry.size.width * fraction, height: 3)
             }
             .frame(height: 3)
             .padding(.horizontal, 10)

@@ -35,15 +35,17 @@ appinfo gives the details offline, at once. The description, genres, features an
 
 Controller: up and down go between the action, the screenshots and the details. A plays or installs only from the action. B goes back to where the page was opened from, the home or the Library.
 
-## Install
+## Sign-in, Install, and Play (no web helper)
 
-Install hands `+app_install <appid>` to the running client through its pipe (`PinguinEngine installSteamApp:done:`, Pinguin b64b019). Build 79 showed that the client drops console lines while its interface is off: `CSteamDoc::ExecCommandLine` returns early unless the interface's state is up. So when the client hasn't taken the line within 8 s, Pinguin brings the web helper back, unseen, until the interface has signed in, hands the line again and ends the helper once the client took it. That takes about 30 s and about 3 GB of memory during it. The user never sees Steam's window. `done` says whether the client took it.
+Neither the Steam client nor `steamwebhelper` is ever launched.
 
-Meanwhile the page says "Asking Steam…" and Steam's window stays closed, because the engine ends the helper at the end of the hand-over. Once the client took it, the page follows the appmanifest Steam writes. When the client didn't take it, or wrote no manifest within 45 s of taking it, the page offers Install in Steam (the client's own window). Pinguin declined the other route, writing an appmanifest with StateFlags 1026 and restarting the client: it costs a restart and writes Steam's state behind its back.
+- **Sign-in and library:** MetalDeck links its pure-Rust `Stores/` crate (`libmetaldeckstores.a`). At launch it signs in to Steam CM using any saved `local.vdf` refresh token; otherwise the user opens the native `SignInSheet` (QR code via `IAuthenticationService/BeginAuthSessionViaQR` or credentials + RSA + Steam Guard), which saves the token in the standard Steam `local.vdf` / `loginusers.vdf` / `registry.vdf` layout and fetches owned games directly from Steam CM.
+- **Install, cancel, uninstall:** `Install` downloads Linux and OS-neutral depots directly from Steam's CDN into `steamapps/common/`, writes `appmanifest_<appid>.acf` and registers `libraryfolders.vdf`, reporting live byte progress to the game page and top bar while keeping the screen awake. Cancelling stops the download and removes any unfinished manifest while leaving written chunks resumable; `Uninstall` removes the game files and unregisters the manifest.
+- **Play:** Pinguin's clientless game session (`startSteamGameSessionWithLine:attach:`, Pinguin `5e76d0c`) starts Xtigervnc, matchbox, FEXServer and the x86 launch chain directly without starting Valve's Steam client, and `launchSteamGame:` runs installed Linux games. Games that require Steamworks (`SteamAPI_Init`) wait on headless Steamworks support in Pinguin.
 
 ## Calls I made
 
 - The page calls Steam's public store. Cost: a request per page opened more than three days after the last, from the phone's address.
 - Sizes are labelled "About". Shared redistributables, DLC and optional depots are left out.
-- Install waits as long as Pinguin hands the install over, then 45 s for the manifest, before it offers Steam's window. Steam's window is refused during the hand-over.
+- Zero `steamwebhelper` and zero Steam client window: all sign-in, library sync, downloads, cancel and uninstalls stay native inside MetalDeck.
 - No Steam Deck compatibility badge: Valve's trade dress, and its verdicts are about Proton.

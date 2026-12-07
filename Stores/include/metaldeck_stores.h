@@ -1,0 +1,44 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef void (*md_stores_log_cb)(const char *line);
+typedef void (*md_stores_progress_cb)(uint64_t done, uint64_t total, const char *phase, void *ctx);
+
+void md_stores_set_logger(md_stores_log_cb cb);
+void md_stores_free_string(char *ptr);
+
+char *md_stores_status(void);
+char *md_stores_sign_in_saved(const char *steam_root, const char *registry_vdf);
+char *md_stores_auth_begin_qr(void);
+char *md_stores_auth_begin_credentials(const char *account, const char *password);
+char *md_stores_auth_submit_code(uint64_t session_id, const char *code, uint32_t code_type);
+char *md_stores_auth_poll(uint64_t session_id, const char *steam_root, const char *registry_vdf);
+void md_stores_auth_cancel(uint64_t session_id);
+void md_stores_sign_out(const char *steam_root, const char *registry_vdf, bool clear_saved);
+
+char *md_stores_load_library(void);
+
+char *md_stores_install_app(uint32_t app_id,
+                            const char *target_os,
+                            const char *language,
+                            const char *steam_root,
+                            const char *library_host,
+                            const char *library_guest,
+                            const char *journal_dir,
+                            md_stores_progress_cb progress_cb,
+                            void *progress_ctx);
+void md_stores_cancel_install(uint32_t app_id);
+char *md_stores_uninstall_app(uint32_t app_id,
+                              const char *steam_root,
+                              const char *library_host,
+                              const char *library_guest);
+
+#ifdef __cplusplus
+}
+#endif

@@ -175,7 +175,7 @@ struct GuestInputGate {
 
 // What the guest's screen shows while it is in front of the home.
 enum ScreenContent {
-    case none, test, game, steam
+    case none, test, game
 }
 
 struct InputContext {
@@ -205,15 +205,13 @@ func inputTarget(_ context: InputContext) -> InputTarget {
 }
 
 enum GuideAction: Equatable {
-    case none, openOverlay, closeOverlay, leaveSteam, openMenu, closeMenu
+    case none, openOverlay, closeOverlay, openMenu, closeMenu
 }
 
-// PS: over a game, its menu; in Steam's window, back home; on the home, the menu panel. A test session keeps it: its
-// own menu stops it.
+// PS: over a game, its menu; on the home, the menu panel. A test session keeps it: its own menu stops it.
 func guideAction(_ context: InputContext) -> GuideAction {
     switch context.screen {
     case .game: return context.overlayOpen ? .closeOverlay : .openOverlay
-    case .steam: return .leaveSteam
     case .test: return .none
     case .none:
         if context.modalOpen { return .none }
@@ -221,90 +219,52 @@ func guideAction(_ context: InputContext) -> GuideAction {
     }
 }
 
-enum InstallProgress: Equatable {
-    case waiting, started, noAnswer
-}
+enum StoreState: Equatable {
+    case connecting
+    case signedIn(String)
+    case notSignedIn
+    case error(String)
 
-// An install asked of the client through its console: started once Steam writes the game's appmanifest. Until the
-// engine says the client took the command (up to about a minute, when it brings the web helper back for it) there is no
-// limit; after that, a manifest that never comes means the download didn't start.
-func installProgress(askedAt: TimeInterval, now: TimeInterval, install: InstallState, taken: Bool = true,
-                     limit: TimeInterval = 45) -> InstallProgress {
-    if install != .notInstalled { return .started }
-    guard taken else { return .waiting }
-    return now - askedAt > limit ? .noAnswer : .waiting
-}
-
-enum SteamState: Equatable {
-    case notInstalled, checkingJIT, noJIT, starting, connecting, signedIn, notSignedIn, stopped, stopping
-}
-
-enum SteamWindowReason: Equatable {
-    case signIn, menu, install(UInt32)
-}
-
-enum SteamWindowPlan: Equatable {
-    case refuse, showNow, restoreHelper
-}
-
-// Steam's window needs its web helper: shown at once while one runs (the first sign-in's, or one restored before),
-// after restoring it otherwise. An install needs a signed-in client. While the engine hands an install over, it may
-// bring the helper back and end it again, which would take the window down with it.
-func steamWindowPlan(_ reason: SteamWindowReason, state: SteamState, helperRunning: Bool,
-                     installing: Bool = false) -> SteamWindowPlan {
-    guard [.connecting, .signedIn, .notSignedIn].contains(state), !installing else { return .refuse }
-    switch reason {
-    case .install: if state != .signedIn { return .refuse }
-    case .signIn: if state == .signedIn { return .refuse }
-    case .menu: break
+    var isSignedIn: Bool {
+        if case .signedIn = self { return true }
+        return false
     }
-    return helperRunning ? .showNow : .restoreHelper
+
+    var account: String? {
+        if case .signedIn(let name) = self { return name }
+        return nil
+    }
 }
 
-// The client's start, followed once a second. A client that recovers from an unclean stop re-extracts itself for about
-// 25 s before it opens its pipe, so the sign-in time limit runs from the pipe, not from the start. A start whose
-// guests ran and are all gone before the pipe opened has failed. Before its first guest the engine may unpack its root
-// or prepare FEX's for minutes, so a start that never ran one fails only after rootLimit.
-struct SteamWatch {
-    let signInLimit: TimeInterval = 45
+enum EngineState: Equatable {
+    case checkingJIT, noJIT, starting, ready, stopped, stopping
+}
+
+// Follows Pinguin's clientless game session (no Steam client, no web helper) once a second. Ready once X11 attaches
+// while guest processes run; stops if all guests exit or startup exceeds rootLimit (long first root unpack).
+struct EngineWatch {
     let rootLimit: TimeInterval = 600
     let startedAt: TimeInterval
-    private(set) var clientSeen = false
+    private(set) var sessionSeen = false
     private var guestsSeen = false
-    private var signInDeadline: TimeInterval?
 
     init(startedAt: TimeInterval) {
         self.startedAt = startedAt
     }
 
-    // The new state after one look, or nil when it stays.
-    mutating func tick(state: SteamState, now: TimeInterval, clientRunning: Bool, guestsRunning: Bool) -> SteamState? {
+    mutating func tick(state: EngineState, now: TimeInterval, sessionReady: Bool, guestsRunning: Bool) -> EngineState? {
         var next = state
-        if clientRunning && !clientSeen {
-            clientSeen = true
-            signInDeadline = now + signInLimit
-            if next == .starting { next = .connecting }
+        if sessionReady && !sessionSeen {
+            sessionSeen = true
+            if next == .starting { next = .ready }
         }
-        if clientSeen && !clientRunning && [.connecting, .signedIn, .notSignedIn].contains(next) {
+        if sessionSeen && !sessionReady && next == .ready {
             next = .stopped
         }
         if guestsRunning { guestsSeen = true }
-        if !clientSeen && next == .starting && !guestsRunning && (guestsSeen || now - startedAt > rootLimit) {
+        if !sessionSeen && next == .starting && !guestsRunning && (guestsSeen || now - startedAt > rootLimit) {
             next = .stopped
         }
-        if next == .connecting, let deadline = signInDeadline, now > deadline {
-            next = .notSignedIn
-        }
         return next == state ? nil : next
-    }
-
-    mutating func signInChanged(_ signedIn: Bool, state: SteamState, now: TimeInterval) -> SteamState? {
-        if signedIn {
-            signInDeadline = nil
-            return state == .signedIn ? nil : .signedIn
-        }
-        guard state == .signedIn else { return nil }
-        signInDeadline = now + signInLimit
-        return .connecting
     }
 }

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum HomeCover: String, Identifiable {
-    case diagnostics, logs
+    case signIn, diagnostics, logs
     var id: String { rawValue }
 }
 
@@ -41,16 +41,10 @@ final class HomeState: ObservableObject {
     var closeGame: (() -> Void)?
     // Play or Install, from the page's button or A.
     var primary: ((Game) -> Void)?
-    // The game whose install dialog was asked for: its page follows the download that may start.
-    var installAsked: UInt32? { didSet { followDownloads() } }
-    // Installs asked of Steam's console that haven't shown up in the appmanifests yet.
-    var installsPending: (() -> Bool)?
-    // Each look at the install states.
-    var onInstallStates: ((Library) -> Void)?
     var menuItems: [MenuPanel.Item] { MenuPanel.Item.allCases }
     private var loading = false
     private var again = false
-    private var downloads: Task<Void, Never>?
+    private var remoteGames: [StoreLibraryGame] = []
     private let engine = MetalSessionController.engine
 
     static let rowTitles = ["Recent", "Installed", "Ready to install"]
@@ -72,12 +66,20 @@ final class HomeState: ObservableObject {
 
     var shelfGame: Game? { shelf.indices.contains(grid.index) ? shelf[grid.index] : nil }
 
-    // The first game Steam is downloading, for the top bar.
-    var downloading: Game? {
-        library.installed.first {
+    // The first active download (native Stores or disk manifest), for the top bar.
+    func activeDownload(in service: SteamService) -> (game: Game, done: Int64, total: Int64)? {
+        for (appid, progress) in service.downloads {
+            if let game = library.games[appid] {
+                return (game, progress.done, progress.total)
+            }
+        }
+        if let game = library.installed.first(where: {
             if case .downloading = $0.install { return true }
             return false
+        }), case .downloading(let done, let total) = game.install {
+            return (game, done, total)
         }
+        return nil
     }
 
     var focusedGame: Game? {
@@ -98,18 +100,23 @@ final class HomeState: ObservableObject {
             return
         }
         loading = true
-        let (steam, guest) = (steamRoot, guestRoot)
+        let (steam, guest, remote) = (steamRoot, guestRoot, remoteGames)
         Task.detached(priority: .utility) { [weak self] in
-            let library = try? SteamLibrary.load(steamRoot: steam, guestRoot: guest)
-            await self?.apply(library)
+            let local = (try? SteamLibrary.load(steamRoot: steam, guestRoot: guest)) ?? Library()
+            let merged = SteamLibrary.merge(local: local, remote: remote, steamRoot: steam, guestRoot: guest)
+            await self?.apply(merged)
         }
+    }
+
+    func applyRemote(_ games: [StoreLibraryGame]) {
+        remoteGames = games
+        reload()
     }
 
     private func apply(_ loaded: Library?) {
         loading = false
         if let loaded {
             replace(with: loaded)
-            onInstallStates?(library)
         }
         self.loaded = true
         if again {
@@ -133,11 +140,9 @@ final class HomeState: ObservableObject {
             }
         }
         refreshShelf(resetFocus: false)
-        followDownloads()
     }
 
     private func pageChanged(from old: UInt32?) {
-        followDownloads()
         guard page != old else { return }
         viewer = nil
         pageFocus = PageFocus(shotCount: page.flatMap { store[$0] }?.screenshots.count ?? 0)
@@ -235,48 +240,9 @@ final class HomeState: ObservableObject {
         }
     }
 
-    // Every 3 s while Steam downloads a game or an install asked of it hasn't started, or while the page of a game
-    // sent to Steam's install dialog is open. iOS pauses the guest, and Steam's download with it, once MetalDeck
-    // leaves the screen, so the screen stays on meanwhile.
-    func followDownloads() {
-        let downloading = library.games.values.contains {
-            if case .downloading = $0.install { return true }
-            return false
-        }
-        let pending = installsPending?() ?? false
-        ScreenAwake.keep(.downloads, downloading || pending)
-        guard downloading || pending || (installAsked != nil && page == installAsked) else {
-            downloads?.cancel()
-            downloads = nil
-            return
-        }
-        guard downloads == nil else { return }
-        downloads = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                self?.refreshInstalls()
-            }
-        }
-    }
-
-    private func refreshInstalls() {
-        guard !loading else { return }
-        let (current, steam, guest) = (library, steamRoot, guestRoot)
-        Task.detached(priority: .utility) { [weak self] in
-            let refreshed = SteamLibrary.refreshInstalls(current, steamRoot: steam, guestRoot: guest)
-            await self?.refreshed(refreshed)
-        }
-    }
-
-    private func refreshed(_ refreshed: Library) {
-        if !loading { replace(with: refreshed) }
-        onInstallStates?(library)
-        followDownloads()
-    }
-
-    // A first sign-in: no library to show yet, and Steam waits for its sign-in window.
+    // A first sign-in: no library to show yet and no saved Steam account.
     func showsSignIn(_ service: SteamService) -> Bool {
-        service.state == .notSignedIn && loaded && library.games.isEmpty
+        service.storeState == .notSignedIn && loaded && library.games.isEmpty
     }
 
     func open(row: Int, column: Int) {
@@ -314,20 +280,25 @@ struct HomeScreen: View {
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .fullScreenCover(item: $state.cover) { sheet in
-            NavigationStack {
-                Group {
-                    switch sheet {
-                    case .diagnostics: DiagnosticsView(model: model)
-                    case .logs: LogView(model: model)
+            if sheet == .signIn {
+                SignInSheet(service: service) { state.cover = nil }
+            } else {
+                NavigationStack {
+                    Group {
+                        switch sheet {
+                        case .diagnostics: DiagnosticsView(model: model)
+                        case .logs: LogView(model: model)
+                        case .signIn: EmptyView()
+                        }
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { state.cover = nil }
+                        }
                     }
                 }
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { state.cover = nil }
-                    }
-                }
+                .preferredColorScheme(.dark)
             }
-            .preferredColorScheme(.dark)
         }
         .confirmationDialog("Quit MetalDeck?", isPresented: $state.confirmQuit, titleVisibility: .visible) {
             Button("Quit", role: .destructive) {
@@ -335,14 +306,14 @@ struct HomeScreen: View {
                 service.quitApp()
             }
         } message: {
-            Text("The game and Steam close first.")
+            Text("The game and runtime close first.")
         }
         .onAppear {
             state.reload()
             state.choose = { item in choose(item) }
         }
-        .onChange(of: service.state) { newState in
-            if newState == .signedIn { state.reload() }
+        .onChange(of: service.storeState) { newState in
+            if newState.isSignedIn { state.reload() }
         }
         .onChange(of: service.notice) { notice in
             guard notice != nil else { return }
@@ -360,23 +331,22 @@ struct HomeScreen: View {
         ZStack {
             Palette.background
             Backdrop(game: state.focusedGame)
-            if service.state == .notInstalled {
-                InstallSteamPanel(model: model)
-            } else if state.showsSignIn(service) {
-                SignInPanel(service: service)
+            if state.showsSignIn(service) {
+                SignInPanel { state.cover = .signIn }
             } else {
                 LibraryRows(state: state, service: service, height: height, insets: insets)
             }
             VStack(spacing: 0) {
-                TopBar(service: service, insets: insets, downloading: state.downloading,
+                TopBar(service: service, insets: insets, downloading: state.activeDownload(in: service),
                        openDownload: { id in state.page = id },
+                       openSignIn: { state.cover = .signIn },
                        library: { state.openLibrary() },
                        search: { state.openSearch(withPad: false) },
                        menu: { open(menu: true) })
                 Spacer()
             }
             if state.libraryOpen {
-                LibraryScreen(state: state, pad: pad, insets: insets)
+                LibraryScreen(state: state, service: service, pad: pad, insets: insets)
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     .zIndex(0.8)
             }
@@ -417,13 +387,12 @@ struct HomeScreen: View {
             case .details: return [(.b, "Back")]
             case .action: break
             }
-            if service.state == .notSignedIn { return [(.a, "Sign in"), (.b, "Back")] }
+            if !game.isInstalled && !service.storeState.isSignedIn { return [(.a, "Sign in"), (.b, "Back")] }
             guard game.canRunHere else { return [(.b, "Back")] }
+            if service.downloads[game.id] != nil { return [(.b, "Back")] }
             switch game.install {
             case .installed: return [(.a, "Play"), (.b, "Back")]
-            case .notInstalled:
-                return service.installs[game.id] == nil ? [(.a, "Install"), (.b, "Back")] : [(.b, "Back")]
-            case .downloading: return [(.b, "Back")]
+            case .notInstalled, .downloading: return [(.a, "Install"), (.b, "Back")]
             }
         }
         if state.libraryOpen {
@@ -444,7 +413,7 @@ struct HomeScreen: View {
         switch item {
         case .library: state.openLibrary()
         case .search: state.openSearch(withPad: pad.connected)
-        case .steam: service.showSteam(reason: .menu)
+        case .account: state.cover = .signIn
         case .diagnostics: state.cover = .diagnostics
         case .logs: state.cover = .logs
         case .quit: state.confirmQuit = true
@@ -493,10 +462,12 @@ private struct LibraryRows: View {
                     Color.clear.frame(height: insets.top + 46)
                     ForEach(rows.indices, id: \.self) { index in
                         if !rows[index].isEmpty {
-                            CoverRow(index: index, games: rows[index], state: state, height: height, insets: insets)
+                            CoverRow(index: index, games: rows[index], state: state, service: service, height: height,
+                                     insets: insets)
                                 .id("row\(index)")
                             if index == 0 {
-                                FocusCaption(game: state.focus.row == 0 ? state.focusedGame : rows[0].first)
+                                let shown = state.focus.row == 0 ? state.focusedGame : rows[0].first
+                                FocusCaption(game: shown, download: shown.flatMap { service.downloads[$0.id] })
                                     .padding(.leading, insets.leading + 24)
                                     .padding(.bottom, 8)
                             }
@@ -524,6 +495,7 @@ private struct CoverRow: View {
     let index: Int
     let games: [Game]
     @ObservedObject var state: HomeState
+    @ObservedObject var service: SteamService
     let height: CGFloat
     let insets: EdgeInsets
 
@@ -541,7 +513,8 @@ private struct CoverRow: View {
                     LazyHStack(alignment: .bottom, spacing: 14) {
                         ForEach(Array(games.enumerated()), id: \.element.id) { column, game in
                             let big = index == 0 && column == 0
-                            CoverCard(game: game, height: coverHeight * (big ? 1.2 : 1),
+                            CoverCard(game: game, download: service.downloads[game.id],
+                                      height: coverHeight * (big ? 1.2 : 1),
                                       focused: focusedRow && state.focus.column == column)
                                 .id(game.id)
                                 .onTapGesture {
@@ -567,8 +540,19 @@ private struct CoverRow: View {
 
 struct CoverCard: View {
     let game: Game
+    var download: StoreDownload?
     let height: CGFloat
     let focused: Bool
+
+    private var downloadFraction: CGFloat? {
+        if let download {
+            return download.total > 0 ? min(max(CGFloat(download.done) / CGFloat(download.total), 0), 1) : 0
+        }
+        if case .downloading(let done, let total) = game.install {
+            return total > 0 ? min(max(CGFloat(done) / CGFloat(total), 0), 1) : 0
+        }
+        return nil
+    }
 
     var body: some View {
         let width = height * 2 / 3
@@ -587,11 +571,11 @@ struct CoverCard: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if case .downloading(let done, let total) = game.install {
+                if let fraction = downloadFraction {
                     ZStack(alignment: .leading) {
                         Capsule().fill(.black.opacity(0.55))
                         Capsule().fill(Palette.accent)
-                            .frame(width: total > 0 ? (width - 16) * CGFloat(done) / CGFloat(total) : 0)
+                            .frame(width: (width - 16) * fraction)
                     }
                     .frame(width: width - 16, height: 4)
                     .padding(.bottom, 8)
@@ -612,6 +596,7 @@ struct CoverCard: View {
 
 private struct FocusCaption: View {
     let game: Game?
+    let download: StoreDownload?
 
     var body: some View {
         if let game {
@@ -631,6 +616,11 @@ private struct FocusCaption: View {
     private func facts(_ game: Game) -> String {
         var parts = [formatLastPlayed(game.lastPlayed, now: Date(), calendar: .current),
                      formatPlaytime(minutes: game.playtimeMinutes)]
+        if let download {
+            parts.append(download.total > 0 ? "Downloading \(Int(download.done * 100 / download.total))%"
+                         : "Preparing download")
+            return parts.joined(separator: " · ")
+        }
         switch game.install {
         case .installed: parts.append(game.canRunHere ? "Installed" : "Needs Windows support")
         case .downloading(let done, let total):
@@ -644,8 +634,9 @@ private struct FocusCaption: View {
 private struct TopBar: View {
     @ObservedObject var service: SteamService
     let insets: EdgeInsets
-    let downloading: Game?
+    let downloading: (game: Game, done: Int64, total: Int64)?
     let openDownload: (UInt32) -> Void
+    let openSignIn: () -> Void
     let library: () -> Void
     let search: () -> Void
     let menu: () -> Void
@@ -665,15 +656,15 @@ private struct TopBar: View {
                 .padding(.leading, 8)
             BarButton(symbol: "square.grid.2x2", label: "Library", action: library)
             Spacer()
-            if let game = downloading, case .downloading(let done, let total) = game.install {
+            if let dl = downloading {
                 Button {
                     Haptics.light()
-                    openDownload(game.id)
+                    openDownload(dl.game.id)
                 } label: {
                     Chip {
                         Image(systemName: "arrow.down.circle.fill").foregroundStyle(Palette.accent)
-                        Text(game.name).lineLimit(1).frame(maxWidth: 140)
-                        if total > 0 { Text("\(Int(done * 100 / total))%") }
+                        Text(dl.game.name).lineLimit(1).frame(maxWidth: 140)
+                        if dl.total > 0 { Text("\(Int(dl.done * 100 / dl.total))%") }
                     }
                 }
                 .buttonStyle(.plain)
@@ -746,34 +737,41 @@ private struct TopBar: View {
     }
 
     private var statusAction: (symbol: String, run: () -> Void)? {
-        guard !service.opening else { return nil }
-        switch service.state {
-        case .notSignedIn: return ("chevron.right", { service.showSteam(reason: .signIn) })
-        case .stopped: return ("arrow.clockwise", { service.restart() })
+        switch service.storeState {
+        case .notSignedIn: return ("chevron.right", openSignIn)
+        case .error: return ("arrow.clockwise", { service.connectStore() })
+        case .signedIn where service.engineState == .stopped:
+            return ("arrow.clockwise", { service.restartEngine() })
         default: return nil
         }
     }
 
     private var statusText: String {
-        if service.opening { return "Opening Steam…" }
-        switch service.state {
-        case .notInstalled: return "Steam isn't installed"
-        case .checkingJIT, .starting, .connecting: return "Connecting to Steam…"
-        case .noJIT: return "Open with Launch with JIT"
-        case .signedIn: return "Signed in"
-        case .notSignedIn: return "Not signed in"
-        case .stopped: return "Steam stopped"
-        case .stopping: return "Stopping Steam…"
+        switch service.storeState {
+        case .connecting: return "Connecting…"
+        case .notSignedIn: return "Sign in"
+        case .error: return "Steam offline"
+        case .signedIn(let account):
+            switch service.engineState {
+            case .noJIT: return "Launch with JIT"
+            case .stopped: return "Runtime stopped"
+            case .stopping: return "Stopping…"
+            default: return account
+            }
         }
     }
 
     private var statusColor: Color {
-        if service.opening { return Palette.waiting }
-        switch service.state {
-        case .signedIn: return Palette.ready
-        case .checkingJIT, .starting, .connecting: return Palette.waiting
-        case .notSignedIn, .stopped: return Palette.problem
-        case .notInstalled, .noJIT, .stopping: return Palette.idle
+        switch service.storeState {
+        case .connecting: return Palette.waiting
+        case .notSignedIn, .error: return Palette.problem
+        case .signedIn:
+            switch service.engineState {
+            case .ready: return Palette.ready
+            case .starting, .checkingJIT: return Palette.waiting
+            case .stopped: return Palette.problem
+            case .noJIT, .stopping: return Palette.idle
+            }
         }
     }
 }
@@ -818,13 +816,13 @@ struct Chip<Content: View>: View {
 
 struct MenuPanel: View {
     enum Item: CaseIterable {
-        case library, search, steam, diagnostics, logs, quit
+        case library, search, account, diagnostics, logs, quit
 
         var title: String {
             switch self {
             case .library: return "Library"
             case .search: return "Search"
-            case .steam: return "Steam"
+            case .account: return "Steam Account"
             case .diagnostics: return "Diagnostics"
             case .logs: return "Logs"
             case .quit: return "Quit MetalDeck"
@@ -835,7 +833,7 @@ struct MenuPanel: View {
             switch self {
             case .library: return "square.grid.2x2"
             case .search: return "magnifyingglass"
-            case .steam: return "macwindow"
+            case .account: return "person.crop.circle"
             case .diagnostics: return "stethoscope"
             case .logs: return "text.alignleft"
             case .quit: return "power"
@@ -927,7 +925,7 @@ private struct QuittingView: View {
 }
 
 private struct SignInPanel: View {
-    @ObservedObject var service: SteamService
+    let openSignIn: () -> Void
 
     var body: some View {
         VStack(spacing: 14) {
@@ -936,17 +934,17 @@ private struct SignInPanel: View {
                 .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
                 .background(Palette.accent, in: Circle())
-            Text("Steam isn't signed in")
+            Text("Sign in to Steam")
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(Palette.primary)
-            Text("Sign in once in Steam's own window. MetalDeck keeps Steam signed in after that.")
+            Text("Sign in natively with a QR code or your Steam credentials. No web helper is used.")
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             Button {
                 Haptics.medium()
-                service.showSteam(reason: .signIn)
+                openSignIn()
             } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "person.crop.circle")
@@ -961,44 +959,5 @@ private struct SignInPanel: View {
             .buttonStyle(.plain)
         }
         .transition(.opacity)
-    }
-}
-
-private struct InstallSteamPanel: View {
-    @ObservedObject var model: HomeModel
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Text("M")
-                .font(.system(size: 22, weight: .black))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Palette.accent, in: Circle())
-            Text("Steam isn't installed yet")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(Palette.primary)
-            Text(model.busy ? (model.lines.last ?? "Installing…")
-                 : "About 650 MB from Valve. Keep MetalDeck open while it downloads.")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.secondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .frame(maxWidth: 420)
-            Button {
-                Haptics.medium()
-                model.installSteam()
-            } label: {
-                HStack(spacing: 8) {
-                    if model.busy { ProgressView().tint(.white) } else { Image(systemName: "arrow.down") }
-                    Text(model.busy ? "Installing" : "Install Steam")
-                }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
-                .frame(minWidth: 190, minHeight: 48)
-                .background(Palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .disabled(model.busy)
-        }
     }
 }
