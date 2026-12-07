@@ -6,22 +6,26 @@ MetalDeck is sideload-only. It needs JIT, so it runs from LiveContainer opened w
 
 ## Status
 
-Milestone 0: the app builds on Linux or WSL and starts Pinguin's sessions fullscreen. The home screen offers Steam (or its installer). A Diagnostics screen holds Pinguin's self-test, Vulkan and FEX checks and four test sessions (Mines, Vulkan cube, OpenGL, x86 cube). Before Steam installs its Linux runtime, Pinguin runs the x86 tests on its own x86 root.
+Milestone 1, the native home (`docs/superpowers/specs/2026-12-07-native-home-design.md`):
+
+1. The home reads Steam's own files (`appinfo.vdf`, `packageinfo.vdf`, `localconfig.vdf`, `libraryfolders.vdf`, `appmanifest_*.acf`) for the owned games, their cached art, playtime, installs and Linux launch entries, and the engine launches games itself next to the client.
+2. Steam's client starts in the background once JIT is there, signs in, and stays signed in without its interface (the web helper) until Quit. Install and a first sign-in open Steam's own window; leaving it ends the web helper again.
+
+A controller moves through the home and the game pages, and PS opens the game's menu over the running game. The home's menu holds Steam's window, a Diagnostics screen (Pinguin's self-test, Vulkan and FEX checks and four test sessions: Mines, Vulkan cube, OpenGL, x86 cube) and Quit. Before Steam installs its Linux runtime, Pinguin runs the x86 tests on its own x86 root.
 
 Next:
 
-1. Library: read Steam's `libraryfolders.vdf`, `appmanifest_*.acf` and `localconfig.vdf`, show cover art, and launch games directly through Pinguin and `x86-exec` with Steam Linux Runtime 4, without the Steam client. "Launch via Steam" stays available per game.
-2. Stores: port `Stores/` to `aarch64-apple-ios` as a static library with a C interface, for Steam sign-in, owned games and depot downloads into `steamapps/`.
-3. Controller-first interface and an in-game quick access overlay: HUD, render scale, FSR and MetalFX, frame generation, low input lag, virtual controls, per-game profiles.
-4. Windows games through ARM64 Proton, DXVK and vkd3d-proton (Pinguin 1.1).
-5. GOG, Epic, Amazon, EA and Ubisoft, a storage manager, external displays and release packaging.
+1. The in-game quick access overlay: HUD, render scale, FSR and MetalFX, frame generation, low input lag, virtual controls, per-game profiles; art from Steam's CDN for games with no cached cover; offline play.
+2. MetalDeck's logo and a startup animation.
+3. Windows games through ARM64 Proton, DXVK and vkd3d-proton (Pinguin 1.1).
+4. GOG, Epic, Amazon, EA and Ubisoft, a storage manager, external displays and release packaging.
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `external/pinguin` | The Pinguin engine, a git submodule (Apache-2.0). Its `ios/Engine/` holds the iOS runtime MetalDeck compiles in: the screen, frame generation and scaling, sound, controller, HUD and Steam installer |
-| `App/` | The app: an Objective-C entry point and scene delegate, `MetalSessionController` (one fullscreen session at a time with its menu) and the SwiftUI home screen |
+| `App/` | The app: an Objective-C entry point and scene delegate, `MetalSessionController` (the guest's screen with its menu), and the SwiftUI home: the library read from Steam's files, the Steam client's lifecycle and controller input |
 | `Stores/` | The Steam client from DroidDeck's store crate: sign-in, owned games, depot downloads. Not linked into the app yet |
 | `reference/droiddeck/` | DroidDeck's `droiddeck-proton-run` and `steam-compatibility` launch scripts, kept for the Proton milestone |
 | `tools/` | `package.py` builds the IPA |
@@ -48,9 +52,9 @@ The app unpacks its Linux root again only when the root's archives change (`Nati
 
 1. Install `build/MetalDeck-<version>.ipa` in LiveContainer.
 2. Open it with **Launch with JIT**.
-3. Tap **Install Steam** once. The download needs no JIT. Then tap **Steam**.
+3. Tap **Install Steam** once. The download needs no JIT. Then the library appears and Steam signs in in the background; the first time, sign in once in Steam's own window.
 
-A session runs fullscreen in landscape. The `...` button holds the keyboard, the performance HUD, frame generation, scaling, input lag settings and **Stop session**. A paired controller drives a virtual Xbox 360 pad in the guest.
+A game runs fullscreen in landscape. The `...` button holds the keyboard, the performance HUD, frame generation, scaling, input lag settings and **Close the game**. A paired controller drives a virtual Xbox 360 pad in the guest; its PS button opens the game's menu.
 
 Logs are in the app's `Application Support/Pinguin/` folder: `NativeSession.log` for sessions, `NativeSelfTest.log`, `NativeHost.log` for the app's own errors.
 

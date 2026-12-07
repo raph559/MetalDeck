@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -14,11 +15,12 @@ public final class MDHome: NSObject {
         pad.start()
         model.root = root
         model.service = service
+        model.state = state
         service.root = root
         service.log = { [weak model] line in model?.append(line) }
         service.willPlay = { Task { await ArtLoader.shared.empty() } }
-        // Steam writes the playtime a little after the game ends.
         service.onLeftSteam = { [weak state] in state?.reload() }
+        // Steam writes the playtime a little after the game ends.
         service.onGameEnded = { [weak state] appid in
             state?.overlay = nil
             state?.page = appid
@@ -37,8 +39,10 @@ final class HomeModel: ObservableObject {
     @Published private(set) var steamInstalled = false
     weak var root: RootController?
     var service: SteamService?
+    weak var state: HomeState?
     var router: InputRouter?
     private var window: UIWindow?
+    private var autoplay: AnyCancellable?
     private let engine = MetalSessionController.engine
     private var support: URL { engine.supportDirectory() }
 
@@ -166,7 +170,12 @@ final class HomeModel: ObservableObject {
     // tools/device.py writes the test to run into the support directory before it starts the app.
     // Whether it started a check or a test session, which then starts Steam when it ends.
     func runAutorun() -> Bool {
-        switch engine.takeAutorun() ?? "" {
+        let name = engine.takeAutorun() ?? ""
+        if name.hasPrefix("play:"), let appid = UInt32(name.dropFirst(5)) {
+            playWhenSignedIn(appid)
+            return false
+        }
+        switch name {
         case "selftest": run(.selfTest)
         case "vktest": run(.vulkan)
         case "fextest": run(.fex)
@@ -178,6 +187,25 @@ final class HomeModel: ObservableObject {
         default: return false
         }
         return true
+    }
+
+    // Steam starts as usual; the game starts once the client is signed in and the library lists it.
+    private func playWhenSignedIn(_ appid: UInt32) {
+        guard let service, let state else { return }
+        append("MetalDeck: autorun plays \(appid) once Steam is signed in")
+        // @Published sends before the property changes: the main queue hop reads both after it.
+        autoplay = service.$state.combineLatest(state.$library)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self, weak service, weak state] steam, library in
+                guard steam == .signedIn, let game = library.games[appid], let service, let state else { return }
+                self?.autoplay = nil
+                guard game.isInstalled, game.canRunHere else {
+                    self?.append("MetalDeck: autorun can't play \(game.name): it isn't an installed Linux game")
+                    return
+                }
+                state.page = appid
+                service.play(game)
+            }
     }
 }
 
