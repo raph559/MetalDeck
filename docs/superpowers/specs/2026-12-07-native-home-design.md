@@ -82,7 +82,7 @@ This document covers the first piece: the library home, the game page and the Pl
   - The button presents the same background client's X screen; nothing restarts. It calls `showSteamWindow`, and Steam's own sign-in window is there.
   - Once `steamSignedIn` turns YES, the engine ends the helper, and the home comes back on its own.
   - A client that stays offline with a saved sign-in looks the same to the home: Play stays disabled with "Steam is offline". *(My call; offline play is a later topic.)*
-- **Knowing whether JIT is there.** The home needs it before starting Steam. Pinguin has no public query yet; one has been asked for (`jitAvailable`).
+- **Knowing whether JIT is there.** The library shows at once and Play starts greyed. `checkJIT:` (Pinguin 58eab49) answers once StikDebug has authorised or refused the code memory, a few seconds after launch. Steam starts in the background only on YES; on NO, Play stays greyed with the "Launch with JIT" hint.
 - **Quitting.** iOS gives no reliable callback when an app is closed, and a backgrounded app's guest is paused, so it can't quit Steam then. The home gets a Quit item in its top-bar menu, which closes the game (`stopSteamGameWithDone:`), then the client (`shutdownSteamWaiting:8`), then the engine, and then leaves the app. An app killed by iOS or swiped away exits uncleanly; the next start then re-extracts the client (about 25 s), until Pinguin finds why the bootstrapper reads "installed version 0". *(My call.)*
 - **Steam's screen size.** The client's X screen is every game's resolution. It uses the whole display at 800 lines, the shape the Deck interface had (1736x800 on this iPhone), because the user asked twice for real fullscreen. Upload Labs ran at 115–120 fps at that size on build 63. The size is computed from the window scene's bounds at app start, before any session view is on screen.
 - **Without JIT.** The library shows; Play is disabled with "Open MetalDeck with Launch with JIT".
@@ -139,11 +139,11 @@ Whether the download keeps going without the helper is not verified. The game pa
   - the fullscreen screen, presented only while a game runs.
 - The X server and the client run while the home is in front; the home is drawn over them by UIKit, not in the guest.
 
-### Pinguin pieces this relies on (main at 1626f2c, compiled, not yet run on a phone)
+### Pinguin pieces this relies on (main at 58eab49, compiled, not yet run on a phone)
 
 1. `restoreSteamWebHelper` brings the real helper back on a running client. The client restarts a dead helper by itself, as seen in build 73.
 2. The Gamepad switch: guest input on and off, the Guide handler, and the listener.
-3. Asked, not yet built: a public JIT query (`jitAvailable`).
+3. `jitAvailable` and `checkJIT:` (58eab49).
 
 ### What happens to today's home
 
