@@ -1,0 +1,227 @@
+import SwiftUI
+
+struct GamePage: View {
+    let game: Game
+    @ObservedObject var state: HomeState
+    @ObservedObject var service: SteamService
+    let insets: EdgeInsets
+    @State private var entered = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            ZStack(alignment: .topLeading) {
+                Palette.background
+                hero(size: size)
+                LinearGradient(stops: [.init(color: Palette.background.opacity(0.95), location: 0),
+                                       .init(color: Palette.background.opacity(0.75), location: 0.4),
+                                       .init(color: Palette.background.opacity(0), location: 0.78)],
+                               startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [Palette.background.opacity(0), Palette.background.opacity(0.85)],
+                               startPoint: UnitPoint(x: 0.5, y: 0.55), endPoint: .bottom)
+                content(size: size)
+                    .padding(.leading, insets.leading + 32)
+                    .padding(.top, insets.top + 14)
+                    .padding(.bottom, max(insets.bottom, 14) + 14)
+            }
+        }
+        .ignoresSafeArea()
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.6)) { entered = true }
+        }
+    }
+
+    private func hero(size: CGSize) -> some View {
+        let url = game.art.hero ?? game.art.heroBlur ?? game.art.cover
+        let blurred = game.art.hero == nil
+        return ArtView(url: url, game: game, side: max(size.width, size.height), placeholder: false)
+            .frame(width: size.width, height: size.height)
+            .blur(radius: blurred && game.art.heroBlur == nil ? 24 : 0)
+            .clipped()
+            .scaleEffect(entered ? 1 : 1.04)
+    }
+
+    private func content(size: CGSize) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                Haptics.light()
+                state.page = nil
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.backward")
+                    Text("Home")
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.primary.opacity(0.85))
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 12)
+            title(size: size)
+            Text(metaLine)
+                .font(.system(size: 15))
+                .foregroundStyle(Palette.secondary)
+                .padding(.top, 10)
+            if service.launching == game.id {
+                HStack(spacing: 12) {
+                    ProgressView().tint(Palette.primary)
+                    Text("Starting \(game.name)…")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Palette.primary)
+                }
+                .frame(height: 52)
+                .padding(.top, 18)
+                .transition(.opacity)
+            } else {
+                PrimaryAction(game: game, service: service)
+                    .padding(.top, 18)
+                    .transition(.opacity)
+            }
+            Spacer(minLength: 12)
+            facts
+                .opacity(service.launching == game.id ? 0.4 : 1)
+        }
+        .frame(maxWidth: size.width * 0.5, alignment: .leading)
+        .animation(.easeInOut(duration: 0.25), value: service.launching)
+    }
+
+    @ViewBuilder
+    private func title(size: CGSize) -> some View {
+        if let logo = game.art.logo {
+            ArtView(url: logo, game: game, side: size.width * 0.45, fit: true, placeholder: false)
+                .frame(maxWidth: size.width * 0.42, maxHeight: size.height * 0.28, alignment: .leading)
+                .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
+        } else {
+            Text(game.name)
+                .font(.system(size: 34, weight: .heavy))
+                .foregroundStyle(Palette.primary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.6)
+                .shadow(color: .black.opacity(0.5), radius: 8, y: 2)
+        }
+    }
+
+    private var metaLine: String {
+        guard game.canRunHere else { return "Windows only" }
+        switch game.install {
+        case .installed: return "Linux · runs on MetalDeck"
+        case .downloading: return "Linux · downloading"
+        case .notInstalled: return "Linux · not installed"
+        }
+    }
+
+    private var facts: some View {
+        HStack(alignment: .top, spacing: 32) {
+            Fact(label: "Last played", value: formatLastPlayed(game.lastPlayed, now: Date(), calendar: .current))
+            Fact(label: "Playtime", value: formatPlaytime(minutes: game.playtimeMinutes))
+            if case .installed(_, let bytes) = game.install, bytes > 0 {
+                Fact(label: "Size", value: formatSize(bytes: bytes))
+            }
+        }
+    }
+}
+
+private struct Fact: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.secondary)
+            Text(value)
+                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .foregroundStyle(Palette.primary)
+        }
+    }
+}
+
+// Play, or why the game can't be played now.
+struct PrimaryAction: View {
+    let game: Game
+    @ObservedObject var service: SteamService
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                Haptics.medium()
+                service.play(game)
+            } label: {
+                HStack(spacing: 10) {
+                    if waiting { ProgressView().tint(.white) } else { Image(systemName: symbol) }
+                    Text(title)
+                }
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(enabled ? .white : Palette.secondary)
+                .padding(.horizontal, 26)
+                .frame(minWidth: 190, minHeight: 52)
+                .background(enabled ? Palette.accent : Color.white.opacity(0.08),
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .shadow(color: enabled ? Palette.accent.opacity(0.45) : .clear, radius: 16, y: 6)
+                .overlay(alignment: .bottom) { progressBar }
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            if let reason {
+                Text(reason)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.secondary)
+            }
+        }
+    }
+
+    private var playable: Bool { game.canRunHere && game.isInstalled }
+    private var enabled: Bool { playable && service.canPlay }
+    private var waiting: Bool {
+        playable && [.checkingJIT, .starting, .connecting].contains(service.state)
+    }
+
+    private var symbol: String {
+        guard game.canRunHere else { return "xmark.octagon" }
+        switch game.install {
+        case .installed: return "play.fill"
+        case .downloading: return "arrow.down"
+        case .notInstalled: return "arrow.down.circle"
+        }
+    }
+
+    private var title: String {
+        guard game.canRunHere else { return "Needs Windows support" }
+        switch game.install {
+        case .installed: return "Play"
+        case .downloading(let done, let total): return "Downloading \(total > 0 ? Int(done * 100 / total) : 0)%"
+        case .notInstalled: return "Not installed"
+        }
+    }
+
+    private var reason: String? {
+        guard game.canRunHere else { return "Comes with Windows support, later" }
+        guard playable else { return nil }
+        if service.playing != nil { return "Another game is running" }
+        switch service.state {
+        case .checkingJIT, .starting, .connecting: return "Connecting to Steam…"
+        case .notSignedIn, .stopped: return "Steam is offline"
+        case .noJIT: return "Open MetalDeck with Launch with JIT"
+        case .notInstalled: return "Steam isn't installed"
+        case .stopping: return "Steam is stopping"
+        case .signedIn: return nil
+        }
+    }
+
+    @ViewBuilder
+    private var progressBar: some View {
+        if case .downloading(let done, let total) = game.install, total > 0 {
+            GeometryReader { geometry in
+                Capsule()
+                    .fill(Palette.accent)
+                    .frame(width: geometry.size.width * CGFloat(done) / CGFloat(total), height: 3)
+            }
+            .frame(height: 3)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
+        }
+    }
+}

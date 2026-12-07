@@ -6,12 +6,20 @@ public final class MDHome: NSObject {
     @MainActor @objc public static func makeController() -> UIViewController {
         let model = HomeModel()
         let service = SteamService()
-        let host = UIHostingController(rootView: HomeView(model: model, service: service))
+        let state = HomeState()
+        let host = UIHostingController(rootView: HomeScreen(model: model, state: state, service: service))
         let root = RootController(home: host)
         model.root = root
         model.service = service
         service.root = root
         service.log = { [weak model] line in model?.append(line) }
+        service.willPlay = { Task { await ArtLoader.shared.empty() } }
+        // Steam writes the playtime a little after the game ends.
+        service.onGameEnded = { [weak state] appid in
+            state?.page = appid
+            state?.reload()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { state?.reload() }
+        }
         root.onAppear = { [weak model] window in model?.appeared(in: window) }
         return root
     }
@@ -167,46 +175,7 @@ final class HomeModel: ObservableObject {
     }
 }
 
-struct HomeView: View {
-    @ObservedObject var model: HomeModel
-    @ObservedObject var service: SteamService
-
-    var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    if model.steamInstalled {
-                        Text("Steam: \(String(describing: service.state))")
-                    } else {
-                        PlayRow(title: "Install Steam", detail: "About 650 MB from Valve, no JIT needed",
-                                symbol: "arrow.down.circle.fill") {
-                            model.installSteam()
-                        }
-                    }
-                } header: {
-                    Text("Play")
-                }
-                .disabled(model.busy)
-                Section {
-                    NavigationLink {
-                        DiagnosticsView(model: model)
-                    } label: {
-                        Label("Diagnostics", systemImage: "stethoscope")
-                    }
-                    NavigationLink {
-                        LogView(model: model)
-                    } label: {
-                        Label("Logs", systemImage: "text.alignleft")
-                    }
-                }
-            }
-            .navigationTitle("MetalDeck")
-        }
-        .preferredColorScheme(.dark)
-    }
-}
-
-private struct DiagnosticsView: View {
+struct DiagnosticsView: View {
     @ObservedObject var model: HomeModel
     @State private var showLog = false
     // Until Steam installs its Linux runtime, Pinguin runs the x86 tests on its own x86 root (Pinguin 0a2c011),
@@ -290,7 +259,7 @@ private enum LogSource: Hashable {
     }
 }
 
-private struct LogView: View {
+struct LogView: View {
     @ObservedObject var model: HomeModel
     @State private var source = LogSource.live
     @State private var fileLines: [String] = []
