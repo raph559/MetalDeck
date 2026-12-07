@@ -15,11 +15,15 @@ static const PerformanceHUDMetrics HUDDefaultMetrics =
     PerformanceHUDFPS | PerformanceHUDFrameInterval | PerformanceHUDMemory | PerformanceHUDMemoryGraph;
 
 static _Atomic unsigned frames_received;
-static _Atomic bool next_frame_wanted;
+// The X frame count at which a waiting game counts as shown (0: none waits). A game that draws with Vulkan or OpenGL
+// sends no X frames while it loads; one drawing through X sends them at its frame rate.
+static _Atomic unsigned x_frames_wanted;
+static const unsigned XFramesShown = 10;
 static __weak MetalSessionController *existing;
 
 @interface MetalSessionController ()
-- (void)fireNextFrame;
+- (void)gameShown:(unsigned)request from:(const char *)from;
+- (void)xFramesCame;
 @end
 
 static void receive_frame(void *context, unsigned width, unsigned height, const uint8_t *bgra) {
@@ -27,9 +31,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     static unsigned frames, shown, reported_frames, reported_shown;
     static double last;
     frames++;
-    atomic_fetch_add(&frames_received, 1);
-    if (atomic_exchange(&next_frame_wanted, false)) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [existing fireNextFrame]; });
+    unsigned received = atomic_fetch_add(&frames_received, 1) + 1;
+    unsigned wanted = atomic_load(&x_frames_wanted);
+    if (wanted && received >= wanted && atomic_compare_exchange_strong(&x_frames_wanted, &wanted, 0)) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [existing xFramesCame]; });
     }
     // The RFB reader stays on one dispatch block until disconnect, so its Metal drawables are released per frame.
     @autoreleasepool {
@@ -59,8 +64,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     NSTimer *_stall;
     BOOL _running;
     BOOL _stopping;
-    void (^_nextFrame)(void);
-    unsigned _nextFrameRequest;
+    void (^_shown)(void);
+    unsigned _showRequest;
+    CFTimeInterval _showAsked;
 }
 
 + (MetalSessionController *)shared {
@@ -218,22 +224,30 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     [self updateMenu];
 }
 
-- (void)whenNextFrameWithin:(NSTimeInterval)limit ready:(void (^)(void))ready {
-    unsigned request = ++_nextFrameRequest;
-    _nextFrame = [ready copy];
-    atomic_store(&next_frame_wanted, true);
+- (void)whenGameShowsWithin:(NSTimeInterval)limit ready:(void (^)(void))ready {
+    unsigned request = ++_showRequest;
+    _shown = [ready copy];
+    _showAsked = CACurrentMediaTime();
+    atomic_store(&x_frames_wanted, atomic_load(&frames_received) + XFramesShown);
     __weak MetalSessionController *weak = self;
+    [_screen whenNextGPUFrame:^{ [weak gameShown:request from:"the GPU"]; }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(limit * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        MetalSessionController *strong = weak;
-        if (strong && strong->_nextFrameRequest == request) [strong fireNextFrame];
+        [weak gameShown:request from:"nowhere, waited"];
     });
 }
 
-- (void)fireNextFrame {
-    void (^ready)(void) = _nextFrame;
-    _nextFrame = nil;
-    atomic_store(&next_frame_wanted, false);
-    if (ready) ready();
+- (void)xFramesCame {
+    [self gameShown:_showRequest from:"X"];
+}
+
+- (void)gameShown:(unsigned)request from:(const char *)from {
+    if (request != _showRequest || !_shown) return;
+    void (^ready)(void) = _shown;
+    _shown = nil;
+    atomic_store(&x_frames_wanted, 0);
+    fprintf(stderr, "MetalDeck: the game's first image came from %s after %.1f s\n", from,
+            CACurrentMediaTime() - _showAsked);
+    ready();
 }
 
 - (void)setMode:(MetalScreenMode)mode {

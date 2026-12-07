@@ -43,8 +43,9 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // The background Steam session: the screen is set up to take the X server's display; nothing is shown.
 - (void)prepareSteamSession;
 - (void)attachScreen:(int)fd;
-// ready runs once on the main queue, at the next frame the X server sends or after limit seconds.
-- (void)whenNextFrameWithin:(NSTimeInterval)limit ready:(void (^)(void))ready;
+// ready runs once on the main queue when the game shows an image: its first frame from the GPU, or X frames that keep
+// coming from a program drawing through X, or after limit seconds. A Unity game can take minutes before its first frame.
+- (void)whenGameShowsWithin:(NSTimeInterval)limit ready:(void (^)(void))ready;
 // After the engine stopped the Steam session.
 - (void)steamSessionEnded;
 // Before a Steam game starts: frame generation as the settings say now, since the engine paces each game from them

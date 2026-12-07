@@ -165,7 +165,7 @@ final class SteamService: ObservableObject {
             return
         }
         log?("MetalDeck: starting \(game.name)")
-        session.whenNextFrame(within: 20) { [weak self] in self?.reveal(game) }
+        session.whenGameShows(within: 300) { [weak self] in self?.reveal(game) }
     }
 
     private func reveal(_ game: Game) {
