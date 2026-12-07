@@ -50,6 +50,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     UILabel *_statusLabel;
     NSTimer *_stall;
     BOOL _running;
+    BOOL _stopping;
     BOOL _steam;
 }
 
@@ -225,7 +226,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         // The Deck interface keeps the Deck's 800 lines, widened to the whole display; the desktop one is 600 high.
         engine.steamDeckInterface = kind == MetalSessionSteamDeck || kind == MetalSessionSteamDeckCPU;
         engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
-        engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent" ] : nil;
+        engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent", @"-steamdeck" ] : nil;
         engine.steamWebHelperFlags = kind == MetalSessionSteamHidden ? @[ @"--enable-low-end-device-mode" ] : nil;
         engine.steamWebHelperOff = NO;
         // Test: with no client yet, the engine must refuse the URL.
@@ -316,14 +317,28 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 }
 
 - (void)stop {
-    if (!_running) return;
+    if (!_running || _stopping) return;
+    _stopping = YES;
     [_stall invalidate];
     _stall = nil;
     [_screen generateFrames:NO screenRate:0 cycle:NO];
     [_hud showMetrics:0];
     [_screen resignFirstResponder];
-    _statusLabel.text = @"Stopping the session...";
     _status.hidden = NO;
+    PinguinEngine *engine = MetalSessionController.engine;
+    __weak MetalSessionController *weak = self;
+    // A Steam client ended any other way starts next time with an update check.
+    if (_steam && engine.steamClientRunning) {
+        _statusLabel.text = @"Quitting Steam...";
+        [self show:@"Quitting Steam..."];
+        [engine shutdownSteamWaiting:20 done:^(BOOL exited) { [weak stopEngine]; }];
+        return;
+    }
+    [self stopEngine];
+}
+
+- (void)stopEngine {
+    _statusLabel.text = @"Stopping the session...";
     [self show:@"Stopping the session..."];
     __weak MetalSessionController *weak = self;
     [MetalSessionController.engine stopWithDone:^{
@@ -334,6 +349,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
             MetalSessionController *view = weak;
             if (!view) return;
             view->_running = NO;
+            view->_stopping = NO;
             [view updateMenu];
             void (^ended)(void) = view.endHandler;
             if (ended) ended();
