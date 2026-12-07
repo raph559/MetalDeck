@@ -7,7 +7,15 @@ final class HomeState: ObservableObject {
     @Published var focus = FocusGrid(rowCounts: [0, 0, 0])
     @Published var page: UInt32?
     @Published var menuOpen = false
+    @Published var menuFocus = 0
+    // The game whose menu is drawn over it (PS in a game).
+    @Published var overlay: UInt32?
+    @Published var overlayFocus = 0
     @Published private(set) var loaded = false
+    var choose: ((MenuPanel.Item) -> Void)?
+    var resumeGame: (() -> Void)?
+    var closeGame: (() -> Void)?
+    var menuItems: [MenuPanel.Item] { MenuPanel.Item.allCases }
     private var loading = false
     private var again = false
     private let engine = MetalSessionController.engine
@@ -23,6 +31,7 @@ final class HomeState: ObservableObject {
     }
 
     var pageGame: Game? { page.flatMap { library.games[$0] } }
+    var overlayGame: Game? { overlay.flatMap { library.games[$0] } }
 
     func reload() {
         guard !loading else {
@@ -66,6 +75,7 @@ struct HomeScreen: View {
     @ObservedObject var model: HomeModel
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
+    @ObservedObject var pad: PadInput
     @State private var cover: CoverSheet?
     @State private var confirmQuit = false
     @State private var quitting = false
@@ -79,33 +89,10 @@ struct HomeScreen: View {
         GeometryReader { geometry in
             let insets = geometry.safeAreaInsets
             ZStack {
-                Palette.background
-                Backdrop(game: state.focusedGame)
-                if service.state == .notInstalled {
-                    InstallSteamPanel(model: model)
+                if let game = state.overlayGame {
+                    InGameOverlay(game: game, state: state, pad: pad)
                 } else {
-                    LibraryRows(state: state, service: service, height: geometry.size.height + insets.top + insets.bottom,
-                                insets: insets)
-                }
-                VStack(spacing: 0) {
-                    TopBar(service: service, insets: insets) { open(menu: true) }
-                    Spacer()
-                }
-                if let game = state.pageGame {
-                    GamePage(game: game, state: state, service: service, insets: insets)
-                        .transition(.opacity)
-                        .zIndex(1)
-                }
-                if state.menuOpen {
-                    MenuPanel(insets: insets, close: { open(menu: false) }, choose: choose)
-                        .zIndex(2)
-                }
-                if let notice = service.notice {
-                    NoticeBanner(text: notice)
-                        .padding(.bottom, max(insets.bottom, 12) + 8)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .zIndex(3)
+                    home(insets: insets, height: geometry.size.height + insets.top + insets.bottom)
                 }
                 if quitting {
                     QuittingView().zIndex(4)
@@ -142,7 +129,10 @@ struct HomeScreen: View {
         } message: {
             Text("The game and Steam close first.")
         }
-        .onAppear { state.reload() }
+        .onAppear {
+            state.reload()
+            state.choose = { item in choose(item) }
+        }
         .onChange(of: service.state) { newState in
             if newState == .signedIn { state.reload() }
         }
@@ -155,6 +145,52 @@ struct HomeScreen: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             state.reload()
         }
+    }
+
+    @ViewBuilder
+    private func home(insets: EdgeInsets, height: CGFloat) -> some View {
+        ZStack {
+            Palette.background
+            Backdrop(game: state.focusedGame)
+            if service.state == .notInstalled {
+                InstallSteamPanel(model: model)
+            } else {
+                LibraryRows(state: state, service: service, height: height, insets: insets)
+            }
+            VStack(spacing: 0) {
+                TopBar(service: service, insets: insets) { open(menu: true) }
+                Spacer()
+            }
+            if let game = state.pageGame {
+                GamePage(game: game, state: state, service: service, insets: insets)
+                    .transition(.opacity)
+                    .zIndex(1)
+            }
+            HintBar(pad: pad, hints: hints)
+                .padding(.trailing, insets.trailing + 24)
+                .padding(.bottom, max(insets.bottom, 12) + 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                .allowsHitTesting(false)
+                .zIndex(1.5)
+            if state.menuOpen {
+                MenuPanel(items: state.menuItems, focus: pad.connected ? state.menuFocus : nil, insets: insets,
+                          close: { open(menu: false) }, choose: choose)
+                    .zIndex(2)
+            }
+            if let notice = service.notice {
+                NoticeBanner(text: notice)
+                    .padding(.bottom, max(insets.bottom, 12) + 8)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(3)
+            }
+        }
+    }
+
+    private var hints: [(PadButton, String)] {
+        if state.menuOpen { return [(.a, "Select"), (.b, "Close")] }
+        if state.page != nil { return [(.a, "Play"), (.b, "Back")] }
+        return [(.a, "Open"), (.menu, "Menu")]
     }
 
     private func open(menu: Bool) {
@@ -475,6 +511,8 @@ struct MenuPanel: View {
         }
     }
 
+    let items: [Item]
+    let focus: Int?
     let insets: EdgeInsets
     let close: () -> Void
     let choose: (Item) -> Void
@@ -485,7 +523,7 @@ struct MenuPanel: View {
                 .onTapGesture(perform: close)
                 .transition(.opacity)
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Item.allCases, id: \.self) { item in
+                ForEach(Array(items.enumerated()), id: \.element) { index, item in
                     Button { choose(item) } label: {
                         HStack(spacing: 14) {
                             Image(systemName: item.symbol)
@@ -498,13 +536,24 @@ struct MenuPanel: View {
                         .font(.system(size: 15, weight: .semibold))
                         .padding(.horizontal, 16)
                         .frame(height: 48)
+                        .background {
+                            if focus == index {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Palette.accent.opacity(0.28))
+                                    .overlay(alignment: .leading) {
+                                        Capsule().fill(Palette.accent).frame(width: 3, height: 22).padding(.leading, 4)
+                                    }
+                            }
+                        }
                         .contentShape(Rectangle())
+                        .animation(.easeOut(duration: 0.15), value: focus)
                     }
                     .buttonStyle(.plain)
                 }
                 Spacer()
             }
             .padding(.top, insets.top + 56)
+            .padding(.horizontal, 8)
             .padding(.trailing, insets.trailing)
             .frame(width: 300 + insets.trailing)
             .frame(maxHeight: .infinity)

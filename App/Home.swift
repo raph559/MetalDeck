@@ -7,8 +7,11 @@ public final class MDHome: NSObject {
         let model = HomeModel()
         let service = SteamService()
         let state = HomeState()
-        let host = UIHostingController(rootView: HomeScreen(model: model, state: state, service: service))
+        let pad = PadInput()
+        let host = UIHostingController(rootView: HomeScreen(model: model, state: state, service: service, pad: pad))
         let root = RootController(home: host)
+        model.router = InputRouter(pad: pad, state: state, service: service, root: root)
+        pad.start()
         model.root = root
         model.service = service
         service.root = root
@@ -16,6 +19,7 @@ public final class MDHome: NSObject {
         service.willPlay = { Task { await ArtLoader.shared.empty() } }
         // Steam writes the playtime a little after the game ends.
         service.onGameEnded = { [weak state] appid in
+            state?.overlay = nil
             state?.page = appid
             state?.reload()
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { state?.reload() }
@@ -32,6 +36,7 @@ final class HomeModel: ObservableObject {
     @Published private(set) var steamInstalled = false
     weak var root: RootController?
     var service: SteamService?
+    var router: InputRouter?
     private var window: UIWindow?
     private let engine = MetalSessionController.engine
     private var support: URL { engine.supportDirectory() }

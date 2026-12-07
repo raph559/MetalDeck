@@ -7,6 +7,7 @@ final class RootController: UIViewController {
     let home: UIViewController
     private(set) var screenInFront = false
     var onAppear: ((UIWindow) -> Void)?
+    var onScreenChange: (() -> Void)?
     private var appeared = false
 
     init(home: UIViewController) {
@@ -55,6 +56,25 @@ final class RootController: UIViewController {
         }
         setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
         setNeedsUpdateOfHomeIndicatorAutoHidden()
+        onScreenChange?()
+    }
+
+    // The home drawn see-through over the screen while it stays in front: the in-game menu.
+    func showHomeOverScreen(_ over: Bool) {
+        guard screenInFront else { return }
+        home.view.isUserInteractionEnabled = over
+        if over {
+            home.view.alpha = 0
+            home.view.isHidden = false
+        }
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseInOut, .beginFromCurrentState],
+                       animations: { self.home.view.alpha = over ? 1 : 0 },
+                       completion: { _ in
+                           if self.screenInFront && !self.home.view.isUserInteractionEnabled {
+                               self.home.view.isHidden = true
+                           }
+                       })
+        onScreenChange?()
     }
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }

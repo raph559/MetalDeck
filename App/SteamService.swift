@@ -143,6 +143,11 @@ final class SteamService: ObservableObject {
         onGameEnded?(game.id)
     }
 
+    // Back from Steam's own window to the home.
+    func leaveSteam() {
+        root?.showScreen(false, animated: true)
+    }
+
     func closeGame() {
         if !engine.stopSteamGame(done: { _ in }) {
             launching = nil

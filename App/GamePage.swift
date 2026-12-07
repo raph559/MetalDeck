@@ -225,3 +225,80 @@ struct PrimaryAction: View {
         }
     }
 }
+
+// PS in a game: the game keeps running, blurred, under its menu.
+struct InGameOverlay: View {
+    let game: Game
+    @ObservedObject var state: HomeState
+    @ObservedObject var pad: PadInput
+
+    var body: some View {
+        GeometryReader { geometry in
+            let size = geometry.size
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Color.black.opacity(0.3))
+                VStack(spacing: 26) {
+                    if let logo = game.art.logo {
+                        ArtView(url: logo, game: game, side: size.width * 0.4, fit: true, placeholder: false)
+                            .frame(maxWidth: size.width * 0.36, maxHeight: size.height * 0.26)
+                            .shadow(color: .black.opacity(0.5), radius: 12, y: 4)
+                    } else {
+                        Text(game.name)
+                            .font(.system(size: 34, weight: .heavy))
+                            .foregroundStyle(Palette.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                    }
+                    HStack(spacing: 14) {
+                        OverlayButton(title: "Resume", symbol: "play.fill", primary: true,
+                                      focused: pad.connected && state.overlayFocus == 0) { state.resumeGame?() }
+                        OverlayButton(title: "Close the game", symbol: "xmark", primary: false,
+                                      focused: pad.connected && state.overlayFocus == 1) { state.closeGame?() }
+                    }
+                }
+                HintBar(pad: pad, hints: [(.a, "Select"), (.b, "Resume")])
+                    .padding(.trailing, geometry.safeAreaInsets.trailing + 24)
+                    .padding(.bottom, max(geometry.safeAreaInsets.bottom, 12) + 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+        }
+        .ignoresSafeArea()
+        .transition(.opacity)
+    }
+}
+
+private struct OverlayButton: View {
+    let title: String
+    let symbol: String
+    let primary: Bool
+    let focused: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                Text(title)
+            }
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 26)
+            .frame(minWidth: 180, minHeight: 52)
+            .background(primary ? Palette.accent : Color.white.opacity(0.12),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(.white.opacity(focused ? 0.7 : 0), lineWidth: 2)
+            }
+            .shadow(color: focused ? Palette.accent.opacity(0.6) : .clear, radius: 16)
+            .scaleEffect(focused ? 1.05 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.85), value: focused)
+        }
+        .buttonStyle(.plain)
+    }
+}
