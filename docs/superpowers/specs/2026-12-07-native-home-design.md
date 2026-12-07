@@ -105,10 +105,22 @@ This document covers the first piece: the library home, the game page and the Pl
 
 The look is our own: a dark theme (background #101216) with one accent for buttons and the selection, a deep blue (#1f6fd1), close to the logo's ball but not Steam's colours. The layout is in `docs/superpowers/specs/2026-12-07-native-home-mockup.html`: the home, the game page, the Install and Windows-only states, the connecting state and the sign-in prompt. It is binding for structure and order, not for pixel sizes. The top bar's "M" is a placeholder letter in a circle until the logo (a non-goal here) is made.
 
+The user's direction on approval: "fait juste en sorte que ce soit grave beau et dans l'idée de Steam". It has to be really beautiful and feel like Steam: a console library where the game art fills the screen, everything works from the controller, and nothing gets between the player and Play. Within the anti-goals, that means:
+
+- **Art first.** The covers are the interface. The selected game's hero fills the home's background, blurred and darkened under a gradient so the text stays readable. It cross-fades when the selection moves. Covers are large, in the 2:3 capsule shape, with rounded corners and a soft shadow.
+- **Focus you can feel.** The selected cover grows (about 1.1×) with an accent glow, on a spring animation (about 0.3 s, no bounce past the target). Rows scroll so the selection stays in view, and the row title of the focused row brightens. A light haptic on each focus move, a stronger one on Play.
+- **Smooth everywhere.** Every change animates; nothing pops in. Covers are decoded and downsampled off the main thread and cached, so scrolling holds the display's frame rate (120 Hz on ProMotion). Missing art shows a placeholder that fades to the image, never an empty frame.
+- **Depth.** The top bar is a translucent material over the art. The game page is a full-bleed hero with the logo over it, a large accent Play button, and the facts (playtime, last played, size) in a quiet row underneath.
+- **Type.** The system font (SF Pro): display weights for titles, at most three sizes per screen, monospaced digits for times and sizes, no all-caps labels.
+- **Generated tiles** for games with no cover use a dark gradient seeded from the appid, with the name set in the display font, so they sit well next to real covers.
+- **Sound:** none for now. Valve's interface sounds are excluded by the anti-goals; our own come with the startup animation.
+
+Screen by screen:
+
 - **Home:**
   - the top bar shows Steam's state (connecting / signed in / not signed in), the time and the battery;
   - the rows scroll horizontally, and the home scrolls vertically;
-  - the selected cover is enlarged and outlined.
+  - the selected cover is enlarged, with the accent glow.
 - **Game page:** hero, logo (or the name), Play / "Not installed" / "Needs Windows support", playtime, last played, size.
 - **In game:** the existing session screen (Screen, HUD, `...` menu). When the game exits, or after "Close the game" from the menu, it returns to the game page.
 
