@@ -1316,6 +1316,7 @@ mod tests {
         let acf = kv::parse_file(&library.acf_path(42)).unwrap();
         assert_eq!(kv::get_u64(&acf, "BytesDownloaded"), 400);
         assert_eq!(kv::get_u64(&acf, "BytesToDownload"), 1000);
+        assert_eq!(takeover(&library, 42, 0).unwrap(), Takeover::Fresh);
         record_downloaded(&library, 42, 5000).unwrap();
         assert_eq!(kv::get_u64(&kv::parse_file(&library.acf_path(42)).unwrap(), "BytesDownloaded"), 1000);
         fs::write(
