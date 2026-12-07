@@ -127,6 +127,7 @@ struct RepeatGate {
 
     // A direction held from before (the stick in a game when PS opens its menu) does nothing until it is let go.
     mutating func block() {
+        guard held != nil else { return }
         blocked = true
         held = nil
     }
@@ -243,12 +244,14 @@ func steamWindowPlan(_ reason: SteamWindowReason, state: SteamState, helperRunni
 
 // The client's start, followed once a second. A client that recovers from an unclean stop re-extracts itself for about
 // 25 s before it opens its pipe, so the sign-in time limit runs from the pipe, not from the start. A start whose
-// guests are all gone before the pipe opened has failed.
+// guests ran and are all gone before the pipe opened has failed. Before its first guest the engine may unpack its root
+// or prepare FEX's for minutes, so a start that never ran one fails only after rootLimit.
 struct SteamWatch {
     let signInLimit: TimeInterval = 45
-    let guestGrace: TimeInterval = 10
+    let rootLimit: TimeInterval = 600
     let startedAt: TimeInterval
     private(set) var clientSeen = false
+    private var guestsSeen = false
     private var signInDeadline: TimeInterval?
 
     init(startedAt: TimeInterval) {
@@ -266,7 +269,8 @@ struct SteamWatch {
         if clientSeen && !clientRunning && [.connecting, .signedIn, .notSignedIn].contains(next) {
             next = .stopped
         }
-        if !clientSeen && next == .starting && !guestsRunning && now - startedAt >= guestGrace {
+        if guestsRunning { guestsSeen = true }
+        if !clientSeen && next == .starting && !guestsRunning && (guestsSeen || now - startedAt > rootLimit) {
             next = .stopped
         }
         if next == .connecting, let deadline = signInDeadline, now > deadline {
