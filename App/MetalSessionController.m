@@ -194,7 +194,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     [self updateMenu];
 }
 
+// A game that draws from the GPU leaves its last image in the screen's layer; the next game may not draw for a while.
 - (void)prepareGameScreen {
+    [_screen clear];
     if (PinguinFrameGeneration()) {
         [self setUpFrameGeneration];
         [self updateMenu];
