@@ -102,6 +102,7 @@ final class InputRouter {
         root.onScreenChange = { [weak self] in self?.updateGuestInput() }
         state.resumeGame = { [weak self] in self?.resume() }
         state.closeGame = { [weak self] in self?.closeGame() }
+        state.primary = { [weak self] game in self?.primary(game) }
         updateGuestInput()
     }
 
@@ -152,11 +153,21 @@ final class InputRouter {
         } else if let game = state.pageGame {
             switch button {
             case .a:
-                if game.canRunHere && game.isInstalled && service.canPlay {
+                if service.state == .notSignedIn {
                     Haptics.medium()
-                    service.play(game)
+                    service.showSteam(reason: .signIn)
+                } else {
+                    primary(game)
                 }
             case .b: state.page = nil
+            case .menu: openMenu()
+            default: break
+            }
+        } else if state.showsSignIn(service) {
+            switch button {
+            case .a:
+                Haptics.medium()
+                service.showSteam(reason: .signIn)
             case .menu: openMenu()
             default: break
             }
@@ -170,6 +181,21 @@ final class InputRouter {
             case .menu: openMenu()
             default: break
             }
+        }
+    }
+
+    func primary(_ game: Game) {
+        guard game.canRunHere, service.canPlay else { return }
+        switch game.install {
+        case .installed:
+            Haptics.medium()
+            service.play(game)
+        case .notInstalled:
+            Haptics.medium()
+            state.installAsked = game.id
+            service.showSteam(reason: .install(game.id))
+        case .downloading:
+            break
         }
     }
 

@@ -121,6 +121,17 @@ enum SteamLibrary {
         return Library(games: games)
     }
 
+    // Only the install states, from the appmanifests: cheap enough to follow a download every few seconds.
+    static func refreshInstalls(_ library: Library, steamRoot: URL, guestRoot: URL) -> Library {
+        let folders = libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot)
+        var games = library.games
+        for (appid, game) in games {
+            let state = install(appid: appid, folders: folders, guestRoot: guestRoot)
+            if state != game.install { games[appid]?.install = state }
+        }
+        return Library(games: games)
+    }
+
     static func readAppInfo(_ url: URL) throws -> [UInt32: VDF] {
         let data = try Data(contentsOf: url, options: .alwaysMapped)
         var offset = 0

@@ -75,7 +75,7 @@ struct GamePage: View {
                 .padding(.top, 18)
                 .transition(.opacity)
             } else {
-                PrimaryAction(game: game, service: service)
+                PrimaryAction(game: game, state: state, service: service)
                     .padding(.top, 18)
                     .transition(.opacity)
             }
@@ -139,44 +139,82 @@ private struct Fact: View {
     }
 }
 
-// Play, or why the game can't be played now.
+// Play or Install, or why neither works now; and Steam's sign-in while the client isn't signed in.
 struct PrimaryAction: View {
     let game: Game
+    @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button {
-                Haptics.medium()
-                service.play(game)
-            } label: {
-                HStack(spacing: 10) {
-                    if waiting { ProgressView().tint(.white) } else { Image(systemName: symbol) }
-                    Text(title)
+            HStack(spacing: 12) {
+                Button {
+                    state.primary?(game)
+                } label: {
+                    HStack(spacing: 10) {
+                        if waiting { ProgressView().tint(.white) } else { Image(systemName: symbol) }
+                        Text(title)
+                    }
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(enabled ? .white : Palette.secondary)
+                    .padding(.horizontal, 26)
+                    .frame(minWidth: 190, minHeight: 52)
+                    .background(enabled ? Palette.accent : Color.white.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .shadow(color: enabled ? Palette.accent.opacity(0.45) : .clear, radius: 16, y: 6)
+                    .overlay(alignment: .bottom) { progressBar }
                 }
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(enabled ? .white : Palette.secondary)
-                .padding(.horizontal, 26)
-                .frame(minWidth: 190, minHeight: 52)
-                .background(enabled ? Palette.accent : Color.white.opacity(0.08),
-                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: enabled ? Palette.accent.opacity(0.45) : .clear, radius: 16, y: 6)
-                .overlay(alignment: .bottom) { progressBar }
+                .buttonStyle(.plain)
+                .disabled(!enabled)
+                if let fix = steamFix {
+                    Button {
+                        Haptics.medium()
+                        fix.action()
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: fix.symbol)
+                            Text(fix.title)
+                        }
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 52)
+                        .background(Color.white.opacity(0.14),
+                                    in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.opacity)
+                }
             }
-            .buttonStyle(.plain)
-            .disabled(!enabled)
             if let reason {
                 Text(reason)
                     .font(.system(size: 13))
                     .foregroundStyle(Palette.secondary)
             }
         }
+        .animation(.easeInOut(duration: 0.25), value: service.state)
+        .animation(.easeInOut(duration: 0.25), value: service.opening)
     }
 
-    private var playable: Bool { game.canRunHere && game.isInstalled }
-    private var enabled: Bool { playable && service.canPlay }
+    // What brings Steam back when it is the reason nothing works.
+    private var steamFix: (title: String, symbol: String, action: () -> Void)? {
+        switch service.state {
+        case .notSignedIn: return ("Sign in to Steam", "person.crop.circle", { service.showSteam(reason: .signIn) })
+        case .stopped: return ("Start Steam again", "arrow.clockwise", { service.restart() })
+        default: return nil
+        }
+    }
+
+    private var actionable: Bool {
+        guard game.canRunHere else { return false }
+        if case .downloading = game.install { return false }
+        return true
+    }
+
+    private var enabled: Bool { actionable && service.canPlay }
+
     private var waiting: Bool {
-        playable && [.checkingJIT, .starting, .connecting].contains(service.state)
+        service.opening || (actionable && [.checkingJIT, .starting, .connecting].contains(service.state))
     }
 
     private var symbol: String {
@@ -184,30 +222,32 @@ struct PrimaryAction: View {
         switch game.install {
         case .installed: return "play.fill"
         case .downloading: return "arrow.down"
-        case .notInstalled: return "arrow.down.circle"
+        case .notInstalled: return "arrow.down.to.line"
         }
     }
 
     private var title: String {
         guard game.canRunHere else { return "Needs Windows support" }
+        if service.opening { return "Opening Steam…" }
         switch game.install {
         case .installed: return "Play"
         case .downloading(let done, let total): return "Downloading \(total > 0 ? Int(done * 100 / total) : 0)%"
-        case .notInstalled: return "Not installed"
+        case .notInstalled: return "Install"
         }
     }
 
     private var reason: String? {
         guard game.canRunHere else { return "Comes with Windows support, later" }
-        guard playable else { return nil }
+        guard actionable, !service.opening else { return nil }
         if service.playing != nil { return "Another game is running" }
         switch service.state {
         case .checkingJIT, .starting, .connecting: return "Connecting to Steam…"
-        case .notSignedIn, .stopped: return "Steam is offline"
+        case .notSignedIn: return "Steam isn't signed in"
+        case .stopped: return "Steam stopped"
         case .noJIT: return "Open MetalDeck with Launch with JIT"
         case .notInstalled: return "Steam isn't installed"
         case .stopping: return "Steam is stopping"
-        case .signedIn: return nil
+        case .signedIn: return game.isInstalled ? nil : "Opens Steam's own install window"
         }
     }
 

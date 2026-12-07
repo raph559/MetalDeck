@@ -18,6 +18,7 @@ public final class MDHome: NSObject {
         service.log = { [weak model] line in model?.append(line) }
         service.willPlay = { Task { await ArtLoader.shared.empty() } }
         // Steam writes the playtime a little after the game ends.
+        service.onLeftSteam = { [weak state] in state?.reload() }
         service.onGameEnded = { [weak state] appid in
             state?.overlay = nil
             state?.page = appid
