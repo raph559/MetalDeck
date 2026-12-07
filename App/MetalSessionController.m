@@ -201,6 +201,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     void (^attach)(int) = ^(int fd) { [weak attachScreen:fd]; };
     _steam = kind == MetalSessionSteam || kind == MetalSessionSteamDeck || kind == MetalSessionSteamDeckCPU ||
              kind == MetalSessionSteamHidden;
+    engine.steamSignInChanged = ^(BOOL signedIn) {
+        [weak show:signedIn ? @"MetalDeck: Steam signed in" : @"MetalDeck: Steam not signed in"];
+    };
     // Frame generation while playing: the engine paces the game to the frames a second to show divided by the
     // multiplier, and the screen makes the frames between.
     if (PinguinFrameGeneration()) {
@@ -230,6 +233,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent" ] : nil;
         engine.steamWebHelperFlags = kind == MetalSessionSteamHidden ? @[ @"--enable-low-end-device-mode" ] : nil;
         engine.steamWebHelperOff = NO;
+        // The web helper signs Steam in, then the engine ends it; games start through the engine.
+        engine.steamWebHelperUntilSignedIn = kind == MetalSessionSteamHidden;
         // Test: with no client yet, the engine must refuse the URL.
         [engine record:[NSString stringWithFormat:@"MetalDeck: steam://open/main before Steam starts: %@",
                                                   [engine openSteamURL:@"steam://open/main"] ? @"handed" : @"refused"]];
@@ -328,11 +333,22 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     _status.hidden = NO;
     PinguinEngine *engine = MetalSessionController.engine;
     __weak MetalSessionController *weak = self;
-    // A Steam client ended any other way starts next time with an update check.
+    if (_steam && engine.steamGameRunning) {
+        _statusLabel.text = @"Closing the game...";
+        [self show:@"Closing the game..."];
+        if ([engine stopSteamGameWithDone:^(BOOL ended) { [weak quitSteam]; }]) return;
+    }
+    [self quitSteam];
+}
+
+// A Steam client ended any other way starts next time with an update check.
+- (void)quitSteam {
+    PinguinEngine *engine = MetalSessionController.engine;
     if (_steam && engine.steamClientRunning) {
         _statusLabel.text = @"Quitting Steam...";
         [self show:@"Quitting Steam..."];
-        [engine shutdownSteamWaiting:20 done:^(BOOL exited) { [weak stopEngine]; }];
+        __weak MetalSessionController *weak = self;
+        [engine shutdownSteamWaiting:8 done:^(BOOL exited) { [weak stopEngine]; }];
         return;
     }
     [self stopEngine];
@@ -547,6 +563,19 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }];
     launch.subtitle = @"Started by the engine, next to the signed-in client";
     [steamActions insertObject:launch atIndex:1];
+    UIAction *close = [UIAction actionWithTitle:@"Close the game (engine)" image:nil identifier:nil
+                                        handler:^(UIAction *action) {
+        PinguinEngine *engine = MetalSessionController.engine;
+        CFAbsoluteTime asked = CFAbsoluteTimeGetCurrent();
+        BOOL closing = [engine stopSteamGameWithDone:^(BOOL ended) {
+            NSString *text = [NSString stringWithFormat:@"MetalDeck: game %@ after %.1f s", ended ? @"closed" : @"still runs",
+                                                        CFAbsoluteTimeGetCurrent() - asked];
+            [engine record:text];
+            [weak show:text];
+        }];
+        if (!closing) [weak show:@"MetalDeck: no game runs"];
+    }];
+    [steamActions insertObject:close atIndex:2];
     UIAction *quit = [UIAction actionWithTitle:@"Shut Steam down" image:nil identifier:nil handler:^(UIAction *action) {
         PinguinEngine *engine = MetalSessionController.engine;
         NSString *text = [NSString stringWithFormat:@"MetalDeck: steam -shutdown %@",
