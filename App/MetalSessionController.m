@@ -229,7 +229,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
         engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent" ] : nil;
         engine.steamWebHelperFlags = kind == MetalSessionSteamHidden ? @[ @"--enable-low-end-device-mode" ] : nil;
-        engine.steamWebHelperOff = kind == MetalSessionSteamHidden;
+        engine.steamWebHelperOff = NO;
         // Test: with no client yet, the engine must refuse the URL.
         [engine record:[NSString stringWithFormat:@"MetalDeck: steam://open/main before Steam starts: %@",
                                                   [engine openSteamURL:@"steam://open/main"] ? @"handed" : @"refused"]];
