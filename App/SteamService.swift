@@ -1,16 +1,10 @@
 import UIKit
 
-enum SteamWindowReason: Equatable {
-    case signIn, menu, install(UInt32)
-}
-
 // Steam's client, signed in and without its interface, from the app's start to its end; games start through the
 // engine next to it.
 @MainActor
 final class SteamService: ObservableObject {
-    enum State: Equatable {
-        case notInstalled, checkingJIT, noJIT, starting, connecting, signedIn, notSignedIn, stopped, stopping
-    }
+    typealias State = SteamState
 
     @Published private(set) var state = State.checkingJIT
     @Published private(set) var launching: UInt32?
@@ -30,28 +24,36 @@ final class SteamService: ObservableObject {
     private let session = MetalSessionController.shared
     private var window: UIWindow?
     private var poll: Task<Void, Never>?
-    private var clientSeen = false
-    private var signInDeadline: Date?
+    private var watch: SteamWatch?
+    // Each begin and each suspend starts a new run; a JIT answer for an older one is dropped.
+    private var run = 0
     private var stopAsked = false
     private var opener: Task<Void, Never>?
+    private var helperStop: Task<Void, Never>?
+    // The engine ends the web helper once, after the first sign-in of a start; a restored one is MetalDeck's to end.
+    private var signedInThisRun = false
     private var helperRestored = false
+    private var windowForSignIn = false
     // Pinguin measured 10 to 20 s for the client to start its web helper again.
     private let helperWait: UInt64 = 12_000_000_000
-    // A client that recovers from an unclean stop re-extracts itself for about 25 s before it opens its pipe, so the
-    // sign-in time limit runs from the pipe, not from the start.
-    private let signInLimit: TimeInterval = 45
+    // The engine's own rule waits as long for the interface to finish its sign-in.
+    private let helperGraceAfterSignIn: UInt64 = 15
 
     var canPlay: Bool { state == .signedIn && playing == nil && launching == nil && !opening }
 
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
     func begin(in window: UIWindow) {
         self.window = window
+        run += 1
         guard engine.steamInstalled() else {
             state = .notInstalled
             return
         }
         state = .checkingJIT
+        let current = run
         engine.checkJIT { [weak self] available in
-            guard let self else { return }
+            guard let self, self.run == current else { return }
             if available { self.start() } else { self.state = .noJIT }
         }
     }
@@ -59,8 +61,10 @@ final class SteamService: ObservableObject {
     private func start() {
         guard let window else { return }
         stopAsked = false
-        clientSeen = false
-        signInDeadline = nil
+        signedInThisRun = false
+        helperRestored = false
+        windowForSignIn = false
+        watch = SteamWatch(startedAt: now)
         session.lineHandler = { [weak self] line in self?.log?(line) }
         session.prepareSteamSession()
         engine.steamDeckInterface = false
@@ -84,31 +88,25 @@ final class SteamService: ObservableObject {
     }
 
     private func tick() {
-        let running = engine.steamClientRunning()
-        if running && !clientSeen {
-            clientSeen = true
-            if state == .starting { state = .connecting }
-            signInDeadline = Date().addingTimeInterval(signInLimit)
-        }
-        if clientSeen && !running && !stopAsked && [.connecting, .signedIn, .notSignedIn].contains(state) {
-            state = .stopped
+        guard !stopAsked, let next = watch?.tick(state: state, now: now, clientRunning: engine.steamClientRunning(),
+                                                 guestsRunning: engine.hasRunningGuests) else { return }
+        state = next
+        if next == .stopped {
             poll?.cancel()
-            log?("MetalDeck: the Steam client stopped")
-        }
-        if state == .connecting, let deadline = signInDeadline, Date() > deadline {
-            state = .notSignedIn
+            log?(watch?.clientSeen == true ? "MetalDeck: the Steam client stopped"
+                                           : "MetalDeck: the Steam client didn't start")
         }
     }
 
     private func signInChanged(_ signedIn: Bool) {
         log?(signedIn ? "MetalDeck: Steam signed in" : "MetalDeck: Steam not signed in")
-        if signedIn {
-            state = .signedIn
-            signInDeadline = nil
-            if steamShown { leaveSteam() }
-        } else if state == .signedIn {
-            state = .connecting
-            signInDeadline = Date().addingTimeInterval(signInLimit)
+        if let next = watch?.signInChanged(signedIn, state: state, now: now) { state = next }
+        guard signedIn else { return }
+        signedInThisRun = true
+        if steamShown {
+            if windowForSignIn { leave(helperAfter: helperGraceAfterSignIn) }
+        } else if helperRestored {
+            stopHelper(after: helperGraceAfterSignIn)
         }
     }
 
@@ -118,6 +116,7 @@ final class SteamService: ObservableObject {
         notice = nil
         launching = game.id
         let started = Date()
+        session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
                                               arguments: launch.arguments, directory: launch.workingDir,
                                               exit: { [weak self] status in
@@ -125,6 +124,7 @@ final class SteamService: ObservableObject {
         })
         guard accepted else {
             launching = nil
+            session.endGameScreen()
             notice = "\(game.name) didn't start. The log has the details."
             return
         }
@@ -144,6 +144,7 @@ final class SteamService: ObservableObject {
     private func gameExited(_ game: Game, status: Int32, started: Date) {
         launching = nil
         playing = nil
+        session.endGameScreen()
         if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         let seconds = Date().timeIntervalSince(started)
         log?("MetalDeck: \(game.name) ended with status \(status) after \(Int(seconds)) s")
@@ -157,52 +158,70 @@ final class SteamService: ObservableObject {
 
     private var steamShown: Bool { session.mode == .steam && root?.screenInFront == true && playing == nil }
 
-    // Steam's own window over the home: its sign-in, its whole interface, or its install dialog for one game. While the
-    // client isn't signed in its web helper still runs, so the window is there at once.
+    // Steam's own window over the home: its sign-in, its whole interface, or its install dialog for one game.
     func showSteam(reason: SteamWindowReason) {
-        guard !opening, playing == nil, launching == nil, root?.screenInFront != true,
-              [.connecting, .signedIn, .notSignedIn].contains(state) else { return }
-        guard state == .signedIn else {
-            if case .install = reason { return }
-            engine.showSteamWindow()
-            presentSteam()
+        guard !opening, playing == nil, launching == nil, root?.screenInFront != true else { return }
+        let helperRunning = !signedInThisRun || helperRestored
+        switch steamWindowPlan(reason, state: state, helperRunning: helperRunning) {
+        case .refuse:
             return
-        }
-        guard reason != .signIn else { return }
-        engine.restoreSteamWebHelper()
-        helperRestored = true
-        opening = true
-        log?("MetalDeck: opening Steam's window")
-        opener = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: self?.helperWait ?? 0)
-            guard let self, !Task.isCancelled, self.opening else { return }
-            self.opening = false
-            guard self.state == .signedIn, self.playing == nil, self.launching == nil else { return }
-            if case .install(let appid) = reason {
-                self.engine.openSteamURL("steam://install/\(appid)")
-            } else {
-                self.engine.showSteamWindow()
+        case .showNow:
+            openWindow(reason)
+        case .restoreHelper:
+            engine.restoreSteamWebHelper()
+            helperRestored = true
+            opening = true
+            log?("MetalDeck: opening Steam's window")
+            opener = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: self?.helperWait ?? 0)
+                guard let self, !Task.isCancelled, self.opening else { return }
+                self.opening = false
+                guard steamWindowPlan(reason, state: self.state, helperRunning: true) == .showNow,
+                      self.playing == nil, self.launching == nil, self.root?.screenInFront != true else {
+                    if self.state == .signedIn { self.stopHelper(after: 0) }
+                    return
+                }
+                self.openWindow(reason)
             }
-            self.presentSteam()
         }
     }
 
-    private func presentSteam() {
+    private func openWindow(_ reason: SteamWindowReason) {
+        helperStop?.cancel()
+        if case .install(let appid) = reason {
+            engine.openSteamURL("steam://install/\(appid)")
+        } else {
+            engine.showSteamWindow()
+        }
+        windowForSignIn = state != .signedIn
         session.mode = .steam
         session.leaveHandler = { [weak self] in self?.leaveSteam() }
         root?.showScreen(true, animated: true)
     }
 
-    // Back from Steam's own window to the home. A helper started for the window ends again; the one still signing the
-    // client in is the engine's to end.
+    // Back from Steam's own window to the home.
     func leaveSteam() {
-        if helperRestored && state == .signedIn {
-            let ended = engine.stopSteamWebHelper()
-            log?("MetalDeck: Steam's window closed, \(ended) web helper processes ended")
-        }
-        helperRestored = false
+        leave(helperAfter: 0)
+    }
+
+    // A helper restored for the window ends again once the client is signed in; until then the client needs it.
+    private func leave(helperAfter seconds: UInt64) {
+        if helperRestored && state == .signedIn { stopHelper(after: seconds) }
+        windowForSignIn = false
         root?.showScreen(false, animated: true)
         onLeftSteam?()
+    }
+
+    private func stopHelper(after seconds: UInt64) {
+        helperStop?.cancel()
+        helperStop = Task { @MainActor [weak self] in
+            if seconds > 0 { try? await Task.sleep(nanoseconds: seconds * 1_000_000_000) }
+            guard let self, !Task.isCancelled, self.helperRestored, !self.steamShown, self.state == .signedIn
+            else { return }
+            self.helperRestored = false
+            let ended = self.engine.stopSteamWebHelper()
+            self.log?("MetalDeck: Steam's web helper ended again (\(ended) processes)")
+        }
     }
 
     func closeGame() {
@@ -214,11 +233,14 @@ final class SteamService: ObservableObject {
 
     // Ends the game, then the client, then the engine: the one guest session is free for a check.
     func suspend(then done: @escaping () -> Void) {
+        run += 1
         stopAsked = true
         poll?.cancel()
         opener?.cancel()
+        helperStop?.cancel()
         opening = false
         helperRestored = false
+        windowForSignIn = false
         guard [.starting, .connecting, .signedIn, .notSignedIn, .stopped].contains(state) || engine.hasRunningGuests else {
             done()
             return

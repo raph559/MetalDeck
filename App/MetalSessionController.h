@@ -48,6 +48,10 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 - (void)whenNextFrameWithin:(NSTimeInterval)limit ready:(void (^)(void))ready;
 // After the engine stopped the Steam session.
 - (void)steamSessionEnded;
+// Before a Steam game starts: frame generation as the settings say now, since the engine paces each game from them
+// as it launches it. After it ends, no frames are made over Steam's own window.
+- (void)prepareGameScreen;
+- (void)endGameScreen;
 // Steam's X screen: the whole display at 800 lines, in the display's landscape shape.
 - (NSString *)steamGeometryForWindow:(UIWindow *)window;
 

@@ -1,6 +1,11 @@
 import SwiftUI
 import UIKit
 
+enum HomeCover: String, Identifiable {
+    case diagnostics, logs
+    var id: String { rawValue }
+}
+
 @MainActor
 final class HomeState: ObservableObject {
     @Published private(set) var library = Library()
@@ -11,6 +16,10 @@ final class HomeState: ObservableObject {
     // The game whose menu is drawn over it (PS in a game).
     @Published var overlay: UInt32?
     @Published var overlayFocus = 0
+    // Diagnostics or Logs over the home, or the Quit question: the controller leaves the home alone meanwhile.
+    @Published var cover: HomeCover?
+    @Published var confirmQuit = false
+    var modalOpen: Bool { cover != nil || confirmQuit }
     @Published private(set) var loaded = false
     var choose: ((MenuPanel.Item) -> Void)?
     var resumeGame: (() -> Void)?
@@ -125,14 +134,7 @@ struct HomeScreen: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
-    @State private var cover: CoverSheet?
-    @State private var confirmQuit = false
     @State private var quitting = false
-
-    enum CoverSheet: String, Identifiable {
-        case diagnostics, logs
-        var id: String { rawValue }
-    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -154,7 +156,7 @@ struct HomeScreen: View {
         }
         .preferredColorScheme(.dark)
         .statusBarHidden()
-        .fullScreenCover(item: $cover) { sheet in
+        .fullScreenCover(item: $state.cover) { sheet in
             NavigationStack {
                 Group {
                     switch sheet {
@@ -164,13 +166,13 @@ struct HomeScreen: View {
                 }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("Done") { cover = nil }
+                        Button("Done") { state.cover = nil }
                     }
                 }
             }
             .preferredColorScheme(.dark)
         }
-        .confirmationDialog("Quit MetalDeck?", isPresented: $confirmQuit, titleVisibility: .visible) {
+        .confirmationDialog("Quit MetalDeck?", isPresented: $state.confirmQuit, titleVisibility: .visible) {
             Button("Quit", role: .destructive) {
                 quitting = true
                 service.quitApp()
@@ -262,9 +264,9 @@ struct HomeScreen: View {
         state.menuOpen = false
         switch item {
         case .steam: service.showSteam(reason: .menu)
-        case .diagnostics: cover = .diagnostics
-        case .logs: cover = .logs
-        case .quit: confirmQuit = true
+        case .diagnostics: state.cover = .diagnostics
+        case .logs: state.cover = .logs
+        case .quit: state.confirmQuit = true
         }
     }
 }

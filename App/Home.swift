@@ -120,6 +120,7 @@ final class HomeModel: ObservableObject {
                 self.append("The session has ended.")
                 self.restartSteam()
             }
+            self.state?.cover = nil
             session.startTestSession(kind)
             self.root?.showScreen(true, animated: true)
         }

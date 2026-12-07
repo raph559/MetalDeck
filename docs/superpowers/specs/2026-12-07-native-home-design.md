@@ -97,7 +97,7 @@ This document covers the first piece: the library home, the game page and the Pl
   - LastPlayed and Playtime from localconfig;
   - installed, size and install dir from the appmanifest;
   - the launch entry.
-- **Launch entry:** the first `config/launch` entry whose oslist includes linux, or that has no oslist and an executable that isn't `.exe`/`.bat`, with no type or type `default`. A game without one is Windows-only.
+- **Launch entry:** among the `config/launch` entries whose oslist includes linux, or that have no oslist and an executable that isn't `.exe`/`.bat`: the first with no type or type `default`, else the first of type `none`, else the first `optionN`. Server, editor, VR, safe-mode, benchmark and other typed entries never count. A game without one is Windows-only. *(Revised after the final review: about 11 owned Linux games have only a `none` or `option1` entry.)*
 - **Refresh** when the home appears and after a game ends: Steam rewrites localconfig on its own schedule.
 - **Art:** local only for now. The 10 owned games with no cached cover show a generated tile with the name. Downloading art from Steam's CDN is left to the builder (optional).
 

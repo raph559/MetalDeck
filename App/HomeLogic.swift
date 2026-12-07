@@ -118,17 +118,26 @@ struct RepeatGate {
     let interval: TimeInterval
     private var held: Direction?
     private var nextAt: TimeInterval = 0
+    private var blocked = false
 
     init(initialDelay: TimeInterval = 0.4, interval: TimeInterval = 0.12) {
         self.initialDelay = initialDelay
         self.interval = interval
     }
 
+    // A direction held from before (the stick in a game when PS opens its menu) does nothing until it is let go.
+    mutating func block() {
+        blocked = true
+        held = nil
+    }
+
     mutating func update(_ direction: Direction?, at time: TimeInterval) -> Direction? {
         guard let direction else {
             held = nil
+            blocked = false
             return nil
         }
+        guard !blocked else { return nil }
         if direction != held {
             held = direction
             nextAt = time + initialDelay
@@ -147,4 +156,132 @@ func stickDirection(x: Float, y: Float, threshold: Float = 0.5) -> Direction? {
     }
     guard abs(y) >= threshold else { return nil }
     return y > 0 ? .up : .down
+}
+
+// The guest gets the controller back only once the buttons are up, so a game never sees the press that left a menu.
+struct GuestInputGate {
+    private(set) var on = false
+
+    mutating func update(wanted: Bool, buttonsHeld: Bool) -> Bool {
+        if !wanted {
+            on = false
+        } else if !on && !buttonsHeld {
+            on = true
+        }
+        return on
+    }
+}
+
+// What the guest's screen shows while it is in front of the home.
+enum ScreenContent {
+    case none, test, game, steam
+}
+
+struct InputContext {
+    var screen = ScreenContent.none
+    var overlayOpen = false
+    var modalOpen = false
+    var menuOpen = false
+    var pageOpen = false
+    var signInShown = false
+}
+
+enum InputTarget: Equatable {
+    case guest, overlay, modal, menu, page, signIn, home
+}
+
+// Where the controller's moves and presses go.
+func inputTarget(_ context: InputContext) -> InputTarget {
+    if context.screen != .none { return context.overlayOpen ? .overlay : .guest }
+    if context.modalOpen { return .modal }
+    if context.menuOpen { return .menu }
+    if context.pageOpen { return .page }
+    if context.signInShown { return .signIn }
+    return .home
+}
+
+enum GuideAction: Equatable {
+    case none, openOverlay, closeOverlay, leaveSteam, openMenu, closeMenu
+}
+
+// PS: over a game, its menu; in Steam's window, back home; on the home, the menu panel. A test session keeps it: its
+// own menu stops it.
+func guideAction(_ context: InputContext) -> GuideAction {
+    switch context.screen {
+    case .game: return context.overlayOpen ? .closeOverlay : .openOverlay
+    case .steam: return .leaveSteam
+    case .test: return .none
+    case .none:
+        if context.modalOpen { return .none }
+        return context.menuOpen ? .closeMenu : .openMenu
+    }
+}
+
+enum SteamState: Equatable {
+    case notInstalled, checkingJIT, noJIT, starting, connecting, signedIn, notSignedIn, stopped, stopping
+}
+
+enum SteamWindowReason: Equatable {
+    case signIn, menu, install(UInt32)
+}
+
+enum SteamWindowPlan: Equatable {
+    case refuse, showNow, restoreHelper
+}
+
+// Steam's window needs its web helper: shown at once while one runs (the first sign-in's, or one restored before),
+// after restoring it otherwise. An install needs a signed-in client.
+func steamWindowPlan(_ reason: SteamWindowReason, state: SteamState, helperRunning: Bool) -> SteamWindowPlan {
+    guard [.connecting, .signedIn, .notSignedIn].contains(state) else { return .refuse }
+    switch reason {
+    case .install: if state != .signedIn { return .refuse }
+    case .signIn: if state == .signedIn { return .refuse }
+    case .menu: break
+    }
+    return helperRunning ? .showNow : .restoreHelper
+}
+
+// The client's start, followed once a second. A client that recovers from an unclean stop re-extracts itself for about
+// 25 s before it opens its pipe, so the sign-in time limit runs from the pipe, not from the start. A start whose
+// guests are all gone before the pipe opened has failed.
+struct SteamWatch {
+    let signInLimit: TimeInterval = 45
+    let guestGrace: TimeInterval = 10
+    let startedAt: TimeInterval
+    private(set) var clientSeen = false
+    private var signInDeadline: TimeInterval?
+
+    init(startedAt: TimeInterval) {
+        self.startedAt = startedAt
+    }
+
+    // The new state after one look, or nil when it stays.
+    mutating func tick(state: SteamState, now: TimeInterval, clientRunning: Bool, guestsRunning: Bool) -> SteamState? {
+        var next = state
+        if clientRunning && !clientSeen {
+            clientSeen = true
+            signInDeadline = now + signInLimit
+            if next == .starting { next = .connecting }
+        }
+        if clientSeen && !clientRunning && [.connecting, .signedIn, .notSignedIn].contains(next) {
+            next = .stopped
+        }
+        if !clientSeen && next == .starting && !guestsRunning && now - startedAt >= guestGrace {
+            next = .stopped
+        }
+        if next == .connecting, let deadline = signInDeadline, now > deadline {
+            next = .notSignedIn
+        }
+        return next == state ? nil : next
+    }
+
+    mutating func signInChanged(_ signedIn: Bool, state: SteamState, now: TimeInterval) -> SteamState? {
+        if signedIn {
+            signInDeadline = nil
+            return state == .signedIn ? nil : .signedIn
+        }
+        guard state == .signedIn else { return nil }
+        signInDeadline = now + signInLimit
+        return .connecting
+    }
 }

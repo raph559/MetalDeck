@@ -14,11 +14,20 @@ final class PadInput: ObservableObject {
     @Published private(set) var glyphs: [PadButton: String] = [:]
     var onDirection: ((Direction) -> Void)?
     var onButton: ((PadButton) -> Void)?
+    // Once no button is held any more.
+    var onRelease: (() -> Void)?
 
     private var gate = RepeatGate()
     private var held: Direction?
     private var pressed: Set<PadButton> = []
     private var repeating: Task<Void, Never>?
+
+    var buttonsHeld: Bool { !pressed.isEmpty }
+
+    // A direction already held does nothing until it is let go.
+    func blockDirection() {
+        gate.block()
+    }
 
     func start() {
         pinguin_gamepad_start()
@@ -69,6 +78,7 @@ final class PadInput: ObservableObject {
                 }
             }
         }
+        let held = buttonsHeld
         for (button, input) in [(PadButton.a, pad.buttonA), (.b, pad.buttonB), (.menu, pad.buttonMenu)] {
             if input.isPressed {
                 if pressed.insert(button).inserted { onButton?(button) }
@@ -76,6 +86,7 @@ final class PadInput: ObservableObject {
                 pressed.remove(button)
             }
         }
+        if held && !buttonsHeld { onRelease?() }
     }
 
     private func step() {
@@ -91,6 +102,9 @@ final class InputRouter {
     let state: HomeState
     let service: SteamService
     weak var root: RootController?
+    private var guestGate = GuestInputGate()
+    private var guestApplied: Bool?
+    private var overlayClosing = false
 
     init(pad: PadInput, state: HomeState, service: SteamService, root: RootController) {
         self.pad = pad
@@ -99,6 +113,7 @@ final class InputRouter {
         self.root = root
         pad.onDirection = { [weak self] direction in self?.move(direction) }
         pad.onButton = { [weak self] button in self?.press(button) }
+        pad.onRelease = { [weak self] in self?.updateGuestInput() }
         root.onScreenChange = { [weak self] in self?.updateGuestInput() }
         state.resumeGame = { [weak self] in self?.resume() }
         state.closeGame = { [weak self] in self?.closeGame() }
@@ -106,22 +121,41 @@ final class InputRouter {
         updateGuestInput()
     }
 
-    private var guestHasInput: Bool { root?.screenInFront == true && state.overlay == nil }
+    private var screen: ScreenContent {
+        guard let root, root.screenInFront else { return .none }
+        switch root.session.mode {
+        case .game: return .game
+        case .steam: return .steam
+        default: return .test
+        }
+    }
+
+    private var context: InputContext {
+        InputContext(screen: screen, overlayOpen: state.overlay != nil, modalOpen: state.modalOpen,
+                     menuOpen: state.menuOpen, pageOpen: state.page != nil, signInShown: state.showsSignIn(service))
+    }
 
     func updateGuestInput() {
-        pinguin_gamepad_set_guest_input(guestHasInput)
+        let was = guestGate.on
+        let on = guestGate.update(wanted: inputTarget(context) == .guest, buttonsHeld: pad.buttonsHeld)
+        if was && !on { pad.blockDirection() }
+        guard on != guestApplied else { return }
+        guestApplied = on
+        pinguin_gamepad_set_guest_input(on)
     }
 
     private func move(_ direction: Direction) {
-        guard !guestHasInput else { return }
-        if state.overlay != nil {
+        switch inputTarget(context) {
+        case .overlay:
             if direction == .up || direction == .left { moveFocus(&state.overlayFocus, by: -1, count: 2) }
             if direction == .down || direction == .right { moveFocus(&state.overlayFocus, by: 1, count: 2) }
-        } else if state.menuOpen {
+        case .menu:
             if direction == .up { moveFocus(&state.menuFocus, by: -1, count: state.menuItems.count) }
             if direction == .down { moveFocus(&state.menuFocus, by: 1, count: state.menuItems.count) }
-        } else if state.page == nil {
+        case .home:
             if state.focus.move(direction) { Haptics.light() }
+        case .guest, .modal, .page, .signIn:
+            break
         }
     }
 
@@ -137,20 +171,28 @@ final class InputRouter {
             guide()
             return
         }
-        guard !guestHasInput else { return }
-        if state.overlay != nil {
+        switch inputTarget(context) {
+        case .guest:
+            break
+        case .overlay:
             switch button {
             case .a: state.overlayFocus == 0 ? resume() : closeGame()
             case .b: resume()
             default: break
             }
-        } else if state.menuOpen {
+        case .modal:
+            if button == .b {
+                state.cover = nil
+                state.confirmQuit = false
+            }
+        case .menu:
             switch button {
             case .a: state.choose?(state.menuItems[state.menuFocus])
             case .b, .menu: state.menuOpen = false
             default: break
             }
-        } else if let game = state.pageGame {
+        case .page:
+            guard let game = state.pageGame else { return }
             switch button {
             case .a:
                 if service.state == .notSignedIn {
@@ -163,7 +205,7 @@ final class InputRouter {
             case .menu: openMenu()
             default: break
             }
-        } else if state.showsSignIn(service) {
+        case .signIn:
             switch button {
             case .a:
                 Haptics.medium()
@@ -171,7 +213,7 @@ final class InputRouter {
             case .menu: openMenu()
             default: break
             }
-        } else {
+        case .home:
             switch button {
             case .a:
                 if let game = state.focusedGame {
@@ -205,39 +247,47 @@ final class InputRouter {
         state.menuOpen = true
     }
 
-    // PS: over a game, its menu; in Steam's window, back home; on the home, the menu panel.
     private func guide() {
-        guard let root else { return }
-        if root.screenInFront {
-            if let playing = service.playing {
-                if state.overlay == nil {
-                    Haptics.light()
-                    state.overlayFocus = 0
-                    state.overlay = playing
-                    root.showHomeOverScreen(true)
-                } else {
-                    resume()
-                }
-            } else {
-                service.leaveSteam()
-            }
-            updateGuestInput()
-        } else if state.menuOpen {
-            state.menuOpen = false
-        } else {
+        switch guideAction(context) {
+        case .openOverlay:
+            guard let playing = service.playing, !overlayClosing else { return }
+            Haptics.light()
+            state.overlayFocus = 0
+            state.overlay = playing
+            pad.blockDirection()
+            root?.showHomeOverScreen(true)
+        case .closeOverlay:
+            resume()
+        case .leaveSteam:
+            service.leaveSteam()
+        case .openMenu:
             openMenu()
+        case .closeMenu:
+            state.menuOpen = false
+        case .none:
+            break
+        }
+        updateGuestInput()
+    }
+
+    // The menu fades out over the game before it goes, so the library never shows through.
+    private func hideOverlay() {
+        guard state.overlay != nil, !overlayClosing else { return }
+        overlayClosing = true
+        root?.showHomeOverScreen(false) { [weak self] in
+            guard let self else { return }
+            self.overlayClosing = false
+            self.state.overlay = nil
+            self.updateGuestInput()
         }
     }
 
     func resume() {
-        state.overlay = nil
-        root?.showHomeOverScreen(false)
-        updateGuestInput()
+        hideOverlay()
     }
 
     func closeGame() {
-        state.overlay = nil
-        root?.showHomeOverScreen(false)
+        hideOverlay()
         service.closeGame()
     }
 }

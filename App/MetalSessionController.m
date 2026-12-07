@@ -191,7 +191,20 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     [self loadViewIfNeeded];
     _running = YES;
     _status.hidden = YES;
-    [self setUpFrameGeneration];
+    [self updateMenu];
+}
+
+- (void)prepareGameScreen {
+    if (PinguinFrameGeneration()) {
+        [self setUpFrameGeneration];
+        [self updateMenu];
+    } else {
+        [self endGameScreen];
+    }
+}
+
+- (void)endGameScreen {
+    if (_screen.generating) [_screen generateFrames:NO screenRate:PinguinShownRate() cycle:NO];
     [self updateMenu];
 }
 
@@ -453,7 +466,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [defaults setBool:!PinguinLowInputLag() forKey:PinguinLowInputLagKey];
         [weak updateMenu];
     }];
-    lowLag.subtitle = @"The game waits for its turn before it reads input. From the next game started";
+    lowLag.subtitle = _mode == MetalScreenTest
+        ? @"The game waits for its turn before it reads input. From the next session started"
+        : @"The game waits for its turn before it reads input. From Steam's next start";
     lowLag.state = PinguinLowInputLag() ? UIMenuElementStateOn : UIMenuElementStateOff;
     UIAction *shortQueue = [UIAction actionWithTitle:@"Short screen queue" image:nil identifier:nil
                                              handler:^(UIAction *action) {
@@ -470,7 +485,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [defaults setBool:!PinguinFrameGeneration() forKey:@"frameGeneration"];
         [weak updateMenu];
     }];
-    generation.subtitle = @"From the next session started";
+    generation.subtitle = _mode == MetalScreenTest ? @"From the next session started" : @"From the next game started";
     generation.state = PinguinFrameGeneration() ? UIMenuElementStateOn : UIMenuElementStateOff;
     NSMutableArray<UIMenuElement *> *made = [NSMutableArray arrayWithObject:generation];
     for (int mode = 0; mode < GenerationModes; mode++) {

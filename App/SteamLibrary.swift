@@ -263,12 +263,22 @@ enum SteamLibrary {
         return .notInstalled
     }
 
+    // The Linux entry Steam's Play would start: a default one first, then "none", then the first alternative
+    // (optionN). Servers, editors, VR, safe mode, benchmarks and the like are never Play.
     private static func launchEntry(_ launch: VDF?) -> LaunchEntry? {
         guard let entries = launch?.object else { return nil }
+        var best: (rank: Int, entry: LaunchEntry)?
         for key in entries.keys.sorted(by: { (Int($0) ?? Int.max) < (Int($1) ?? Int.max) }) {
             guard let entry = entries[key] else { continue }
             let type = entry["type"]?.string?.lowercased() ?? ""
-            guard type.isEmpty || type == "default" else { continue }
+            let rank: Int
+            switch type {
+            case "", "default": rank = 0
+            case "none": rank = 1
+            case _ where type.hasPrefix("option"): rank = 2
+            default: continue
+            }
+            guard best.map({ rank < $0.rank }) ?? true else { continue }
             let executable = (entry["executable"]?.string ?? "").replacingOccurrences(of: "\\", with: "/")
             guard !executable.isEmpty else { continue }
             let systems = (entry.at("config", "oslist")?.string ?? "").lowercased()
@@ -277,10 +287,11 @@ enum SteamLibrary {
             let linux = systems.contains("linux") || (systems.isEmpty && !lowered.hasSuffix(".exe") && !lowered.hasSuffix(".bat"))
             guard linux else { continue }
             let directory = (entry["workingdir"]?.string ?? "").replacingOccurrences(of: "\\", with: "/")
-            return LaunchEntry(executable: executable, arguments: splitArguments(entry["arguments"]?.string ?? ""),
-                               workingDir: directory.isEmpty ? nil : directory)
+            best = (rank, LaunchEntry(executable: executable, arguments: splitArguments(entry["arguments"]?.string ?? ""),
+                                      workingDir: directory.isEmpty ? nil : directory))
+            if rank == 0 { break }
         }
-        return nil
+        return best?.entry
     }
 
     private static func art(appid: UInt32, common: VDF, cache: URL) -> GameArt {

@@ -60,8 +60,11 @@ final class RootController: UIViewController {
     }
 
     // The home drawn see-through over the screen while it stays in front: the in-game menu.
-    func showHomeOverScreen(_ over: Bool) {
-        guard screenInFront else { return }
+    func showHomeOverScreen(_ over: Bool, done: (() -> Void)? = nil) {
+        guard screenInFront else {
+            done?()
+            return
+        }
         home.view.isUserInteractionEnabled = over
         if over {
             home.view.alpha = 0
@@ -73,6 +76,7 @@ final class RootController: UIViewController {
                            if self.screenInFront && !self.home.view.isUserInteractionEnabled {
                                self.home.view.isHidden = true
                            }
+                           done?()
                        })
         onScreenChange?()
     }
