@@ -423,6 +423,98 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     else [_screen becomeFirstResponder];
 }
 
+- (BOOL)hudShown { return [NSUserDefaults.standardUserDefaults boolForKey:HUDEnabledKey]; }
+
+- (void)setHudShown:(BOOL)shown {
+    [NSUserDefaults.standardUserDefaults setBool:shown forKey:HUDEnabledKey];
+    [self updateMenu];
+    [self updateHUDVisibility];
+}
+
+- (NSInteger)upscaler {
+    NSInteger upscaler = [NSUserDefaults.standardUserDefaults integerForKey:@"upscaler"];
+    return upscaler >= 0 && upscaler < Upscalers ? upscaler : UpscalerMetalFX;
+}
+
+- (void)setUpscaler:(NSInteger)upscaler {
+    if (upscaler < 0 || upscaler >= Upscalers) return;
+    [NSUserDefaults.standardUserDefaults setInteger:upscaler forKey:@"upscaler"];
+    [_screen useUpscaler:(int)upscaler];
+    [self updateMenu];
+}
+
+- (NSInteger)fastestRate {
+    UIScreen *display = self.viewIfLoaded.window.windowScene.screen;
+    return display.maximumFramesPerSecond > 0 ? display.maximumFramesPerSecond : 60;
+}
+
+- (NSInteger)frameLimit {
+    NSInteger shown = PinguinShownRate();
+    return shown < self.fastestRate ? shown : 0;
+}
+
+- (void)setFrameLimit:(NSInteger)limit {
+    [NSUserDefaults.standardUserDefaults setInteger:limit forKey:@"maxFps"];
+    [_screen useShownRate:PinguinShownRate()];
+    [self updateMenu];
+}
+
+- (BOOL)frameGeneration { return PinguinFrameGeneration(); }
+
+- (void)setFrameGeneration:(BOOL)on {
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:@"frameGeneration"];
+    [self updateMenu];
+}
+
+- (BOOL)generating { return _screen.generating; }
+
+- (NSInteger)generationMode { return _screen.generating ? _screen.shownGeneration : PinguinFrameGenerationPreset(); }
+
+- (void)setGenerationMode:(NSInteger)mode {
+    if (!_screen.generating || mode < 0 || mode >= GenerationModes) return;
+    _screen.shownGeneration = (int)mode;
+    if (mode != GenerationOff) {
+        [NSUserDefaults.standardUserDefaults setInteger:mode forKey:PinguinFrameGenerationPresetKey];
+    }
+    [self updateMenu];
+}
+
+- (NSInteger)multiplier { return _screen.generating ? _screen.multiplier : PinguinFrameGenerationMultiplier(); }
+
+- (NSInteger)autoFactor { return _screen.factor; }
+
+- (BOOL)multiplierFits:(NSInteger)multiplier {
+    return multiplier == 0 || PinguinFactor(PinguinShownRate(), multiplier) >= multiplier;
+}
+
+- (void)setMultiplier:(NSInteger)multiplier {
+    if (multiplier != 0 && (multiplier < 2 || multiplier > 4)) return;
+    [NSUserDefaults.standardUserDefaults setInteger:multiplier forKey:PinguinFrameGenerationMultiplierKey];
+    [_screen useMultiplier:(int)multiplier];
+    [self updateMenu];
+}
+
+- (BOOL)lowInputLag { return PinguinLowInputLag(); }
+
+- (void)setLowInputLag:(BOOL)on {
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:PinguinLowInputLagKey];
+    [self updateMenu];
+}
+
+- (BOOL)shortScreenQueue { return PinguinShortScreenQueue(); }
+
+- (void)setShortScreenQueue:(BOOL)on {
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:PinguinShortScreenQueueKey];
+    [_screen useShortQueue:on];
+    [self updateMenu];
+}
+
++ (NSArray<NSString *> *)upscalerNames { return [NSArray arrayWithObjects:ScaleNames count:Upscalers]; }
+
++ (NSArray<NSString *> *)upscalerNotes { return [NSArray arrayWithObjects:ScaleNotes count:Upscalers]; }
+
++ (NSArray<NSString *> *)generationNames { return [NSArray arrayWithObjects:GenerationTitles count:GenerationModes]; }
+
 - (void)updateHUDVisibility {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     BOOL active = _running && _screenShown && _screen.rfb &&
@@ -441,7 +533,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
 }
 
-// The session menu: keyboard, the HUD and what it shows, frame generation, scaling, input lag, and stop.
+// The session menu: keyboard, the HUD and what it shows, frame generation, the frame limit, scaling, input lag, and
+// stop. It ends by telling the home's quick access, which shows the same settings.
 - (void)updateMenu {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     __weak MetalSessionController *weak = self;
@@ -450,9 +543,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
                                            handler:^(UIAction *action) { [weak toggleKeyboard]; }];
 
     UIAction *toggle = [UIAction actionWithTitle:@"Show HUD" image:nil identifier:nil handler:^(UIAction *action) {
-        [defaults setBool:![defaults boolForKey:HUDEnabledKey] forKey:HUDEnabledKey];
-        [weak updateMenu];
-        [weak updateHUDVisibility];
+        [weak setHudShown:![defaults boolForKey:HUDEnabledKey]];
     }];
     toggle.state = [defaults boolForKey:HUDEnabledKey] ? UIMenuElementStateOn : UIMenuElementStateOff;
     static NSString *const titles[] = {
@@ -479,43 +570,33 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
                              identifier:nil options:0 children:metricActions];
 
     UIAction *lowLag = [UIAction actionWithTitle:@"Low input lag" image:nil identifier:nil handler:^(UIAction *action) {
-        [defaults setBool:!PinguinLowInputLag() forKey:PinguinLowInputLagKey];
-        [weak updateMenu];
+        [weak setLowInputLag:!PinguinLowInputLag()];
     }];
     lowLag.subtitle = _mode == MetalScreenTest
         ? @"The game waits for its turn before it reads input. From the next session started"
-        : @"The game waits for its turn before it reads input. From Steam's next start";
+        : @"The game waits for its turn before it reads input. From the next game started";
     lowLag.state = PinguinLowInputLag() ? UIMenuElementStateOn : UIMenuElementStateOff;
     UIAction *shortQueue = [UIAction actionWithTitle:@"Short screen queue" image:nil identifier:nil
                                              handler:^(UIAction *action) {
-        BOOL on = !PinguinShortScreenQueue();
-        [defaults setBool:on forKey:PinguinShortScreenQueueKey];
-        [screen useShortQueue:on];
-        [weak updateMenu];
+        [weak setShortScreenQueue:!PinguinShortScreenQueue()];
     }];
     shortQueue.subtitle = @"At most one frame waits for the screen ahead of the game's next";
     shortQueue.state = PinguinShortScreenQueue() ? UIMenuElementStateOn : UIMenuElementStateOff;
 
     UIAction *generation = [UIAction actionWithTitle:@"Frame generation" image:nil identifier:nil
                                              handler:^(UIAction *action) {
-        [defaults setBool:!PinguinFrameGeneration() forKey:@"frameGeneration"];
-        [weak updateMenu];
+        [weak setFrameGeneration:!PinguinFrameGeneration()];
     }];
     generation.subtitle = _mode == MetalScreenTest ? @"From the next session started" : @"From the next game started";
     generation.state = PinguinFrameGeneration() ? UIMenuElementStateOn : UIMenuElementStateOff;
     NSMutableArray<UIMenuElement *> *made = [NSMutableArray arrayWithObject:generation];
     for (int mode = 0; mode < GenerationModes; mode++) {
         UIAction *preset = [UIAction actionWithTitle:GenerationTitles[mode] image:nil identifier:nil
-                                             handler:^(UIAction *action) {
-            screen.shownGeneration = mode;
-            if (mode != GenerationOff) [defaults setInteger:mode forKey:PinguinFrameGenerationPresetKey];
-            [weak updateMenu];
-        }];
+                                             handler:^(UIAction *action) { [weak setGenerationMode:mode]; }];
         preset.state = screen.generating && screen.shownGeneration == mode ? UIMenuElementStateOn : UIMenuElementStateOff;
         if (!screen.generating) preset.attributes = UIMenuElementAttributesDisabled;
         [made addObject:preset];
     }
-    NSInteger shown = PinguinShownRate();
     static const int MultiplierChoices[] = {2, 3, 4, 0};
     NSMutableArray<UIMenuElement *> *multipliers = [NSMutableArray array];
     for (int i = 0; i < 4; i++) {
@@ -524,13 +605,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
                         : screen.generating && screen.multiplier == 0 ? [NSString stringWithFormat:@"Auto (now x%d)", screen.factor]
                                                                       : @"Auto";
         UIAction *choice = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *action) {
-            [defaults setInteger:multiplier forKey:PinguinFrameGenerationMultiplierKey];
-            [screen useMultiplier:multiplier];
-            [weak updateMenu];
+            [weak setMultiplier:multiplier];
         }];
         choice.state = screen.generating && screen.multiplier == multiplier ? UIMenuElementStateOn : UIMenuElementStateOff;
-        if (!screen.generating || (multiplier && PinguinFactor(shown, multiplier) < multiplier))
-            choice.attributes = UIMenuElementAttributesDisabled;
+        if (!screen.generating || ![self multiplierFits:multiplier]) choice.attributes = UIMenuElementAttributesDisabled;
         [multipliers addObject:choice];
     }
     [made addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
@@ -538,14 +616,28 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     UIMenu *frames = [UIMenu menuWithTitle:@"Made frames" image:[UIImage systemImageNamed:@"square.stack"]
                                 identifier:nil options:0 children:made];
 
-    NSInteger upscaler = [defaults integerForKey:@"upscaler"];
-    if (upscaler < 0 || upscaler >= Upscalers) upscaler = UpscalerMetalFX;
+    NSInteger fastest = self.fastestRate, limit = self.frameLimit;
+    NSMutableArray<UIMenuElement *> *limits = [NSMutableArray array];
+    for (NSNumber *choice in @[@0, @80, @60, @30]) {
+        NSInteger rate = choice.integerValue;
+        if (rate && rate >= fastest) continue;
+        NSString *title = rate ? [NSString stringWithFormat:@"%ld", (long)rate]
+                               : [NSString stringWithFormat:@"Screen's highest (%ld)", (long)fastest];
+        UIAction *item = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *action) {
+            [weak setFrameLimit:rate];
+        }];
+        item.state = limit == rate ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [limits addObject:item];
+    }
+    UIMenu *limitMenu = [UIMenu menuWithTitle:@"Frame limit" image:[UIImage systemImageNamed:@"gauge.with.dots.needle.67percent"]
+                                   identifier:nil options:0 children:limits];
+    limitMenu.subtitle = screen.generating ? @"Frames shown a second, at once" : @"Frames shown a second, from the next game started";
+
+    NSInteger upscaler = self.upscaler;
     NSMutableArray<UIMenuElement *> *scales = [NSMutableArray array];
     for (int i = 0; i < Upscalers; i++) {
         UIAction *item = [UIAction actionWithTitle:ScaleNames[i] image:nil identifier:nil handler:^(UIAction *action) {
-            [defaults setInteger:i forKey:@"upscaler"];
-            [screen useUpscaler:i];
-            [weak updateMenu];
+            [weak setUpscaler:i];
         }];
         item.subtitle = ScaleNotes[i];
         item.state = upscaler == i ? UIMenuElementStateOn : UIMenuElementStateOff;
@@ -578,8 +670,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
                                   children:@[lowLag, shortQueue]];
     UIMenu *end = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
                                children:@[dump, leave]];
-    NSArray<UIMenuElement *> *items = @[ keyboard, hud, frames, scale, tuning, end ];
+    NSArray<UIMenuElement *> *items = @[ keyboard, hud, frames, limitMenu, scale, tuning, end ];
     _menuButton.menu = [UIMenu menuWithTitle:@"" children:items];
+    void (^changed)(void) = self.settingsChanged;
+    if (changed) changed();
 }
 
 + (void)sceneWillResignActive {

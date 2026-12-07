@@ -22,6 +22,12 @@ struct StoreLibraryGame: Equatable, Sendable {
     let controllerSupport: String
 }
 
+struct StoreDownload: Equatable, Sendable {
+    var done: Int64
+    var total: Int64
+    var phase: String
+}
+
 struct LaunchEntry: Equatable {
     let executable: String
     let arguments: [String]

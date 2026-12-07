@@ -1,0 +1,123 @@
+import SwiftUI
+
+func appVersion() -> String {
+    let bundle = Bundle.main
+    let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+    let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+    return "\(version) (\(build))"
+}
+
+struct SettingsGroup {
+    let title: String
+    let items: [SettingItem]
+}
+
+@MainActor
+func settingsGroups(state: HomeState, service: SteamService) -> [SettingsGroup] {
+    let settings = state.settings
+    let account = service.storeState.accountLine
+    return [
+        SettingsGroup(title: "Steam", items: [
+            SettingItem(id: "account", symbol: "person.crop.circle.fill", title: "Steam account",
+                        note: "Sign in, refresh the library or sign out",
+                        value: .action(account) { state.cover = .signIn }),
+        ]),
+        SettingsGroup(title: "Startup", items: [
+            SettingItem(id: "startup", symbol: "sparkles", title: "Startup animation",
+                        note: "The logo when MetalDeck opens",
+                        value: .toggle(settings.startupShown) { settings.startupShown = $0 }),
+        ]),
+        SettingsGroup(title: "Games", items: settings.gameItems),
+        SettingsGroup(title: "System", items: [
+            SettingItem(id: "diagnostics", symbol: "stethoscope", title: "Diagnostics",
+                        note: "Checks and test sessions", value: .action(nil) { state.cover = .diagnostics }),
+            SettingItem(id: "logs", symbol: "text.alignleft", title: "Logs",
+                        note: "This launch and the engine's log files", value: .action(nil) { state.cover = .logs }),
+        ]),
+        SettingsGroup(title: "About", items: [
+            SettingItem(id: "version", symbol: "info.circle.fill", title: "MetalDeck", value: .info(appVersion())),
+        ]),
+    ]
+}
+
+struct SettingsScreen: View {
+    @ObservedObject var state: HomeState
+    @ObservedObject var settings: EngineSettings
+    @ObservedObject var service: SteamService
+    @ObservedObject var pad: PadInput
+    let insets: EdgeInsets
+
+    var body: some View {
+        let groups = settingsGroups(state: state, service: service)
+        let ids = groups.flatMap(\.items).map(\.id)
+        ZStack(alignment: .top) {
+            Palette.background
+            LinearGradient(colors: [Palette.accent.opacity(0.12), .clear], startPoint: .top, endPoint: .center)
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                    .padding(.top, insets.top + 10)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(groups.indices, id: \.self) { group in
+                                Text(groups[group].title)
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(Palette.secondary)
+                                    .padding(.top, group == 0 ? 4 : 18)
+                                    .padding(.leading, 12)
+                                    .padding(.bottom, 2)
+                                ForEach(groups[group].items) { item in
+                                    SettingRow(item: item, focused: pad.connected
+                                                   && ids.indices.contains(state.settingsFocus)
+                                                   && ids[state.settingsFocus] == item.id)
+                                        .id(item.id)
+                                }
+                            }
+                        }
+                        .frame(maxWidth: 720)
+                        .padding(.top, 14)
+                        .padding(.bottom, max(insets.bottom, 16) + 56)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .onChange(of: state.settingsFocus) { focus in
+                        guard ids.indices.contains(focus) else { return }
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(ids[focus], anchor: .center) }
+                    }
+                }
+            }
+            .padding(.leading, insets.leading + 24)
+            .padding(.trailing, insets.trailing + 24)
+        }
+        .ignoresSafeArea()
+        .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
+            if value.startLocation.x < insets.leading + 30 && value.translation.width > 80
+                && abs(value.translation.height) < 60 {
+                state.show(.home)
+            }
+        })
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Button {
+                Haptics.light()
+                state.show(.home)
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.backward")
+                    Text("Home")
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Palette.primary.opacity(0.85))
+                .padding(.horizontal, 12)
+                .frame(height: 34)
+                .background(.ultraThinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Text("Settings")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(Palette.primary)
+            Spacer()
+        }
+    }
+}

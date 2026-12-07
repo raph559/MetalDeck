@@ -1,5 +1,15 @@
 import UIKit
 
+// A line over the home for a few seconds: something that went wrong, or a download that finished.
+struct Notice: Equatable {
+    enum Kind { case problem, done }
+    let kind: Kind
+    let text: String
+
+    static func problem(_ text: String) -> Notice { Notice(kind: .problem, text: text) }
+    static func done(_ text: String) -> Notice { Notice(kind: .done, text: text) }
+}
+
 // Native Steam store (Rust CM + CDN downloader + native auth) alongside Pinguin's clientless game session.
 // Neither the Steam client nor its web helper is ever launched.
 @MainActor
@@ -9,8 +19,11 @@ final class SteamService: ObservableObject {
     @Published private(set) var launching: UInt32?
     @Published private(set) var playing: UInt32?
     @Published private(set) var downloads: [UInt32: StoreDownload] = [:]
+    // The downloads in the order they started, and the games installed since MetalDeck opened, newest first.
+    @Published private(set) var downloadOrder: [UInt32] = []
+    @Published private(set) var completed: [UInt32] = []
     @Published private(set) var uninstalling: Set<UInt32> = []
-    @Published var notice: String?
+    @Published var notice: Notice?
 
     weak var root: RootController?
     var log: ((String) -> Void)?
@@ -27,8 +40,11 @@ final class SteamService: ObservableObject {
     private var watch: EngineWatch?
     // Each begin and each suspend starts a new run; a JIT answer for an older one is dropped.
     private var run = 0
+    // Each saved-login attempt, sign-in and sign-out starts a new one; a saved-login answer for an older one is dropped.
+    private var storeRun = 0
     private var stopAsked = false
     private var sessionAttached = false
+    private var meters: [UInt32: DownloadMeter] = [:]
 
     private var guestRoot: URL { engine.supportDirectory().appendingPathComponent("NativeRoot") }
     private var steamRootURL: URL { guestRoot.appendingPathComponent("home/deck/.local/share/Steam") }
@@ -45,6 +61,11 @@ final class SteamService: ObservableObject {
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
+    // A download's speed in bytes a second, at a time on the system's uptime clock.
+    func rate(of appid: UInt32, at time: TimeInterval) -> Double? {
+        meters[appid]?.bytesPerSecond(at: time)
+    }
+
     func begin(in window: UIWindow) {
         self.window = window
         run += 1
@@ -58,17 +79,22 @@ final class SteamService: ObservableObject {
     }
 
     func connectStore() {
+        storeRun += 1
+        let current = storeRun
         storeState = .connecting
         let (steamRoot, registry) = (steamRootPath, registryVdfPath)
         Task { [weak self] in
             let result = await StoreBridge.signInSaved(steamRoot: steamRoot, registryVdf: registry)
-            guard let self else { return }
+            guard let self, self.storeRun == current else { return }
             switch result {
             case .success(let account):
                 self.didSignInNatively(account)
             case .failure(.noSavedLogin), .failure(.rememberMeOff):
                 self.storeState = .notSignedIn
                 self.log?("MetalDeck: no saved Steam login")
+            case .failure(.message(let err)) where savedLoginRefused(err):
+                self.storeState = .notSignedIn
+                self.log?("MetalDeck: the saved Steam login no longer works (\(err)); sign in again")
             case .failure(.message(let err)):
                 self.storeState = .error(err)
                 self.log?("MetalDeck: native Steam sign-in failed: \(err)")
@@ -77,6 +103,7 @@ final class SteamService: ObservableObject {
     }
 
     func didSignInNatively(_ account: StoreAccount) {
+        storeRun += 1
         storeState = .signedIn(account.account)
         log?("MetalDeck: signed in natively as \(account.account)")
         refreshLibrary()
@@ -95,7 +122,11 @@ final class SteamService: ObservableObject {
         let (steamRoot, registry) = (steamRootPath, registryVdfPath)
         for appid in downloads.keys { StoreBridge.cancelInstall(appId: appid) }
         downloads = [:]
+        downloadOrder = []
+        completed = []
+        meters = [:]
         ScreenAwake.keep(.downloads, false)
+        storeRun += 1
         storeState = .notSignedIn
         Task {
             await StoreBridge.signOut(steamRoot: steamRoot, registryVdf: registry, clearSaved: true)
@@ -147,7 +178,8 @@ final class SteamService: ObservableObject {
     }
 
     func play(_ game: Game) {
-        guard canPlay, case .installed(let directory, _) = game.install, let launch = game.launch else { return }
+        guard canPlay, !uninstalling.contains(game.id), case .installed(let directory, _) = game.install,
+              let launch = game.launch else { return }
         willPlay?()
         notice = nil
         launching = game.id
@@ -161,7 +193,7 @@ final class SteamService: ObservableObject {
         guard accepted else {
             launching = nil
             session.endGameScreen()
-            notice = "\(game.name) didn't start. The log has the details."
+            notice = .problem("\(game.name) didn't start. The log has the details.")
             return
         }
         log?("MetalDeck: starting \(game.name)")
@@ -185,9 +217,9 @@ final class SteamService: ObservableObject {
         let seconds = Date().timeIntervalSince(started)
         log?("MetalDeck: \(game.name) ended with status \(status) after \(Int(seconds)) s")
         if status == -1 {
-            notice = "\(game.name) didn't start. The log has the details."
+            notice = .problem("\(game.name) didn't start. The log has the details.")
         } else if seconds < 5 {
-            notice = "\(game.name) closed right after it started. The log has the details."
+            notice = .problem("\(game.name) closed right after it started. The log has the details.")
         }
         onGameEnded?(game.id)
     }
@@ -197,6 +229,10 @@ final class SteamService: ObservableObject {
         else { return }
         let appid = game.id, name = game.name
         downloads[appid] = StoreDownload(done: 0, total: game.details.disk, phase: "preparing")
+        downloadOrder.removeAll { $0 == appid }
+        downloadOrder.append(appid)
+        completed.removeAll { $0 == appid }
+        meters[appid] = DownloadMeter()
         ScreenAwake.keep(.downloads, true)
         notice = nil
         log?("MetalDeck: native install started for \(name) (\(appid))")
@@ -207,6 +243,7 @@ final class SteamService: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self, self.downloads[appid] != nil else { return }
                 self.downloads[appid] = StoreDownload(done: done, total: total, phase: phase)
+                self.meters[appid]?.add(done: done, phase: phase, at: self.now)
             }
         }
         Task { [weak self] in
@@ -217,17 +254,21 @@ final class SteamService: ObservableObject {
             )
             guard let self else { return }
             self.downloads.removeValue(forKey: appid)
+            self.downloadOrder.removeAll { $0 == appid }
+            self.meters.removeValue(forKey: appid)
             ScreenAwake.keep(.downloads, !self.downloads.isEmpty)
             switch outcome {
             case .ok:
                 self.log?("MetalDeck: installed \(name)")
+                self.completed.insert(appid, at: 0)
+                if self.notice?.kind != .problem { self.notice = .done("\(name) is installed") }
                 self.onLibraryChanged?()
             case .cancelled:
                 self.log?("MetalDeck: cancelled install of \(name)")
                 self.onLibraryChanged?()
             case .failed(let err):
                 self.log?("MetalDeck: install failed for \(name): \(err)")
-                self.notice = "Could not install \(name): \(err)"
+                self.notice = .problem("Could not install \(name): \(err)")
                 self.onLibraryChanged?()
             }
         }
@@ -254,10 +295,11 @@ final class SteamService: ObservableObject {
             switch result {
             case .success:
                 self.log?("MetalDeck: uninstalled \(name)")
+                self.completed.removeAll { $0 == appid }
                 self.onLibraryChanged?()
             case .failure(let err):
                 self.log?("MetalDeck: uninstall failed for \(name): \(err.localizedDescription)")
-                self.notice = "Could not uninstall \(name): \(err.localizedDescription)"
+                self.notice = .problem("Could not uninstall \(name): \(err.localizedDescription)")
             }
         }
     }

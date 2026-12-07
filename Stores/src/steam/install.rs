@@ -19,6 +19,9 @@ pub const PHASE_PREPARING: &str = "preparing";
 pub const PHASE_DOWNLOADING: &str = "downloading";
 pub const PHASE_SHARED: &str = "shared";
 pub const PHASE_REGISTERING: &str = "registering";
+/// Between two reports of the phase in progress: a resumed depot's bytes found correct on disk, so the speed the app
+/// measures over the phase starts again after them instead of counting them as fetched at once.
+pub const PHASE_VERIFYING: &str = "verifying";
 pub const DEFAULT_MAX_WORKERS: usize = 16;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
 
@@ -165,6 +168,34 @@ impl<'a> Progress<'a> {
     fn finish_depot(&self, bytes: u64) {
         self.base.fetch_add(bytes, Ordering::Relaxed);
         self.emit(self.base.load(Ordering::Relaxed), true);
+    }
+
+    /// Bytes complete before the phase starts (depots the journal has as finished), reported with its first line.
+    fn credit(&self, bytes: u64) {
+        self.base.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    fn on_disk(&self, bytes: u64) {
+        if bytes == 0 {
+            return;
+        }
+        let done = self.base.load(Ordering::Relaxed) + bytes;
+        let phase = std::mem::replace(&mut *self.phase.lock().expect("phase poisoned"), PHASE_VERIFYING);
+        self.emit(done, true);
+        *self.phase.lock().expect("phase poisoned") = phase;
+        self.emit(done, true);
+    }
+}
+
+/// A depot's progress: `write_depot` first reports the bytes it found correct on disk, then the bytes it fetches.
+fn depot_reporter<'p>(progress: &'p Progress<'_>) -> impl Fn(u64) + Sync + 'p {
+    let first = AtomicBool::new(true);
+    move |done| {
+        if first.swap(false, Ordering::Relaxed) {
+            progress.on_disk(done);
+        } else {
+            progress.depot(done);
+        }
     }
 }
 
@@ -340,11 +371,15 @@ pub fn run(
     {
         return fail(format!("app manifest: {err}"));
     }
+    for (prepared, _) in &game_depots {
+        if journal.is_installed(prepared.depot_id, prepared.manifest_id) {
+            progress.credit(depot_bytes(prepared));
+        }
+    }
     progress.phase(PHASE_DOWNLOADING);
     let game_dir = req.game_library.common_dir(&plan.install_dir);
     for (prepared, _) in &game_depots {
         if journal.is_installed(prepared.depot_id, prepared.manifest_id) {
-            progress.finish_depot(depot_bytes(prepared));
             continue;
         }
         if cancelled() {
@@ -352,6 +387,7 @@ pub fn run(
             return fail("cancelled");
         }
         journal.begin_depot(prepared.depot_id);
+        let report = depot_reporter(&progress);
         let outcome = download_prepared(
             prepared,
             &game_servers,
@@ -360,7 +396,7 @@ pub fn run(
             max_workers,
             process_workers,
             cancel,
-            &|done| progress.depot(done),
+            &report,
             &log,
         );
         if outcome.cancelled {
@@ -374,41 +410,52 @@ pub fn run(
         progress.finish_depot(depot_bytes(prepared));
     }
 
+    // The journal belongs to the game's library; a shared depot written to another library is
+    // checked on disk instead (only missing or wrong chunks are fetched).
+    let recorded: Vec<bool> = shared_jobs
+        .iter()
+        .map(|(prepared, install)| {
+            install.library.guest.trim_end_matches('/') == req.game_library.guest.trim_end_matches('/')
+                && journal.is_installed(prepared.depot_id, prepared.manifest_id)
+        })
+        .collect();
+    for ((prepared, _), &done) in shared_jobs.iter().zip(&recorded) {
+        if done {
+            progress.credit(depot_bytes(prepared));
+        }
+    }
     progress.phase(PHASE_SHARED);
-    for (prepared, install) in &shared_jobs {
+    for ((prepared, install), &done) in shared_jobs.iter().zip(&recorded) {
         if cancelled() {
             register::remove_unfinished_acf(&req.game_library, req.app_id);
             return fail("cancelled");
         }
+        if done {
+            continue;
+        }
         let servers = servers_for(&all_servers, install.from_app_id);
         let target = install.library.common_dir(&install.from_install_dir);
-        // The journal belongs to the game's library; a shared depot written to another library is
-        // checked on disk instead (only missing or wrong chunks are fetched).
-        let recorded = install.library.guest.trim_end_matches('/')
-            == req.game_library.guest.trim_end_matches('/')
-            && journal.is_installed(prepared.depot_id, prepared.manifest_id);
-        if !recorded {
-            journal.begin_depot(prepared.depot_id);
-            let outcome = download_prepared(
-                prepared,
-                &servers,
-                &target,
-                ca,
-                max_workers,
-                process_workers,
-                cancel,
-                &|done| progress.depot(done),
-                &log,
-            );
-            if outcome.cancelled {
-                register::remove_unfinished_acf(&req.game_library, req.app_id);
-                return fail("cancelled");
-            }
-            if let Some(err) = outcome.error {
-                return fail(format!("shared depot {}: {err}", prepared.depot_id));
-            }
-            journal.finish_depot(prepared.depot_id, prepared.manifest_id);
+        journal.begin_depot(prepared.depot_id);
+        let report = depot_reporter(&progress);
+        let outcome = download_prepared(
+            prepared,
+            &servers,
+            &target,
+            ca,
+            max_workers,
+            process_workers,
+            cancel,
+            &report,
+            &log,
+        );
+        if outcome.cancelled {
+            register::remove_unfinished_acf(&req.game_library, req.app_id);
+            return fail("cancelled");
         }
+        if let Some(err) = outcome.error {
+            return fail(format!("shared depot {}: {err}", prepared.depot_id));
+        }
+        journal.finish_depot(prepared.depot_id, prepared.manifest_id);
         progress.finish_depot(depot_bytes(prepared));
     }
 
@@ -492,4 +539,60 @@ pub fn run(
         req.app_id, plan.build_id
     ));
     json!({"ok": true, "alreadyInstalled": false})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Recorder(Mutex<Vec<(u64, u64, String)>>);
+
+    impl Events for Recorder {
+        fn progress(&self, done: u64, total: u64, phase: &str) {
+            self.0.lock().unwrap().push((done, total, phase.to_string()));
+        }
+    }
+
+    fn seen(recorder: &Recorder) -> Vec<(u64, u64, String)> {
+        recorder.0.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn finished_depots_count_before_the_phase_starts() {
+        let recorder = Recorder(Mutex::new(Vec::new()));
+        let progress = Progress::new(&recorder);
+        progress.total.store(1000, Ordering::Relaxed);
+        progress.credit(400);
+        assert!(seen(&recorder).is_empty());
+        progress.phase(PHASE_DOWNLOADING);
+        assert_eq!(seen(&recorder), vec![(400, 1000, PHASE_DOWNLOADING.to_string())]);
+    }
+
+    #[test]
+    fn bytes_found_on_disk_come_in_a_phase_of_their_own() {
+        let recorder = Recorder(Mutex::new(Vec::new()));
+        let progress = Progress::new(&recorder);
+        progress.total.store(1000, Ordering::Relaxed);
+        progress.credit(400);
+        progress.phase(PHASE_DOWNLOADING);
+        progress.on_disk(100);
+        assert_eq!(
+            seen(&recorder),
+            vec![
+                (400, 1000, PHASE_DOWNLOADING.to_string()),
+                (500, 1000, PHASE_VERIFYING.to_string()),
+                (500, 1000, PHASE_DOWNLOADING.to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_on_disk_keeps_the_phase() {
+        let recorder = Recorder(Mutex::new(Vec::new()));
+        let progress = Progress::new(&recorder);
+        progress.total.store(1000, Ordering::Relaxed);
+        progress.phase(PHASE_SHARED);
+        progress.on_disk(0);
+        assert!(seen(&recorder).iter().all(|(_, _, phase)| phase == PHASE_SHARED));
+    }
 }

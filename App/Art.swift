@@ -107,6 +107,7 @@ enum Palette {
 enum Haptics {
     static func light() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     static func medium() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    static func soft() { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
 }
 
 // A game with no art in Steam's cache: a dark gradient of its own hue, with its name.

@@ -24,12 +24,11 @@ public final class MDHome: NSObject {
         service.onRemoteLibrary = { [weak state] games in state?.applyRemote(games) }
         // Steam writes the playtime a little after the game ends.
         service.onGameEnded = { [weak state] appid in
-            state?.overlay = nil
-            state?.page = appid
-            state?.reload()
+            state?.gameEnded(appid)
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { state?.reload() }
         }
         root.onAppear = { [weak model] window in model?.appeared(in: window) }
+        state.startBoot()
         return root
     }
 }
@@ -49,7 +48,7 @@ enum ScreenAwake {
 @MainActor
 final class HomeModel: ObservableObject {
     @Published private(set) var lines: [String] = []
-    @Published private(set) var busy = false
+    @Published private(set) var busy = false { didSet { state?.busy = busy } }
     weak var root: RootController?
     var service: SteamService?
     weak var state: HomeState?
@@ -63,12 +62,7 @@ final class HomeModel: ObservableObject {
         append("MetalDeck \(version). Open it with Launch with JIT in LiveContainer.")
     }
 
-    var version: String {
-        let bundle = Bundle.main
-        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return "\(version) (\(build))"
-    }
+    var version: String { appVersion() }
 
     func append(_ line: String?) {
         guard let line else { return }

@@ -6,6 +6,32 @@ enum HomeCover: String, Identifiable {
     var id: String { rawValue }
 }
 
+extension HomeSection {
+    var title: String {
+        switch self {
+        case .home: return "Home"
+        case .library: return "Library"
+        case .downloads: return "Downloads"
+        case .settings: return "Settings"
+        }
+    }
+}
+
+// What the home's screens and menus ask for, by touch as with the controller, and the startup's end: InputRouter does
+// each.
+@MainActor
+protocol HomeActions: AnyObject {
+    func openMenu()
+    func openQuick()
+    func dismissMenus()
+    func choose(_ item: SideMenuItem)
+    func choose(_ item: PowerItem)
+    func primary(_ game: Game)
+    func downloadAction(_ appid: UInt32)
+    func showKeyboard()
+    func startupEnded()
+}
+
 @MainActor
 final class HomeState: ObservableObject {
     @Published private(set) var library = Library()
@@ -16,7 +42,7 @@ final class HomeState: ObservableObject {
     @Published var viewer: Int?
     @Published private(set) var store: [UInt32: StoreDetails] = [:]
     @Published private(set) var storeLoading: Set<UInt32> = []
-    @Published var libraryOpen = false
+    @Published private(set) var section = HomeSection.home
     @Published private(set) var libraryTab = LibraryTab.installed
     @Published private(set) var librarySort = LibrarySort.name
     @Published var query = "" { didSet { if query != oldValue { refreshShelf(resetFocus: true) } } }
@@ -26,22 +52,30 @@ final class HomeState: ObservableObject {
     @Published private(set) var shelf: [Game] = []
     // Asks the library screen to put the search field's cursor in, for touch.
     @Published var wantsSearchField = false
+    // PS: the side menu; PS held: quick access; Power over the side menu.
     @Published var menuOpen = false
     @Published var menuFocus = 0
-    // The game whose menu is drawn over it (PS in a game).
+    @Published var quickOpen = false
+    @Published var quickFocus = 0
+    @Published var powerOpen = false
+    @Published var powerFocus = PowerItem.cancel
+    // The game whose menus are drawn over it, until they have faded out.
     @Published var overlay: UInt32?
-    @Published var overlayFocus = 0
-    // Diagnostics or Logs over the home, or the Quit question: the controller leaves the home alone meanwhile.
+    @Published var downloadsFocus = ItemFocus<UInt32>()
+    @Published var settingsFocus = 0
+    // Sign-in, Diagnostics or Logs over the home: the controller leaves the home alone meanwhile.
     @Published var cover: HomeCover?
-    @Published var confirmQuit = false
-    var modalOpen: Bool { cover != nil || confirmQuit }
+    var modalOpen: Bool { cover != nil }
+    @Published private(set) var booting = false
+    // The startup's fade-out: it still takes every press, so none reaches the home before the home shows.
+    private(set) var bootFading = false
+    @Published var quitting = false
+    // A check or a test session runs (HomeModel.busy).
+    @Published var busy = false
     @Published private(set) var loaded = false
-    var choose: ((MenuPanel.Item) -> Void)?
-    var resumeGame: (() -> Void)?
-    var closeGame: (() -> Void)?
-    // Play or Install, from the page's button or A.
-    var primary: ((Game) -> Void)?
-    var menuItems: [MenuPanel.Item] { MenuPanel.Item.allCases }
+    weak var actions: HomeActions?
+    let settings = EngineSettings()
+    var libraryOpen: Bool { section == .library }
     private var loading = false
     private var again = false
     private var remoteGames: [StoreLibraryGame] = []
@@ -66,20 +100,33 @@ final class HomeState: ObservableObject {
 
     var shelfGame: Game? { shelf.indices.contains(grid.index) ? shelf[grid.index] : nil }
 
-    // The first active download (native Stores or disk manifest), for the top bar.
-    func activeDownload(in service: SteamService) -> (game: Game, done: Int64, total: Int64)? {
-        for (appid, progress) in service.downloads {
-            if let game = library.games[appid] {
-                return (game, progress.done, progress.total)
-            }
+    // The startup, unless Settings turned it off. The home ends it on time whatever the animation does.
+    func startBoot() {
+        guard settings.startupShown else { return }
+        booting = true
+        let length = UIAccessibility.isReduceMotionEnabled ? BootScreen.calmLength : BootScreen.length
+        DispatchQueue.main.asyncAfter(deadline: .now() + length) { [weak self] in self?.endBoot() }
+    }
+
+    func endBoot() {
+        guard booting else { return }
+        bootFading = true
+        withAnimation(.easeOut(duration: BootScreen.fade)) { booting = false }
+        DispatchQueue.main.asyncAfter(deadline: .now() + BootScreen.fade) { [weak self] in
+            guard let self else { return }
+            self.bootFading = false
+            self.actions?.startupEnded()
         }
-        if let game = library.installed.first(where: {
-            if case .downloading = $0.install { return true }
-            return false
-        }), case .downloading(let done, let total) = game.install {
-            return (game, done, total)
-        }
-        return nil
+    }
+
+    // The game's menus go with it; its page shows what changed.
+    func gameEnded(_ appid: UInt32) {
+        overlay = nil
+        menuOpen = false
+        quickOpen = false
+        powerOpen = false
+        page = appid
+        reload()
     }
 
     var focusedGame: Game? {
@@ -170,18 +217,31 @@ final class HomeState: ObservableObject {
         pageFocus.focusShot(shot)
     }
 
-    func openLibrary() {
+    // One of the home's screens, from the side menu or a button: a page or the pad's keyboard over the last one goes.
+    func show(_ section: HomeSection) {
         page = nil
-        if libraryTab == .installed && library.installed.isEmpty { libraryTab = .runsHere }
-        libraryOpen = true
-        refreshShelf(resetFocus: false)
+        keyboardOpen = false
+        if section != .library && !query.isEmpty { query = "" }
+        switch section {
+        case .library:
+            if libraryTab == .installed && library.installed.isEmpty { libraryTab = .runsHere }
+            refreshShelf(resetFocus: false)
+        case .settings:
+            if self.section != .settings { settingsFocus = 0 }
+        case .home, .downloads:
+            break
+        }
+        self.section = section
+    }
+
+    func openLibrary() {
+        show(.library)
     }
 
     func openSearch(withPad: Bool) {
-        page = nil
+        show(.library)
         libraryTab = .all
         query = ""
-        libraryOpen = true
         refreshShelf(resetFocus: true)
         if withPad {
             keyboard = PadKeyboard()
@@ -192,9 +252,7 @@ final class HomeState: ObservableObject {
     }
 
     func closeLibrary() {
-        keyboardOpen = false
-        libraryOpen = false
-        if !query.isEmpty { query = "" }
+        show(.home)
     }
 
     func switchTab(_ tab: LibraryTab) {
@@ -240,7 +298,7 @@ final class HomeState: ObservableObject {
         }
     }
 
-    // A first sign-in: no library to show yet and no saved Steam account.
+    // A first sign-in: no library to show yet and no saved Steam login that works.
     func showsSignIn(_ service: SteamService) -> Bool {
         service.storeState == .notSignedIn && loaded && library.games.isEmpty
     }
@@ -256,25 +314,32 @@ struct HomeScreen: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
-    @State private var quitting = false
 
     var body: some View {
         GeometryReader { geometry in
             let insets = geometry.safeAreaInsets
             ZStack {
-                if let game = state.overlayGame {
-                    InGameOverlay(game: game, state: state, pad: pad)
+                if state.overlay != nil {
+                    MenusOver(state: state, service: service, pad: pad, game: state.overlayGame, inGame: true,
+                              insets: insets)
                 } else {
                     home(insets: insets, height: geometry.size.height + insets.top + insets.bottom)
                 }
-                if quitting {
-                    QuittingView().zIndex(4)
+                if state.booting {
+                    BootScreen(running: { state.booting }) { state.endBoot() }
+                        .transition(.opacity)
+                        .zIndex(5)
+                }
+                if state.quitting {
+                    QuittingView().zIndex(6)
                 }
             }
             .ignoresSafeArea()
             .animation(.easeInOut(duration: 0.35), value: state.page)
-            .animation(.easeInOut(duration: 0.3), value: state.libraryOpen)
+            .animation(.easeInOut(duration: 0.3), value: state.section)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.menuOpen)
+            .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.quickOpen)
+            .animation(.easeOut(duration: 0.2), value: state.powerOpen)
             .animation(.easeInOut(duration: 0.3), value: service.notice)
         }
         .preferredColorScheme(.dark)
@@ -300,18 +365,7 @@ struct HomeScreen: View {
                 .preferredColorScheme(.dark)
             }
         }
-        .confirmationDialog("Quit MetalDeck?", isPresented: $state.confirmQuit, titleVisibility: .visible) {
-            Button("Quit", role: .destructive) {
-                quitting = true
-                service.quitApp()
-            }
-        } message: {
-            Text("The game and runtime close first.")
-        }
-        .onAppear {
-            state.reload()
-            state.choose = { item in choose(item) }
-        }
+        .onAppear { state.reload() }
         .onChange(of: service.storeState) { newState in
             if newState.isSignedIn { state.reload() }
         }
@@ -337,25 +391,38 @@ struct HomeScreen: View {
                 LibraryRows(state: state, service: service, height: height, insets: insets)
             }
             VStack(spacing: 0) {
-                TopBar(service: service, insets: insets, downloading: state.activeDownload(in: service),
-                       openDownload: { id in state.page = id },
+                TopBar(service: service, insets: insets,
+                       downloads: downloadSummary(library: state.library, service: service),
+                       openDownloads: { state.show(.downloads) },
                        openSignIn: { state.cover = .signIn },
                        library: { state.openLibrary() },
                        search: { state.openSearch(withPad: false) },
-                       menu: { open(menu: true) })
+                       menu: { state.actions?.openMenu() },
+                       quick: { state.actions?.openQuick() })
                 Spacer()
             }
-            if state.libraryOpen {
+            switch state.section {
+            case .library:
                 LibraryScreen(state: state, service: service, pad: pad, insets: insets)
                     .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     .zIndex(0.8)
+            case .downloads:
+                DownloadsScreen(state: state, service: service, pad: pad, insets: insets)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .zIndex(0.8)
+            case .settings:
+                SettingsScreen(state: state, settings: state.settings, service: service, pad: pad, insets: insets)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .zIndex(0.8)
+            case .home:
+                EmptyView()
             }
             if let game = state.pageGame {
                 GamePage(game: game, state: state, service: service, insets: insets, padConnected: pad.connected)
                     .transition(.opacity)
                     .zIndex(1)
             }
-            if !(state.keyboardOpen && state.libraryOpen && state.page == nil && !state.menuOpen) {
+            if showsHints {
                 HintBar(pad: pad, hints: hints)
                     .padding(.trailing, insets.trailing + 24)
                     .padding(.bottom, max(insets.bottom, 12) + 8)
@@ -363,13 +430,10 @@ struct HomeScreen: View {
                     .allowsHitTesting(false)
                     .zIndex(1.5)
             }
-            if state.menuOpen {
-                MenuPanel(items: state.menuItems, focus: pad.connected ? state.menuFocus : nil, insets: insets,
-                          close: { open(menu: false) }, choose: choose)
-                    .zIndex(2)
-            }
+            MenusOver(state: state, service: service, pad: pad, game: nil, inGame: false, insets: insets)
+                .zIndex(2)
             if let notice = service.notice {
-                NoticeBanner(text: notice)
+                NoticeBanner(notice: notice)
                     .padding(.bottom, max(insets.bottom, 12) + 8)
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -378,8 +442,13 @@ struct HomeScreen: View {
         }
     }
 
+    // The panels carry their own hints; the pad's keyboard covers the bar.
+    private var showsHints: Bool {
+        !(state.menuOpen || state.quickOpen || state.powerOpen)
+            && !(state.keyboardOpen && state.libraryOpen && state.page == nil)
+    }
+
     private var hints: [(PadButton, String)] {
-        if state.menuOpen { return [(.a, "Select"), (.b, "Close")] }
         if let game = state.pageGame {
             if state.viewer != nil { return [(.b, "Close")] }
             switch state.pageFocus.zone {
@@ -395,28 +464,22 @@ struct HomeScreen: View {
             case .notInstalled, .downloading: return [(.a, "Install"), (.b, "Back")]
             }
         }
-        if state.libraryOpen {
+        switch state.section {
+        case .library:
             if state.keyboardOpen { return [(.a, "Type"), (.x, "Delete"), (.y, "Space"), (.b, "Done")] }
             return [(.a, "Open"), (.y, "Search"), (.x, "Sort"), (.b, "Back")]
-        }
-        if state.showsSignIn(service) { return [(.a, "Sign in"), (.menu, "Menu")] }
-        return [(.a, "Open"), (.x, "Library"), (.y, "Search"), (.menu, "Menu")]
-    }
-
-    private func open(menu: Bool) {
-        Haptics.light()
-        state.menuOpen = menu
-    }
-
-    private func choose(_ item: MenuPanel.Item) {
-        state.menuOpen = false
-        switch item {
-        case .library: state.openLibrary()
-        case .search: state.openSearch(withPad: pad.connected)
-        case .account: state.cover = .signIn
-        case .diagnostics: state.cover = .diagnostics
-        case .logs: state.cover = .logs
-        case .quit: state.confirmQuit = true
+        case .downloads:
+            let entries = downloadEntries(library: state.library, service: service)
+            guard let id = state.downloadsFocus.id, let entry = entries.first(where: { $0.id == id }) else {
+                return [(.b, "Back")]
+            }
+            return entry.canAct(service) ? [(.a, "Open"), (.x, entry.action.title), (.b, "Back")]
+                : [(.a, "Open"), (.b, "Back")]
+        case .settings:
+            return [(.a, "Select"), (.b, "Back")]
+        case .home:
+            if state.showsSignIn(service) { return [(.a, "Sign in"), (.menu, "Menu")] }
+            return [(.a, "Open"), (.x, "Library"), (.y, "Search"), (.menu, "Menu")]
         }
     }
 }
@@ -614,41 +677,40 @@ private struct FocusCaption: View {
     }
 
     private func facts(_ game: Game) -> String {
-        var parts = [formatLastPlayed(game.lastPlayed, now: Date(), calendar: .current),
-                     formatPlaytime(minutes: game.playtimeMinutes)]
-        if let download {
-            parts.append(download.total > 0 ? "Downloading \(Int(download.done * 100 / download.total))%"
-                         : "Preparing download")
-            return parts.joined(separator: " · ")
-        }
-        switch game.install {
-        case .installed: parts.append(game.canRunHere ? "Installed" : "Needs Windows support")
-        case .downloading(let done, let total):
-            parts.append(total > 0 ? "Downloading \(Int(done * 100 / total))%" : "Preparing download")
-        case .notInstalled: parts.append(game.canRunHere ? "Not installed" : "Needs Windows support")
-        }
-        return parts.joined(separator: " · ")
+        [formatLastPlayed(game.lastPlayed, now: Date(), calendar: .current), formatPlaytime(minutes: game.playtimeMinutes),
+         installStatus(game, download: download)].joined(separator: " · ")
     }
 }
 
 private struct TopBar: View {
     @ObservedObject var service: SteamService
     let insets: EdgeInsets
-    let downloading: (game: Game, done: Int64, total: Int64)?
-    let openDownload: (UInt32) -> Void
+    let downloads: DownloadSummary?
+    let openDownloads: () -> Void
     let openSignIn: () -> Void
     let library: () -> Void
     let search: () -> Void
     let menu: () -> Void
+    let quick: () -> Void
     @State private var battery = UIDevice.current.batteryLevel
 
     var body: some View {
         HStack(spacing: 10) {
-            Text("M")
-                .font(.system(size: 15, weight: .black))
-                .foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(Palette.accent, in: Circle())
+            Button {
+                Haptics.light()
+                menu()
+            } label: {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.primary)
+                    .frame(width: 36, height: 28)
+                    .background(.ultraThinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Menu")
+            BrandMark(color: Palette.primary)
+                .frame(width: 20)
+                .padding(.leading, 4)
             Text("MetalDeck")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.primary)
@@ -656,18 +718,20 @@ private struct TopBar: View {
                 .padding(.leading, 8)
             BarButton(symbol: "square.grid.2x2", label: "Library", action: library)
             Spacer()
-            if let dl = downloading {
+            if let downloads {
                 Button {
                     Haptics.light()
-                    openDownload(dl.game.id)
+                    openDownloads()
                 } label: {
                     Chip {
-                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(Palette.accent)
-                        Text(dl.game.name).lineLimit(1).frame(maxWidth: 140)
-                        if dl.total > 0 { Text("\(Int(dl.done * 100 / dl.total))%") }
+                        Image(systemName: downloads.paused ? "pause.circle.fill" : "arrow.down.circle.fill")
+                            .foregroundStyle(downloads.paused ? Palette.waiting : Palette.accent)
+                        Text(downloads.name ?? "\(downloads.count) downloads").lineLimit(1).frame(maxWidth: 140)
+                        if let fraction = downloads.fraction { Text("\(Int((fraction * 100).rounded(.down)))%") }
                     }
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Downloads")
                 .transition(.opacity)
             }
             if let action = statusAction {
@@ -688,25 +752,22 @@ private struct TopBar: View {
                     Text(statusText)
                 }
             }
-            Chip {
-                TimelineView(.everyMinute) { context in
-                    Text(context.date, format: .dateTime.hour().minute())
-                }
-            }
-            if battery >= 0 {
+            Button {
+                Haptics.light()
+                quick()
+            } label: {
                 Chip {
-                    Image(systemName: batterySymbol)
-                    Text("\(Int((battery * 100).rounded()))%")
+                    TimelineView(.everyMinute) { context in
+                        Text(context.date, format: .dateTime.hour().minute())
+                    }
+                    if battery >= 0 {
+                        Image(systemName: batterySymbol)
+                        Text("\(Int((battery * 100).rounded()))%")
+                    }
                 }
             }
-            Button(action: menu) {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Palette.primary)
-                    .frame(width: 32, height: 28)
-                    .background(.ultraThinMaterial, in: Capsule())
-            }
-            .accessibilityLabel("Menu")
+            .buttonStyle(.plain)
+            .accessibilityLabel("Quick settings")
         }
         .padding(.leading, insets.leading + 24)
         .padding(.trailing, insets.trailing + 24)
@@ -814,92 +875,14 @@ struct Chip<Content: View>: View {
     }
 }
 
-struct MenuPanel: View {
-    enum Item: CaseIterable {
-        case library, search, account, diagnostics, logs, quit
-
-        var title: String {
-            switch self {
-            case .library: return "Library"
-            case .search: return "Search"
-            case .account: return "Steam Account"
-            case .diagnostics: return "Diagnostics"
-            case .logs: return "Logs"
-            case .quit: return "Quit MetalDeck"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .library: return "square.grid.2x2"
-            case .search: return "magnifyingglass"
-            case .account: return "person.crop.circle"
-            case .diagnostics: return "stethoscope"
-            case .logs: return "text.alignleft"
-            case .quit: return "power"
-            }
-        }
-    }
-
-    let items: [Item]
-    let focus: Int?
-    let insets: EdgeInsets
-    let close: () -> Void
-    let choose: (Item) -> Void
-
-    var body: some View {
-        ZStack(alignment: .trailing) {
-            Color.black.opacity(0.35)
-                .onTapGesture(perform: close)
-                .transition(.opacity)
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.element) { index, item in
-                    Button { choose(item) } label: {
-                        HStack(spacing: 14) {
-                            Image(systemName: item.symbol)
-                                .frame(width: 24)
-                                .foregroundStyle(item == .quit ? Palette.problem : Palette.accent)
-                            Text(item.title)
-                                .foregroundStyle(Palette.primary)
-                            Spacer()
-                        }
-                        .font(.system(size: 15, weight: .semibold))
-                        .padding(.horizontal, 16)
-                        .frame(height: 48)
-                        .background {
-                            if focus == index {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Palette.accent.opacity(0.28))
-                                    .overlay(alignment: .leading) {
-                                        Capsule().fill(Palette.accent).frame(width: 3, height: 22).padding(.leading, 4)
-                                    }
-                            }
-                        }
-                        .contentShape(Rectangle())
-                        .animation(.easeOut(duration: 0.15), value: focus)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Spacer()
-            }
-            .padding(.top, insets.top + 56)
-            .padding(.horizontal, 8)
-            .padding(.trailing, insets.trailing)
-            .frame(width: 300 + insets.trailing)
-            .frame(maxHeight: .infinity)
-            .background(.ultraThinMaterial)
-            .transition(.move(edge: .trailing))
-        }
-    }
-}
-
 private struct NoticeBanner: View {
-    let text: String
+    let notice: Notice
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.problem)
-            Text(text).foregroundStyle(Palette.primary)
+            Image(systemName: notice.kind == .done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .foregroundStyle(notice.kind == .done ? Palette.ready : Palette.problem)
+            Text(notice.text).foregroundStyle(Palette.primary)
         }
         .font(.system(size: 13, weight: .medium))
         .padding(.horizontal, 16)
@@ -915,7 +898,7 @@ private struct QuittingView: View {
             Palette.background
             VStack(spacing: 14) {
                 ProgressView().tint(Palette.primary)
-                Text("Closing Steam…")
+                Text("Closing MetalDeck…")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Palette.secondary)
             }
@@ -929,11 +912,8 @@ private struct SignInPanel: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text("M")
-                .font(.system(size: 22, weight: .black))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Palette.accent, in: Circle())
+            BrandMark(color: Palette.primary)
+                .frame(width: 52)
             Text("Sign in to Steam")
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundStyle(Palette.primary)

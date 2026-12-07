@@ -34,6 +34,21 @@ func formatSize(bytes: Int64) -> String {
     return "\(Int((value / 1e9).rounded())) GB"
 }
 
+// A partial install with no download running is paused. MetalDeck's manifest keeps the count it started with (none
+// downloaded), so only a count past zero says how far it got.
+func installStatus(_ game: Game, download: StoreDownload?) -> String {
+    if let download {
+        return download.total > 0 ? "Downloading \(Int(min(download.done, download.total) * 100 / download.total))%"
+            : "Preparing download"
+    }
+    switch game.install {
+    case .installed: return game.canRunHere ? "Installed" : "Needs Windows support"
+    case .downloading(let done, let total):
+        return done > 0 && total > 0 ? "Paused at \(Int(min(done, total) * 100 / total))%" : "Paused"
+    case .notInstalled: return game.canRunHere ? "Not installed" : "Needs Windows support"
+    }
+}
+
 enum Direction {
     case up, down, left, right
 }
@@ -178,45 +193,281 @@ enum ScreenContent {
     case none, test, game
 }
 
+// The home's screens under a game's page and the menus.
+enum HomeSection: Equatable {
+    case home, library, downloads, settings
+}
+
 struct InputContext {
     var screen = ScreenContent.none
+    var bootShown = false
+    // The menus drawn over the game, or fading out over it.
     var overlayOpen = false
     var modalOpen = false
+    var powerOpen = false
+    var quickOpen = false
     var menuOpen = false
     var pageOpen = false
-    var libraryOpen = false
+    var section = HomeSection.home
     var keyboardOpen = false
     var signInShown = false
+    var quitting = false
 }
 
 enum InputTarget: Equatable {
-    case guest, overlay, modal, menu, page, keyboard, library, signIn, home
+    case guest, ignore, boot, modal, power, quick, menu, page, keyboard, library, downloads, settings, signIn, home
 }
 
-// Where the controller's moves and presses go.
+// Where the controller's moves and presses go. Over a game, the menus drawn over it, and nothing while they fade out;
+// the startup takes every press, so none reaches the home under it. Once MetalDeck is quitting, nothing takes them.
 func inputTarget(_ context: InputContext) -> InputTarget {
-    if context.screen != .none { return context.overlayOpen ? .overlay : .guest }
+    if context.quitting { return .ignore }
+    if context.screen != .none {
+        guard context.screen == .game, context.overlayOpen else { return .guest }
+        if context.powerOpen { return .power }
+        if context.quickOpen { return .quick }
+        return context.menuOpen ? .menu : .ignore
+    }
+    if context.bootShown { return .boot }
     if context.modalOpen { return .modal }
+    if context.powerOpen { return .power }
+    if context.quickOpen { return .quick }
     if context.menuOpen { return .menu }
     if context.pageOpen { return .page }
-    if context.libraryOpen { return context.keyboardOpen ? .keyboard : .library }
-    if context.signInShown { return .signIn }
-    return .home
+    switch context.section {
+    case .library: return context.keyboardOpen ? .keyboard : .library
+    case .downloads: return .downloads
+    case .settings: return .settings
+    case .home: return context.signInShown ? .signIn : .home
+    }
+}
+
+enum GuideGesture: Equatable {
+    case short, long
 }
 
 enum GuideAction: Equatable {
-    case none, openOverlay, closeOverlay, openMenu, closeMenu
+    case none, skipBoot, openMenu, closeMenu, openQuick, closeQuick
 }
 
-// PS: over a game, its menu; on the home, the menu panel. A test session keeps it: its own menu stops it.
-func guideAction(_ context: InputContext) -> GuideAction {
+// PS opens and closes the side menu, held it opens and closes quick access, the same over a game and on the home; one
+// switches to the other. A test session keeps PS: its own menu stops it. Over a game only the menus drawn over it
+// count, not one left open on the home as the game came in front.
+func guideAction(_ context: InputContext, _ gesture: GuideGesture) -> GuideAction {
+    if context.quitting { return .none }
+    var menuOpen = context.menuOpen, quickOpen = context.quickOpen
     switch context.screen {
-    case .game: return context.overlayOpen ? .closeOverlay : .openOverlay
     case .test: return .none
+    case .game:
+        if !context.overlayOpen {
+            menuOpen = false
+            quickOpen = false
+        }
     case .none:
+        if context.bootShown { return .skipBoot }
         if context.modalOpen { return .none }
-        return context.menuOpen ? .closeMenu : .openMenu
     }
+    switch gesture {
+    case .short: return menuOpen && !quickOpen ? .closeMenu : .openMenu
+    case .long: return quickOpen ? .closeQuick : .openQuick
+    }
+}
+
+// The PS button: let go sooner than holdTime, a short press, when it is let go; held that long, a long press, at once.
+struct GuidePress {
+    let holdTime: TimeInterval
+    private var downAt: TimeInterval?
+    private var fired = false
+
+    init(holdTime: TimeInterval = 0.45) {
+        self.holdTime = holdTime
+    }
+
+    var held: Bool { downAt != nil }
+
+    mutating func press(at time: TimeInterval) {
+        downAt = time
+        fired = false
+    }
+
+    mutating func check(at time: TimeInterval) -> GuideGesture? {
+        guard let downAt, !fired, time - downAt >= holdTime else { return nil }
+        fired = true
+        return .long
+    }
+
+    mutating func release(at time: TimeInterval) -> GuideGesture? {
+        guard let downAt else { return nil }
+        defer { cancel() }
+        if fired { return nil }
+        return time - downAt >= holdTime ? .long : .short
+    }
+
+    // The controller went, or the app left the screen: its release will never come.
+    mutating func cancel() {
+        downAt = nil
+        fired = false
+    }
+}
+
+enum SideMenuItem: Equatable {
+    case resume, quickSettings, closeGame, home, library, downloads, settings, power
+}
+
+// Over a game, only what is drawn over it: the game stays in front while it runs.
+func sideMenuItems(inGame: Bool) -> [SideMenuItem] {
+    inGame ? [.resume, .quickSettings, .closeGame, .power] : [.home, .library, .downloads, .settings, .power]
+}
+
+func sideMenuItem(for section: HomeSection) -> SideMenuItem {
+    switch section {
+    case .home: return .home
+    case .library: return .library
+    case .downloads: return .downloads
+    case .settings: return .settings
+    }
+}
+
+enum PowerItem: Equatable {
+    case restartRuntime, quit, cancel
+}
+
+// Restarting the runtime would end a game or a check, so it is offered only on the home with nothing running.
+func powerItems(inGame: Bool, idle: Bool) -> [PowerItem] {
+    (!inGame && idle ? [.restartRuntime] : []) + [.quit, .cancel]
+}
+
+// Power's highlight stays on its choice while the choices change under it. A choice that goes leaves it on Cancel,
+// never on the choice that took its row.
+func powerFocus(_ focus: PowerItem, in items: [PowerItem]) -> PowerItem {
+    items.contains(focus) ? focus : .cancel
+}
+
+func movePowerFocus(_ focus: PowerItem, by step: Int, in items: [PowerItem]) -> PowerItem {
+    let shown = powerFocus(focus, in: items)
+    guard let index = items.firstIndex(of: shown) else { return shown }
+    return items[min(max(index + step, 0), items.count - 1)]
+}
+
+// The controller's place in a list whose rows come and go (downloads): it stays on its item, or when that goes, on
+// the one now at its place.
+struct ItemFocus<ID: Equatable>: Equatable {
+    private(set) var id: ID?
+    private var index = 0
+
+    init() {}
+
+    mutating func update(_ ids: [ID]) {
+        if let id, let found = ids.firstIndex(of: id) {
+            index = found
+            return
+        }
+        guard !ids.isEmpty else {
+            id = nil
+            index = 0
+            return
+        }
+        index = min(index, ids.count - 1)
+        id = ids[index]
+    }
+
+    mutating func move(by step: Int, in ids: [ID]) -> Bool {
+        update(ids)
+        let next = min(max(index + step, 0), ids.count - 1)
+        guard !ids.isEmpty, next != index else { return false }
+        index = next
+        id = ids[next]
+        return true
+    }
+}
+
+// A choice step places away, past the ones that can't be taken now, stopping at the ends; where it is when none can.
+func stepChoice(_ index: Int, by step: Int, enabled: [Bool]) -> Int {
+    guard step != 0 else { return index }
+    var next = index + step.signum()
+    var moved = 0
+    var found = index
+    while enabled.indices.contains(next) {
+        if enabled[next] {
+            found = next
+            moved += 1
+            if moved == abs(step) { break }
+        }
+        next += step.signum()
+    }
+    return found
+}
+
+// A level from 0 to 1, in tenths.
+func stepLevel(_ value: Double, by step: Int) -> Double {
+    min(max(((value * 10).rounded() + Double(step)) / 10, 0), 1)
+}
+
+// The frame limits offered on a screen that shows up to `fastest` frames a second: 0 for all of them, then ProMotion's
+// own rates below it (asked for 90, iOS gave 80).
+func frameLimits(fastest: Int) -> [Int] {
+    [0] + [80, 60, 30].filter { $0 < fastest }
+}
+
+// The engine counts a limit below 24 or at the screen's rate and above as none (PinguinShownRate).
+func frameLimitIndex(_ stored: Int, in limits: [Int], fastest: Int) -> Int {
+    guard stored >= 24, stored < fastest else { return 0 }
+    return limits.firstIndex(of: stored) ?? 0
+}
+
+// A download's speed, from its progress over the last `window` seconds of a phase that moves bytes. A new phase or a
+// count that goes back starts over; with no news for a while, the bytes are spread over the time without news too.
+struct DownloadMeter {
+    let window: TimeInterval
+    private var samples: [(time: TimeInterval, done: Int64)] = []
+    private var phase = ""
+    private static let moving: Set<String> = ["downloading", "shared"]
+
+    init(window: TimeInterval = 5) {
+        self.window = window
+    }
+
+    mutating func add(done: Int64, phase: String, at time: TimeInterval) {
+        if phase != self.phase || done < samples.last?.done ?? 0 {
+            samples.removeAll()
+            self.phase = phase
+        }
+        samples.append((time, done))
+        while let first = samples.first, samples.count > 2, time - first.time > window { samples.removeFirst() }
+    }
+
+    func bytesPerSecond(at now: TimeInterval) -> Double? {
+        guard Self.moving.contains(phase), let first = samples.first, let last = samples.last,
+              last.time - first.time >= 1.5 else { return nil }
+        let end = now - last.time > 3 ? now : last.time
+        return Double(last.done - first.done) / (end - first.time)
+    }
+}
+
+func remainingSeconds(done: Int64, total: Int64, bytesPerSecond: Double?) -> TimeInterval? {
+    guard let rate = bytesPerSecond, rate > 0, total > done else { return nil }
+    return Double(total - done) / rate
+}
+
+func formatRate(bytesPerSecond: Double) -> String {
+    if bytesPerSecond < 1e6 { return "\(Int((bytesPerSecond / 1e3).rounded())) KB/s" }
+    if bytesPerSecond < 100e6 { return String(format: "%.1f MB/s", bytesPerSecond / 1e6) }
+    return "\(Int((bytesPerSecond / 1e6).rounded())) MB/s"
+}
+
+func formatRemaining(seconds: TimeInterval) -> String {
+    if seconds < 60 { return "Less than a minute left" }
+    if seconds < 3600 { return "About \(Int((seconds / 60).rounded())) min left" }
+    let hours = Int(seconds) / 3600, rest = (Int(seconds) % 3600) / 60
+    return rest == 0 ? "About \(hours) h left" : "About \(hours) h \(rest) min left"
+}
+
+// Several downloads as one: the bytes done of all the bytes to get, nil while one total is unknown.
+func combinedFraction(_ parts: [(done: Int64, total: Int64)]) -> Double? {
+    guard !parts.isEmpty, parts.allSatisfy({ $0.total > 0 }) else { return nil }
+    let total = parts.reduce(Int64(0)) { $0 + $1.total }
+    let done = parts.reduce(Int64(0)) { $0 + min(max($1.done, 0), $1.total) }
+    return Double(done) / Double(total)
 }
 
 enum StoreState: Equatable {
@@ -234,6 +485,26 @@ enum StoreState: Equatable {
         if case .signedIn(let name) = self { return name }
         return nil
     }
+
+    var accountLine: String {
+        switch self {
+        case .connecting: return "Connecting…"
+        case .signedIn(let name): return name
+        case .notSignedIn: return "Not signed in"
+        case .error: return "Offline"
+        }
+    }
+}
+
+// A saved login Steam refused, or one that no longer decrypts: only signing in again helps. The EResults are Steam's
+// InvalidPassword, AccessDenied, AccountNotFound, Revoked, Expired and AccountLogonDenied.
+func savedLoginRefused(_ error: String) -> Bool {
+    if error == "decrypt_failed" { return true }
+    let prefix = "logon_failed: eresult="
+    guard error.hasPrefix(prefix), let eresult = Int(error.dropFirst(prefix.count).prefix(while: \.isNumber)) else {
+        return false
+    }
+    return [5, 15, 18, 26, 27, 63].contains(eresult)
 }
 
 enum EngineState: Equatable {
@@ -267,4 +538,76 @@ struct EngineWatch {
         }
         return next == state ? nil : next
     }
+}
+
+struct DownloadEntry: Identifiable {
+    enum Status {
+        case active(StoreDownload)
+        case paused(done: Int64, total: Int64)
+        case installed
+    }
+
+    let game: Game
+    let status: Status
+    var id: UInt32 { game.id }
+
+    // How far it got, nil while unknown: before Steam gives the size (the size until then is a guess), or for a partial
+    // install whose manifest kept no count.
+    var progress: (done: Int64, total: Int64)? {
+        switch status {
+        case .active(let download):
+            return download.total > 0 && download.phase != "preparing" ? (download.done, download.total) : nil
+        case .paused(let done, let total):
+            return done > 0 && total > 0 ? (done, total) : nil
+        case .installed:
+            return nil
+        }
+    }
+}
+
+// Downloads in flight in the order they started, then partial ones on disk, then the games installed since MetalDeck
+// opened. A game just installed counts as installed even before the library has read it again; an uninstall takes it
+// out of `completed`.
+func downloadEntries(games: [UInt32: Game], downloads: [UInt32: StoreDownload], order: [UInt32],
+                     completed: [UInt32]) -> [DownloadEntry] {
+    var seen = Set<UInt32>()
+    var entries: [DownloadEntry] = []
+    let started = order + downloads.keys.sorted().filter { !order.contains($0) }
+    for appid in started {
+        guard let download = downloads[appid], let game = games[appid], seen.insert(appid).inserted
+        else { continue }
+        entries.append(DownloadEntry(game: game, status: .active(download)))
+    }
+    let finished = Set(completed)
+    let paused = games.values.compactMap { game -> DownloadEntry? in
+        guard !seen.contains(game.id), !finished.contains(game.id),
+              case .downloading(let done, let total) = game.install else { return nil }
+        return DownloadEntry(game: game, status: .paused(done: done, total: total))
+    }
+    entries += paused.sorted { $0.game.name.localizedStandardCompare($1.game.name) == .orderedAscending }
+    seen.formUnion(paused.map(\.id))
+    for appid in completed where !seen.contains(appid) {
+        guard let game = games[appid] else { continue }
+        seen.insert(appid)
+        entries.append(DownloadEntry(game: game, status: .installed))
+    }
+    return entries
+}
+
+struct DownloadSummary: Equatable {
+    let count: Int
+    let name: String?
+    let fraction: Double?
+    let paused: Bool
+}
+
+// The top bar's and the side menu's line: the downloads in flight as one, or else the partial ones.
+func downloadSummary(_ entries: [DownloadEntry]) -> DownloadSummary? {
+    let active = entries.filter { if case .active = $0.status { return true } else { return false } }
+    let paused = entries.filter { if case .paused = $0.status { return true } else { return false } }
+    let shown = active.isEmpty ? paused : active
+    guard !shown.isEmpty else { return nil }
+    return DownloadSummary(count: shown.count, name: shown.count == 1 ? shown[0].game.name : nil,
+                           fraction: combinedFraction(shown.map { $0.progress ?? (done: 0, total: 0) }),
+                           paused: active.isEmpty)
 }

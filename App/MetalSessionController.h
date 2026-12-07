@@ -36,6 +36,30 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(nonatomic) BOOL screenShown;
 @property(nonatomic, readonly) BOOL running;
 
+// The session menu's settings, for the home's quick access. Each is saved, applied to the screen at once where the
+// screen can take it, and shown in the session menu, so the two never disagree.
+@property(nonatomic) BOOL hudShown;
+@property(nonatomic) NSInteger upscaler;
+// The frames a second shown, 0 for the screen's highest: at once while frames are made, else from the next game.
+@property(nonatomic) NSInteger frameLimit;
+@property(nonatomic) BOOL frameGeneration;  // from the next game
+// While frames are made: the preset shown (a GenerationMode) and the multiplier, 2 to 4 or 0 for auto.
+@property(nonatomic) NSInteger generationMode;
+@property(nonatomic) NSInteger multiplier;
+@property(nonatomic) BOOL lowInputLag;  // from the next game
+@property(nonatomic) BOOL shortScreenQueue;
+@property(nonatomic, readonly) BOOL generating;
+@property(nonatomic, readonly) NSInteger autoFactor;  // auto's multiplier now, while frames are made
+@property(nonatomic, readonly) NSInteger fastestRate;
+@property(class, nonatomic, readonly) NSArray<NSString *> *upscalerNames;
+@property(class, nonatomic, readonly) NSArray<NSString *> *upscalerNotes;
+@property(class, nonatomic, readonly) NSArray<NSString *> *generationNames;
+// After a setting changes, and when frames start or stop being made.
+@property(nonatomic, copy, nullable) void (^settingsChanged)(void);
+// x3 and x4 make the game draw fewer than 10 frames a second at a low limit: the engine takes them as less.
+- (BOOL)multiplierFits:(NSInteger)multiplier;
+- (void)toggleKeyboard;
+
 // A test session, started at once; the caller shows the screen. endHandler runs once it has stopped.
 - (void)startTestSession:(MetalSessionKind)kind;
 - (void)stop;

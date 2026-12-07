@@ -5,12 +5,6 @@ struct StoreAccount: Equatable, Sendable {
     let steamId: String
 }
 
-struct StoreDownload: Equatable, Sendable {
-    var done: Int64
-    var total: Int64
-    var phase: String
-}
-
 struct StoreAuthConfirmation: Equatable, Sendable {
     let type: UInt32
     let message: String

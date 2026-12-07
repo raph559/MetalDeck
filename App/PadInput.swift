@@ -1,6 +1,7 @@
 import GameController
 import QuartzCore
 import SwiftUI
+import UIKit
 
 enum PadButton: Hashable {
     case a, b, x, y, leftShoulder, rightShoulder, menu, guide
@@ -14,6 +15,7 @@ final class PadInput: ObservableObject {
     @Published private(set) var glyphs: [PadButton: String] = [:]
     var onDirection: ((Direction) -> Void)?
     var onButton: ((PadButton) -> Void)?
+    var onGuide: ((GuideGesture) -> Void)?
     // Once no button is held any more.
     var onRelease: (() -> Void)?
 
@@ -21,6 +23,8 @@ final class PadInput: ObservableObject {
     private var held: Direction?
     private var pressed: Set<PadButton> = []
     private var repeating: Task<Void, Never>?
+    private var guide = GuidePress()
+    private var guideHeld: Task<Void, Never>?
 
     var buttonsHeld: Bool { !pressed.isEmpty }
 
@@ -36,7 +40,7 @@ final class PadInput: ObservableObject {
             self.changed(pad)
         }
         pinguin_gamepad_set_guide_handler { [weak self] down in
-            if down { self?.onButton?(.guide) }
+            self?.guideChanged(down)
         }
         let center = NotificationCenter.default
         for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect] {
@@ -44,17 +48,47 @@ final class PadInput: ObservableObject {
                 Task { @MainActor in self?.refresh() }
             }
         }
+        // iOS takes the controller away with the app: a held PS is never let go.
+        center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.cancelGuide() }
+        }
         refresh()
     }
 
     private func refresh() {
         let pad = GCController.controllers().lazy.compactMap(\.extendedGamepad).first
         connected = pad != nil
+        if pad == nil { cancelGuide() }
         var symbols: [PadButton: String] = [:]
         if let pad {
             for (button, input) in buttons(pad) { symbols[button] = input.sfSymbolsName }
+            symbols[.guide] = pad.buttonHome?.sfSymbolsName
         }
         glyphs = symbols
+    }
+
+    // PS: a short press when it is let go, a long one as soon as it has been held long enough.
+    private func guideChanged(_ down: Bool) {
+        let now = CACurrentMediaTime()
+        guideHeld?.cancel()
+        guideHeld = nil
+        if down {
+            guide.press(at: now)
+            let wait = UInt64((guide.holdTime + 0.01) * 1e9)
+            guideHeld = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: wait)
+                guard !Task.isCancelled, let self, let gesture = self.guide.check(at: CACurrentMediaTime()) else { return }
+                self.onGuide?(gesture)
+            }
+        } else if let gesture = guide.release(at: now) {
+            onGuide?(gesture)
+        }
+    }
+
+    func cancelGuide() {
+        guideHeld?.cancel()
+        guideHeld = nil
+        guide.cancel()
     }
 
     private func changed(_ pad: GCExtendedGamepad) {
@@ -97,10 +131,10 @@ final class PadInput: ObservableObject {
     }
 }
 
-// Sends the controller to whatever is in front: the home, a game page, the menu panel, the in-game menu, or the
-// guest itself while a game or Steam's window is shown.
+// Sends the controller to whatever is in front: the startup, the home's screens, a game page, the side menu, quick
+// access and Power, or the guest itself while a game is shown. Touch asks it for the same things (HomeActions).
 @MainActor
-final class InputRouter {
+final class InputRouter: HomeActions {
     let pad: PadInput
     let state: HomeState
     let service: SteamService
@@ -116,11 +150,10 @@ final class InputRouter {
         self.root = root
         pad.onDirection = { [weak self] direction in self?.move(direction) }
         pad.onButton = { [weak self] button in self?.press(button) }
+        pad.onGuide = { [weak self] gesture in self?.guide(gesture) }
         pad.onRelease = { [weak self] in self?.updateGuestInput() }
-        root.onScreenChange = { [weak self] in self?.updateGuestInput() }
-        state.resumeGame = { [weak self] in self?.resume() }
-        state.closeGame = { [weak self] in self?.closeGame() }
-        state.primary = { [weak self] game in self?.primary(game) }
+        root.onScreenChange = { [weak self] in self?.screenChanged() }
+        state.actions = self
         updateGuestInput()
     }
 
@@ -132,10 +165,30 @@ final class InputRouter {
         }
     }
 
+    private var inGame: Bool { screen == .game }
+
     private var context: InputContext {
-        InputContext(screen: screen, overlayOpen: state.overlay != nil, modalOpen: state.modalOpen,
-                     menuOpen: state.menuOpen, pageOpen: state.page != nil, libraryOpen: state.libraryOpen,
-                     keyboardOpen: state.keyboardOpen, signInShown: state.showsSignIn(service))
+        InputContext(screen: screen, bootShown: state.booting || state.bootFading, overlayOpen: state.overlay != nil,
+                     modalOpen: state.modalOpen, powerOpen: state.powerOpen, quickOpen: state.quickOpen,
+                     menuOpen: state.menuOpen, pageOpen: state.page != nil, section: state.section,
+                     keyboardOpen: state.keyboardOpen, signInShown: state.showsSignIn(service),
+                     quitting: state.quitting)
+    }
+
+    private var menuItems: [SideMenuItem] { sideMenuItems(inGame: inGame) }
+    private var power: [PowerItem] { currentPowerItems(state: state, service: service, inGame: inGame) }
+    private var quickItems: [SettingItem] { state.settings.quickItems(inGame: inGame) { [weak self] in self?.showKeyboard() } }
+    private var settingsItems: [SettingItem] { settingsGroups(state: state, service: service).flatMap(\.items) }
+    private var downloadIDs: [UInt32] { downloadEntries(library: state.library, service: service).map(\.id) }
+
+    // A game or a test coming in front takes the place of the home's menus.
+    private func screenChanged() {
+        if screen != .none && state.overlay == nil {
+            state.menuOpen = false
+            state.quickOpen = false
+            state.powerOpen = false
+        }
+        updateGuestInput()
     }
 
     func updateGuestInput() {
@@ -148,20 +201,37 @@ final class InputRouter {
     }
 
     private func move(_ direction: Direction) {
+        let vertical = direction == .up || direction == .down
+        let step = direction == .up || direction == .left ? -1 : 1
         switch inputTarget(context) {
-        case .overlay:
-            if direction == .up || direction == .left { moveFocus(&state.overlayFocus, by: -1, count: 2) }
-            if direction == .down || direction == .right { moveFocus(&state.overlayFocus, by: 1, count: 2) }
         case .menu:
-            if direction == .up { moveFocus(&state.menuFocus, by: -1, count: state.menuItems.count) }
-            if direction == .down { moveFocus(&state.menuFocus, by: 1, count: state.menuItems.count) }
+            if vertical { moveFocus(&state.menuFocus, by: step, count: menuItems.count) }
+        case .power:
+            guard vertical else { break }
+            let next = movePowerFocus(state.powerFocus, by: step, in: power)
+            if next != powerFocus(state.powerFocus, in: power) { Haptics.light() }
+            state.powerFocus = next
+        case .quick:
+            let items = quickItems
+            if vertical {
+                moveFocus(&state.quickFocus, by: step, count: items.count)
+            } else if items.indices.contains(state.quickFocus), items[state.quickFocus].step(by: step) {
+                Haptics.light()
+            }
+        case .settings:
+            let items = settingsItems
+            if vertical {
+                moveFocus(&state.settingsFocus, by: step, count: items.count)
+            } else if items.indices.contains(state.settingsFocus), items[state.settingsFocus].step(by: step) {
+                Haptics.light()
+            }
+        case .downloads:
+            if vertical && state.downloadsFocus.move(by: step, in: downloadIDs) { Haptics.light() }
         case .home:
             if state.focus.move(direction) { Haptics.light() }
         case .page:
             if let shot = state.viewer {
-                if direction == .left || direction == .right {
-                    state.showShot(shot + (direction == .left ? -1 : 1))
-                }
+                if !vertical { state.showShot(shot + step) }
             } else if state.pageFocus.move(direction) {
                 Haptics.light()
             }
@@ -174,41 +244,51 @@ final class InputRouter {
                 state.keyboardOpen = false
                 pad.blockDirection()
             }
-        case .guest, .modal, .signIn:
+        case .guest, .ignore, .boot, .modal, .signIn:
             break
         }
     }
 
+    // A focus that may point past a list that got shorter (a row that went) comes back onto it first.
     private func moveFocus(_ index: inout Int, by step: Int, count: Int) {
-        let next = min(max(index + step, 0), count - 1)
-        guard next != index else { return }
+        guard count > 0 else { return }
+        let from = min(max(index, 0), count - 1)
+        let next = min(max(from + step, 0), count - 1)
         index = next
-        Haptics.light()
+        if next != from { Haptics.light() }
     }
 
     private func press(_ button: PadButton) {
-        if button == .guide {
-            guide()
-            return
-        }
         switch inputTarget(context) {
-        case .guest:
+        case .guest, .ignore:
             break
-        case .overlay:
+        case .boot:
+            state.endBoot()
+        case .modal:
+            if button == .b { state.cover = nil }
+        case .power:
             switch button {
-            case .a: state.overlayFocus == 0 ? resume() : closeGame()
-            case .b: resume()
+            case .a: choose(powerFocus(state.powerFocus, in: power))
+            case .b: choose(.cancel)
             default: break
             }
-        case .modal:
-            if button == .b {
-                state.cover = nil
-                state.confirmQuit = false
+        case .quick:
+            switch button {
+            case .a:
+                let items = quickItems
+                if items.indices.contains(state.quickFocus) {
+                    Haptics.light()
+                    items[state.quickFocus].activate()
+                }
+            case .b, .menu: closeQuick()
+            default: break
             }
         case .menu:
             switch button {
-            case .a: state.choose?(state.menuItems[state.menuFocus])
-            case .b, .menu: state.menuOpen = false
+            case .a:
+                let items = menuItems
+                if items.indices.contains(state.menuFocus) { choose(items[state.menuFocus]) }
+            case .b, .menu: closeMenu()
             default: break
             }
         case .page:
@@ -259,6 +339,35 @@ final class InputRouter {
             case .menu: openMenu()
             default: break
             }
+        case .downloads:
+            switch button {
+            case .a:
+                if let id = focusedDownload() {
+                    Haptics.light()
+                    state.page = id
+                }
+            case .x:
+                if let id = focusedDownload() { downloadAction(id) }
+            case .b:
+                Haptics.light()
+                state.show(.home)
+            case .menu: openMenu()
+            default: break
+            }
+        case .settings:
+            switch button {
+            case .a:
+                let items = settingsItems
+                if items.indices.contains(state.settingsFocus) {
+                    Haptics.light()
+                    items[state.settingsFocus].activate()
+                }
+            case .b:
+                Haptics.light()
+                state.show(.home)
+            case .menu: openMenu()
+            default: break
+            }
         case .signIn:
             switch button {
             case .a:
@@ -286,9 +395,140 @@ final class InputRouter {
         }
     }
 
+    private func focusedDownload() -> UInt32? {
+        let ids = downloadIDs
+        state.downloadsFocus.update(ids)
+        return state.downloadsFocus.id
+    }
+
     private func switchTab(_ button: PadButton) {
         Haptics.light()
         state.switchTab(button == .leftShoulder ? state.libraryTab.previous : state.libraryTab.next)
+    }
+
+    // Directions and PS held through the startup stay with it: the home takes the next ones.
+    func startupEnded() {
+        pad.blockDirection()
+        pad.cancelGuide()
+        updateGuestInput()
+    }
+
+    private func guide(_ gesture: GuideGesture) {
+        switch guideAction(context, gesture) {
+        case .skipBoot: state.endBoot()
+        case .openMenu: openMenu()
+        case .closeMenu: closeMenu()
+        case .openQuick: openQuick()
+        case .closeQuick: closeQuick()
+        case .none: break
+        }
+    }
+
+    // Over a game the menus come in over it, blurred; the game keeps running under them.
+    private func showOverlay() -> Bool {
+        guard inGame else { return true }
+        if state.overlay != nil { return !overlayClosing }
+        guard let playing = service.playing else { return false }
+        state.overlay = playing
+        pad.blockDirection()
+        root?.showHomeOverScreen(true)
+        updateGuestInput()
+        return true
+    }
+
+    // The menus fade out over the game before they go, so the home never shows through.
+    private func hideOverlay() {
+        guard state.overlay != nil, !overlayClosing else { return }
+        overlayClosing = true
+        root?.showHomeOverScreen(false) { [weak self] in
+            guard let self else { return }
+            self.overlayClosing = false
+            self.state.overlay = nil
+            self.updateGuestInput()
+        }
+        updateGuestInput()
+    }
+
+    func openMenu() {
+        guard showOverlay() else { return }
+        Haptics.light()
+        state.quickOpen = false
+        state.powerOpen = false
+        state.menuFocus = inGame ? 0 : menuItems.firstIndex(of: sideMenuItem(for: state.section)) ?? 0
+        state.menuOpen = true
+    }
+
+    private func closeMenu() {
+        Haptics.light()
+        state.menuOpen = false
+        state.powerOpen = false
+        if inGame && !state.quickOpen { hideOverlay() }
+    }
+
+    func openQuick() {
+        guard showOverlay() else { return }
+        Haptics.light()
+        state.menuOpen = false
+        state.powerOpen = false
+        state.quickFocus = 0
+        state.quickOpen = true
+    }
+
+    private func closeQuick() {
+        Haptics.light()
+        state.quickOpen = false
+        if inGame && !state.menuOpen { hideOverlay() }
+    }
+
+    func dismissMenus() {
+        if state.powerOpen {
+            choose(.cancel)
+            return
+        }
+        state.menuOpen = false
+        state.quickOpen = false
+        if inGame { hideOverlay() }
+    }
+
+    func choose(_ item: SideMenuItem) {
+        switch item {
+        case .resume:
+            closeMenu()
+        case .quickSettings:
+            openQuick()
+        case .closeGame:
+            Haptics.medium()
+            closeGame()
+        case .home, .library, .downloads, .settings:
+            Haptics.light()
+            state.menuOpen = false
+            let section: HomeSection = item == .library ? .library : item == .downloads ? .downloads
+                : item == .settings ? .settings : .home
+            state.show(section)
+        case .power:
+            Haptics.light()
+            state.powerFocus = power.first ?? .cancel
+            state.powerOpen = true
+        }
+    }
+
+    func choose(_ item: PowerItem) {
+        switch item {
+        case .restartRuntime:
+            Haptics.medium()
+            state.powerOpen = false
+            state.menuOpen = false
+            service.restartEngine()
+        case .quit:
+            Haptics.medium()
+            state.powerOpen = false
+            state.quitting = true
+            updateGuestInput()
+            service.quitApp()
+        case .cancel:
+            Haptics.light()
+            state.powerOpen = false
+        }
     }
 
     func primary(_ game: Game) {
@@ -305,50 +545,31 @@ final class InputRouter {
         }
     }
 
-    private func openMenu() {
-        Haptics.light()
-        state.menuFocus = 0
-        state.menuOpen = true
-    }
-
-    private func guide() {
-        switch guideAction(context) {
-        case .openOverlay:
-            guard let playing = service.playing, !overlayClosing else { return }
-            Haptics.light()
-            state.overlayFocus = 0
-            state.overlay = playing
-            pad.blockDirection()
-            root?.showHomeOverScreen(true)
-        case .closeOverlay:
-            resume()
-        case .openMenu:
-            openMenu()
-        case .closeMenu:
-            state.menuOpen = false
-        case .none:
-            break
-        }
-        updateGuestInput()
-    }
-
-    // The menu fades out over the game before it goes, so the library never shows through.
-    private func hideOverlay() {
-        guard state.overlay != nil, !overlayClosing else { return }
-        overlayClosing = true
-        root?.showHomeOverScreen(false) { [weak self] in
-            guard let self else { return }
-            self.overlayClosing = false
-            self.state.overlay = nil
-            self.updateGuestInput()
+    // X on a download: cancel it, resume it, or play the game it installed from its page.
+    func downloadAction(_ appid: UInt32) {
+        guard let entry = downloadEntries(library: state.library, service: service).first(where: { $0.id == appid }),
+              entry.canAct(service) else { return }
+        switch entry.status {
+        case .active:
+            Haptics.medium()
+            service.cancelInstall(appid)
+        case .paused:
+            primary(entry.game)
+        case .installed:
+            state.page = appid
+            primary(entry.game)
         }
     }
 
-    func resume() {
-        hideOverlay()
+    func showKeyboard() {
+        MetalSessionController.shared.toggleKeyboard()
+        dismissMenus()
     }
 
     func closeGame() {
+        state.menuOpen = false
+        state.quickOpen = false
+        state.powerOpen = false
         hideOverlay()
         service.closeGame()
     }
