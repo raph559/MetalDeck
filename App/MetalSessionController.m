@@ -226,7 +226,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         // The Deck interface keeps the Deck's 800 lines, widened to the whole display; the desktop one is 600 high.
         engine.steamDeckInterface = kind == MetalSessionSteamDeck || kind == MetalSessionSteamDeckCPU;
         engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
-        engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent", @"-steamdeck" ] : nil;
+        engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent" ] : nil;
         engine.steamWebHelperFlags = kind == MetalSessionSteamHidden ? @[ @"--enable-low-end-device-mode" ] : nil;
         engine.steamWebHelperOff = NO;
         // Test: with no client yet, the engine must refuse the URL.
