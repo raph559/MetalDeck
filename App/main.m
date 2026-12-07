@@ -24,8 +24,6 @@
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
-        // Test: a 512 MiB translation cache, read when the engine reserves its code memory as the app opens.
-        setenv("PINGUIN_NATIVE_JIT_KB", "524288", 1);
         [MetalSessionController redirectHostErrors];
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(AppDelegate.class));
     }

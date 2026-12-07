@@ -226,6 +226,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         engine.steamDeckInterface = kind == MetalSessionSteamDeck || kind == MetalSessionSteamDeckCPU;
         engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
         engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent" ] : nil;
+        engine.steamWebHelperFlags = kind == MetalSessionSteamHidden ? @[ @"--enable-low-end-device-mode" ] : nil;
+        engine.steamWebHelperOff = NO;
         // Test: with no client yet, the engine must refuse the URL.
         [engine record:[NSString stringWithFormat:@"MetalDeck: steam://open/main before Steam starts: %@",
                                                   [engine openSteamURL:@"steam://open/main"] ? @"handed" : @"refused"]];
@@ -499,6 +501,15 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         if (url.length) item.subtitle = url;
         [steamActions addObject:item];
     }
+    UIAction *helper = [UIAction actionWithTitle:@"Stop Steam's web helper" image:nil identifier:nil
+                                         handler:^(UIAction *action) {
+        PinguinEngine *engine = MetalSessionController.engine;
+        NSString *text = [NSString stringWithFormat:@"MetalDeck: stopped %d web helper processes", [engine stopSteamWebHelper]];
+        [engine record:text];
+        [weak show:text];
+    }];
+    helper.subtitle = @"Once Steam is signed in; the client keeps running without its interface";
+    [steamActions insertObject:helper atIndex:0];
     UIMenu *steam = [UIMenu menuWithTitle:@"Steam commands (test)" image:[UIImage systemImageNamed:@"paperplane"]
                                identifier:nil options:0 children:steamActions];
     UIAction *stop = [UIAction actionWithTitle:@"Stop session" image:[UIImage systemImageNamed:@"stop.fill"] identifier:nil
