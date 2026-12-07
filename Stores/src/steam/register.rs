@@ -595,6 +595,21 @@ pub fn remove_unfinished_acf(library: &LibraryRoot, app_id: u32) {
     }
 }
 
+/// Records how much of a started install is downloaded, so a paused one shows how far it got.
+/// A missing or finished manifest is left alone.
+pub fn record_downloaded(library: &LibraryRoot, app_id: u32, bytes: u64) -> Result<(), String> {
+    let path = library.acf_path(app_id);
+    let Some(mut acf) = kv::parse_file(&path) else {
+        return Ok(());
+    };
+    if kv::get_u64(&acf, "StateFlags") & STATE_FULLY_INSTALLED != 0 {
+        return Ok(());
+    }
+    let bytes = bytes.min(kv::get_u64(&acf, "BytesToDownload"));
+    kv::set(&mut acf, "BytesDownloaded", bytes.to_string());
+    kv::write_file(&path, &acf)
+}
+
 /// Adds (`add = true`) or removes `"<appid>"` in the `apps` block of the entry whose `path` is
 /// `guest_path`, in both copies. Returns how many copies had that entry.
 /// Serializes the read-modify-write of `libraryfolders.vdf` between installs and uninstalls.
@@ -1279,6 +1294,37 @@ mod tests {
         fs::write(library.acf_path(42), "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"4\"\n}\n").unwrap();
         write_started_acf(&library, &plan, 1, 2).unwrap();
         assert_eq!(kv::get_u64(&kv::parse_file(&library.acf_path(42)).unwrap(), "StateFlags"), 4);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn downloaded_bytes_go_into_an_unfinished_manifest_only() {
+        let dir = std::env::temp_dir().join(format!("dd-downloaded-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let library = LibraryRoot { host: dir.clone(), guest: "/lib".to_string() };
+        record_downloaded(&library, 42, 10).unwrap();
+        assert!(!library.acf_path(42).exists());
+        let plan = AppPlan {
+            app_id: 42,
+            name: "Game".to_string(),
+            install_dir: "Game".to_string(),
+            depots: vec![crate::steam::plan::PlannedDepot { download: 1000, ..Default::default() }],
+            ..Default::default()
+        };
+        write_started_acf(&library, &plan, 1, 2).unwrap();
+        record_downloaded(&library, 42, 400).unwrap();
+        let acf = kv::parse_file(&library.acf_path(42)).unwrap();
+        assert_eq!(kv::get_u64(&acf, "BytesDownloaded"), 400);
+        assert_eq!(kv::get_u64(&acf, "BytesToDownload"), 1000);
+        record_downloaded(&library, 42, 5000).unwrap();
+        assert_eq!(kv::get_u64(&kv::parse_file(&library.acf_path(42)).unwrap(), "BytesDownloaded"), 1000);
+        fs::write(
+            library.acf_path(42),
+            "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"4\"\n\t\"BytesDownloaded\"\t\t\"7\"\n}\n",
+        )
+        .unwrap();
+        record_downloaded(&library, 42, 400).unwrap();
+        assert_eq!(kv::get_u64(&kv::parse_file(&library.acf_path(42)).unwrap(), "BytesDownloaded"), 7);
         let _ = fs::remove_dir_all(&dir);
     }
 

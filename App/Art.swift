@@ -110,6 +110,22 @@ enum Haptics {
     static func soft() { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
 }
 
+// A full-screen page's column, inside the safe area with a margin. Its width is given outright: a scroll view left to
+// size itself laid Settings out wider than the phone.
+struct ScreenColumn<Content: View>: View {
+    let insets: EdgeInsets
+    @ViewBuilder let content: (CGFloat) -> Content
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = max(geometry.size.width - insets.leading - insets.trailing - 48, 0)
+            content(width)
+                .frame(width: width, alignment: .topLeading)
+                .padding(.leading, insets.leading + 24)
+        }
+    }
+}
+
 // A game with no art in Steam's cache: a dark gradient of its own hue, with its name.
 struct GeneratedTile: View {
     let game: Game

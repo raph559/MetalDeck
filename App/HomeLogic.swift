@@ -611,3 +611,40 @@ func downloadSummary(_ entries: [DownloadEntry]) -> DownloadSummary? {
                            fraction: combinedFraction(shown.map { $0.progress ?? (done: 0, total: 0) }),
                            paused: active.isEmpty)
 }
+
+// The library's re-reads, one at a time. A request during a read gets another read after it, since the one in flight
+// may have read the disk before the change; a request's follow-up runs once a read that started after it is applied.
+struct ReloadQueue {
+    private var loading = false
+    private var again = false
+    private var waiting: [() -> Void] = []
+    private var reading: [() -> Void] = []
+
+    // True when a read starts now.
+    mutating func request(then done: (() -> Void)?) -> Bool {
+        if let done { waiting.append(done) }
+        guard !loading else {
+            again = true
+            return false
+        }
+        start()
+        return true
+    }
+
+    // The read in flight is applied: its follow-ups, and whether another read starts.
+    mutating func finished() -> (done: [() -> Void], again: Bool) {
+        let done = reading
+        reading = []
+        loading = false
+        guard again else { return (done, false) }
+        again = false
+        start()
+        return (done, true)
+    }
+
+    private mutating func start() {
+        loading = true
+        reading = waiting
+        waiting = []
+    }
+}

@@ -50,43 +50,43 @@ struct SettingsScreen: View {
     var body: some View {
         let groups = settingsGroups(state: state, service: service)
         let ids = groups.flatMap(\.items).map(\.id)
-        ZStack(alignment: .top) {
+        ZStack(alignment: .topLeading) {
             Palette.background
             LinearGradient(colors: [Palette.accent.opacity(0.12), .clear], startPoint: .top, endPoint: .center)
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                    .padding(.top, insets.top + 10)
-                ScrollViewReader { proxy in
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            ForEach(groups.indices, id: \.self) { group in
-                                Text(groups[group].title)
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Palette.secondary)
-                                    .padding(.top, group == 0 ? 4 : 18)
-                                    .padding(.leading, 12)
-                                    .padding(.bottom, 2)
-                                ForEach(groups[group].items) { item in
-                                    SettingRow(item: item, focused: pad.connected
-                                                   && ids.indices.contains(state.settingsFocus)
-                                                   && ids[state.settingsFocus] == item.id)
-                                        .id(item.id)
+            ScreenColumn(insets: insets) { width in
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                        .padding(.top, insets.top + 10)
+                    ScrollViewReader { proxy in
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(groups.indices, id: \.self) { group in
+                                    Text(groups[group].title)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .foregroundStyle(Palette.secondary)
+                                        .padding(.top, group == 0 ? 4 : 18)
+                                        .padding(.leading, 12)
+                                        .padding(.bottom, 2)
+                                    ForEach(groups[group].items) { item in
+                                        SettingRow(item: item, focused: pad.connected
+                                                       && ids.indices.contains(state.settingsFocus)
+                                                       && ids[state.settingsFocus] == item.id)
+                                            .id(item.id)
+                                    }
                                 }
                             }
+                            .frame(width: width, alignment: .leading)
+                            .padding(.top, 14)
+                            .padding(.bottom, max(insets.bottom, 16) + 56)
                         }
-                        .frame(maxWidth: 720)
-                        .padding(.top, 14)
-                        .padding(.bottom, max(insets.bottom, 16) + 56)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .onChange(of: state.settingsFocus) { focus in
-                        guard ids.indices.contains(focus) else { return }
-                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(ids[focus], anchor: .center) }
+                        .frame(width: width)
+                        .onChange(of: state.settingsFocus) { focus in
+                            guard ids.indices.contains(focus) else { return }
+                            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(ids[focus], anchor: .center) }
+                        }
                     }
                 }
             }
-            .padding(.leading, insets.leading + 24)
-            .padding(.trailing, insets.trailing + 24)
         }
         .ignoresSafeArea()
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in

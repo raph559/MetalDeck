@@ -20,7 +20,9 @@ public final class MDHome: NSObject {
         service.log = { [weak model] line in model?.append(line) }
         StoreBridge.installLogger { [weak model] line in model?.append("store: \(line)") }
         service.willPlay = { Task { await ArtLoader.shared.empty() } }
-        service.onLibraryChanged = { [weak state] in state?.reload() }
+        service.onLibraryChanged = { [weak state] done in
+            if let state { state.reload(then: done) } else { done() }
+        }
         service.onRemoteLibrary = { [weak state] games in state?.applyRemote(games) }
         // Steam writes the playtime a little after the game ends.
         service.onGameEnded = { [weak state] appid in

@@ -20,7 +20,7 @@ use crate::steam::pb::cmsg_client_request_free_license::CMsgClientRequestFreeLic
 use crate::steam::signin::SavedLogin;
 use crate::steam::vdf::KVNode;
 use crate::steam::ws_connection::WsConnection;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -46,6 +46,26 @@ pub struct Session {
 }
 
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
+/// Bumped by every sign-out, and so by every sign-in, which signs out first. A sign-in publishes
+/// its session only if nothing bumped it while it was logging on.
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Empties the slot and starts a new generation; returns it with what the slot held.
+fn retire<T>(slot: &Mutex<Option<T>>, generation: &AtomicU64) -> (u64, Option<T>) {
+    let mut held = slot.lock().expect("session poisoned");
+    let next = generation.fetch_add(1, Ordering::SeqCst) + 1;
+    (next, held.take())
+}
+
+/// Fills the slot if the generation is still `expected`; otherwise hands the value back.
+fn publish<T>(slot: &Mutex<Option<T>>, generation: &AtomicU64, expected: u64, value: T) -> Result<(), T> {
+    let mut held = slot.lock().expect("session poisoned");
+    if generation.load(Ordering::SeqCst) != expected {
+        return Err(value);
+    }
+    *held = Some(value);
+    Ok(())
+}
 
 pub fn eresult_name(eresult: i32) -> &'static str {
     match eresult {
@@ -78,7 +98,7 @@ pub fn sign_in(login: &SavedLogin, ca_bundle_path: &str) -> Result<Arc<Session>,
     if let Some(live) = current() {
         return Ok(live);
     }
-    sign_out();
+    let generation = sign_out();
     let runtime = connect_and_logon(login, ca_bundle_path)?;
     let steam_id = runtime.core().steam_id();
     let session = Arc::new(Session {
@@ -93,16 +113,21 @@ pub fn sign_in(login: &SavedLogin, ca_bundle_path: &str) -> Result<Arc<Session>,
         library: Mutex::new(None),
         library_generation: std::sync::atomic::AtomicU64::new(0),
     });
-    *SESSION.lock().expect("session poisoned") = Some(Arc::clone(&session));
+    if let Err(late) = publish(&SESSION, &GENERATION, generation, Arc::clone(&session)) {
+        late.log_off();
+        return Err("superseded".to_string());
+    }
     Ok(session)
 }
 
-/// Logs off and drops the session. Never touches the Steam client's files.
-pub fn sign_out() {
-    let previous = SESSION.lock().expect("session poisoned").take();
+/// Logs off and drops the session; a sign-in still logging on is not published. Never touches the
+/// Steam client's files. Returns the new generation.
+pub fn sign_out() -> u64 {
+    let (generation, previous) = retire(&SESSION, &GENERATION);
     if let Some(session) = previous {
         session.log_off();
     }
+    generation
 }
 
 fn cm_urls(ca_bundle_path: &str) -> Vec<String> {
@@ -552,5 +577,24 @@ impl Session {
             return CodeResolution::AccessDenied;
         }
         CodeResolution::Unavailable
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sign_in_overtaken_by_a_sign_out_or_a_newer_sign_in_is_not_published() {
+        let slot = Mutex::new(None);
+        let generation = AtomicU64::new(0);
+        let (first, _) = retire(&slot, &generation);
+        let (second, _) = retire(&slot, &generation);
+        assert_eq!(publish(&slot, &generation, first, "first"), Err("first"));
+        assert_eq!(publish(&slot, &generation, second, "second"), Ok(()));
+        let (_, previous) = retire(&slot, &generation);
+        assert_eq!(previous, Some("second"));
+        assert_eq!(publish(&slot, &generation, second, "late"), Err("late"));
+        assert_eq!(*slot.lock().unwrap(), None);
     }
 }

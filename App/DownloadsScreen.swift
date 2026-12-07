@@ -40,20 +40,20 @@ struct DownloadsScreen: View {
 
     var body: some View {
         let entries = downloadEntries(library: state.library, service: service)
-        ZStack(alignment: .top) {
+        ZStack(alignment: .topLeading) {
             Palette.background
             LinearGradient(colors: [Palette.accent.opacity(0.12), .clear], startPoint: .top, endPoint: .center)
-            VStack(alignment: .leading, spacing: 0) {
-                header(entries)
-                    .padding(.top, insets.top + 10)
-                if entries.isEmpty {
-                    empty
-                } else {
-                    list(entries)
+            ScreenColumn(insets: insets) { width in
+                VStack(alignment: .leading, spacing: 0) {
+                    header(entries)
+                        .padding(.top, insets.top + 10)
+                    if entries.isEmpty {
+                        empty
+                    } else {
+                        list(entries, width: width)
+                    }
                 }
             }
-            .padding(.leading, insets.leading + 24)
-            .padding(.trailing, insets.trailing + 24)
         }
         .ignoresSafeArea()
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
@@ -118,7 +118,7 @@ struct DownloadsScreen: View {
         .padding(.bottom, max(insets.bottom, 12) + 40)
     }
 
-    private func list(_ entries: [DownloadEntry]) -> some View {
+    private func list(_ entries: [DownloadEntry], width: CGFloat) -> some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             let now = ProcessInfo.processInfo.systemUptime
             ScrollViewReader { proxy in
@@ -143,9 +143,11 @@ struct DownloadsScreen: View {
                                 .id(entry.id)
                         }
                     }
+                    .frame(width: width, alignment: .leading)
                     .padding(.top, 16)
                     .padding(.bottom, max(insets.bottom, 16) + 56)
                 }
+                .frame(width: width)
                 .onAppear { follow(with: proxy, animated: false) }
                 .onChange(of: pad.connected) { _ in follow(with: proxy, animated: false) }
                 .onChange(of: state.downloadsFocus.id) { _ in follow(with: proxy, animated: true) }

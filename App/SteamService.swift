@@ -30,7 +30,8 @@ final class SteamService: ObservableObject {
     // Before a game starts: the home lets go of what it holds in memory.
     var willPlay: (() -> Void)?
     var onGameEnded: ((UInt32) -> Void)?
-    var onLibraryChanged: (() -> Void)?
+    // Re-reads the library, then calls back once the home shows what is on disk.
+    var onLibraryChanged: ((@escaping () -> Void) -> Void)?
     var onRemoteLibrary: (([StoreLibraryGame]) -> Void)?
 
     private let engine = MetalSessionController.engine
@@ -92,6 +93,10 @@ final class SteamService: ObservableObject {
             case .failure(.noSavedLogin), .failure(.rememberMeOff):
                 self.storeState = .notSignedIn
                 self.log?("MetalDeck: no saved Steam login")
+            case .failure(.message("superseded")):
+                // A QR sign-in started meanwhile; its own answer signs in.
+                self.storeState = .notSignedIn
+                self.log?("MetalDeck: a newer Steam sign-in replaced the saved-login attempt")
             case .failure(.message(let err)) where savedLoginRefused(err):
                 self.storeState = .notSignedIn
                 self.log?("MetalDeck: the saved Steam login no longer works (\(err)); sign in again")
@@ -114,7 +119,7 @@ final class SteamService: ObservableObject {
         Task { [weak self] in
             guard let games = await StoreBridge.loadLibrary(), let self else { return }
             self.onRemoteLibrary?(games)
-            self.onLibraryChanged?()
+            self.libraryChanged {}
         }
     }
 
@@ -201,7 +206,7 @@ final class SteamService: ObservableObject {
     }
 
     private func reveal(_ game: Game) {
-        guard launching == game.id else { return }
+        guard launching == game.id, !stopAsked else { return }
         launching = nil
         playing = game.id
         session.mode = .game
@@ -253,25 +258,33 @@ final class SteamService: ObservableObject {
                 onProgress: reportProgress
             )
             guard let self else { return }
-            self.downloads.removeValue(forKey: appid)
-            self.downloadOrder.removeAll { $0 == appid }
-            self.meters.removeValue(forKey: appid)
-            ScreenAwake.keep(.downloads, !self.downloads.isEmpty)
             switch outcome {
-            case .ok:
-                self.log?("MetalDeck: installed \(name)")
-                self.completed.insert(appid, at: 0)
-                if self.notice?.kind != .problem { self.notice = .done("\(name) is installed") }
-                self.onLibraryChanged?()
-            case .cancelled:
-                self.log?("MetalDeck: cancelled install of \(name)")
-                self.onLibraryChanged?()
-            case .failed(let err):
-                self.log?("MetalDeck: install failed for \(name): \(err)")
-                self.notice = .problem("Could not install \(name): \(err)")
-                self.onLibraryChanged?()
+            case .ok: self.log?("MetalDeck: installed \(name)")
+            case .cancelled: self.log?("MetalDeck: cancelled install of \(name)")
+            case .failed(let err): self.log?("MetalDeck: install failed for \(name): \(err)")
+            }
+            // The download stays listed until the library shows what it left on disk.
+            self.libraryChanged { [weak self] in
+                guard let self else { return }
+                self.downloads.removeValue(forKey: appid)
+                self.downloadOrder.removeAll { $0 == appid }
+                self.meters.removeValue(forKey: appid)
+                ScreenAwake.keep(.downloads, !self.downloads.isEmpty)
+                switch outcome {
+                case .ok:
+                    self.completed.insert(appid, at: 0)
+                    if self.notice?.kind != .problem { self.notice = .done("\(name) is installed") }
+                case .cancelled:
+                    break
+                case .failed(let err):
+                    self.notice = .problem("Could not install \(name): \(err)")
+                }
             }
         }
+    }
+
+    private func libraryChanged(then done: @escaping () -> Void) {
+        if let onLibraryChanged { onLibraryChanged(done) } else { done() }
     }
 
     func cancelInstall(_ appid: UInt32) {
@@ -291,13 +304,15 @@ final class SteamService: ObservableObject {
             let result = await StoreBridge.uninstallApp(appId: appid, steamRoot: steamRoot,
                                                         libraryHost: steamRoot, libraryGuest: guestLib)
             guard let self else { return }
-            self.uninstalling.remove(appid)
             switch result {
             case .success:
                 self.log?("MetalDeck: uninstalled \(name)")
-                self.completed.removeAll { $0 == appid }
-                self.onLibraryChanged?()
+                self.libraryChanged { [weak self] in
+                    self?.uninstalling.remove(appid)
+                    self?.completed.removeAll { $0 == appid }
+                }
             case .failure(let err):
+                self.uninstalling.remove(appid)
                 self.log?("MetalDeck: uninstall failed for \(name): \(err.localizedDescription)")
                 self.notice = .problem("Could not uninstall \(name): \(err.localizedDescription)")
             }

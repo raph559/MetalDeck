@@ -24,6 +24,7 @@ pub const PHASE_REGISTERING: &str = "registering";
 pub const PHASE_VERIFYING: &str = "verifying";
 pub const DEFAULT_MAX_WORKERS: usize = 16;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
 pub struct StartRequest {
     pub app_id: u32,
@@ -129,6 +130,9 @@ struct Progress<'a> {
     base: AtomicU64,
     phase: Mutex<&'static str>,
     last: Mutex<Instant>,
+    /// Records the bytes done in the app manifest, for a download stopped before it finishes.
+    save: Option<Box<dyn Fn(u64) + Sync + 'a>>,
+    saved: Mutex<Instant>,
 }
 
 impl<'a> Progress<'a> {
@@ -139,7 +143,21 @@ impl<'a> Progress<'a> {
             base: AtomicU64::new(0),
             phase: Mutex::new(PHASE_PREPARING),
             last: Mutex::new(Instant::now() - PROGRESS_INTERVAL),
+            save: None,
+            saved: Mutex::new(Instant::now() - SAVE_INTERVAL),
         }
+    }
+
+    fn save(&self, done: u64, force: bool) {
+        let Some(save) = &self.save else { return };
+        {
+            let mut saved = self.saved.lock().expect("progress poisoned");
+            if !force && saved.elapsed() < SAVE_INTERVAL {
+                return;
+            }
+            *saved = Instant::now();
+        }
+        save(done);
     }
 
     fn phase(&self, phase: &'static str) {
@@ -162,12 +180,16 @@ impl<'a> Progress<'a> {
 
     /// Progress inside one depot: `done` bytes of it on top of what earlier depots finished.
     fn depot(&self, done: u64) {
-        self.emit(self.base.load(Ordering::Relaxed) + done, false);
+        let done = self.base.load(Ordering::Relaxed) + done;
+        self.emit(done, false);
+        self.save(done, false);
     }
 
     fn finish_depot(&self, bytes: u64) {
         self.base.fetch_add(bytes, Ordering::Relaxed);
-        self.emit(self.base.load(Ordering::Relaxed), true);
+        let done = self.base.load(Ordering::Relaxed);
+        self.emit(done, true);
+        self.save(done, true);
     }
 
     /// Bytes complete before the phase starts (depots the journal has as finished), reported with its first line.
@@ -184,7 +206,16 @@ impl<'a> Progress<'a> {
         self.emit(done, true);
         *self.phase.lock().expect("phase poisoned") = phase;
         self.emit(done, true);
+        self.save(done, true);
     }
+}
+
+/// `done` of `total` as the same share of `of`.
+fn share(done: u64, total: u64, of: u64) -> u64 {
+    if total == 0 {
+        return 0;
+    }
+    (u128::from(done.min(total)) * u128::from(of) / u128::from(total)) as u64
 }
 
 /// A depot's progress: `write_depot` first reports the bytes it found correct on disk, then the bytes it fetches.
@@ -216,7 +247,7 @@ pub fn run(
     cancel: &AtomicBool,
     events: &dyn Events,
 ) -> Value {
-    let progress = Progress::new(events);
+    let mut progress = Progress::new(events);
     progress.phase(PHASE_PREPARING);
     let log = |line: &str| crate::steam::log(line);
     let cancelled = || cancel.load(Ordering::Relaxed);
@@ -371,6 +402,10 @@ pub fn run(
     {
         return fail(format!("app manifest: {err}"));
     }
+    let (library, app_id, to_download) = (req.game_library.clone(), req.app_id, plan.download_bytes());
+    progress.save = Some(Box::new(move |done| {
+        let _ = register::record_downloaded(&library, app_id, share(done, total, to_download));
+    }));
     for (prepared, _) in &game_depots {
         if journal.is_installed(prepared.depot_id, prepared.manifest_id) {
             progress.credit(depot_bytes(prepared));
@@ -584,6 +619,28 @@ mod tests {
                 (500, 1000, PHASE_DOWNLOADING.to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn progress_is_saved_now_and_then_and_at_each_finished_depot() {
+        let recorder = Recorder(Mutex::new(Vec::new()));
+        let saved = Mutex::new(Vec::new());
+        let mut progress = Progress::new(&recorder);
+        progress.save = Some(Box::new(|done| saved.lock().unwrap().push(done)));
+        progress.total.store(1000, Ordering::Relaxed);
+        progress.phase(PHASE_DOWNLOADING);
+        progress.depot(100);
+        progress.depot(200);
+        progress.finish_depot(300);
+        progress.depot(50);
+        assert_eq!(*saved.lock().unwrap(), vec![100, 300]);
+    }
+
+    #[test]
+    fn a_share_of_the_bytes_scales_without_overflow() {
+        assert_eq!(share(250, 1000, 400), 100);
+        assert_eq!(share(5, 0, 400), 0);
+        assert_eq!(share(u64::MAX / 2, u64::MAX, 1000), 499);
     }
 
     #[test]

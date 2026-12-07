@@ -76,8 +76,7 @@ final class HomeState: ObservableObject {
     weak var actions: HomeActions?
     let settings = EngineSettings()
     var libraryOpen: Bool { section == .library }
-    private var loading = false
-    private var again = false
+    private var reloads = ReloadQueue()
     private var remoteGames: [StoreLibraryGame] = []
     private let engine = MetalSessionController.engine
 
@@ -141,12 +140,11 @@ final class HomeState: ObservableObject {
     private var guestRoot: URL { engine.supportDirectory().appendingPathComponent("NativeRoot") }
     private var steamRoot: URL { guestRoot.appendingPathComponent("home/deck/.local/share/Steam") }
 
-    func reload() {
-        guard !loading else {
-            again = true
-            return
-        }
-        loading = true
+    func reload(then done: (() -> Void)? = nil) {
+        if reloads.request(then: done) { read() }
+    }
+
+    private func read() {
         let (steam, guest, remote) = (steamRoot, guestRoot, remoteGames)
         Task.detached(priority: .utility) { [weak self] in
             let local = (try? SteamLibrary.load(steamRoot: steam, guestRoot: guest)) ?? Library()
@@ -160,16 +158,12 @@ final class HomeState: ObservableObject {
         reload()
     }
 
-    private func apply(_ loaded: Library?) {
-        loading = false
-        if let loaded {
-            replace(with: loaded)
-        }
+    private func apply(_ loaded: Library) {
+        replace(with: loaded)
         self.loaded = true
-        if again {
-            again = false
-            reload()
-        }
+        let next = reloads.finished()
+        next.done.forEach { $0() }
+        if next.again { read() }
     }
 
     // The focused game stays focused, in its row or in the row it moved to (Ready to install to Installed).
