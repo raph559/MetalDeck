@@ -12,6 +12,10 @@ final class SteamService: ObservableObject {
     // Waiting for Steam's web helper to come back before its window is shown.
     @Published private(set) var opening = false
     @Published var notice: String?
+    // Installs asked of the client's console, with when, until Steam writes their manifest.
+    @Published private(set) var installs: [UInt32: TimeInterval] = [:]
+    // Installs the client never started: their page offers Steam's own install window instead.
+    @Published private(set) var installsUnanswered: Set<UInt32> = []
 
     weak var root: RootController?
     var log: ((String) -> Void)?
@@ -156,6 +160,39 @@ final class SteamService: ObservableObject {
         onGameEnded?(game.id)
     }
 
+    // Without Steam's interface: the client's own console command, the call its install dialog ends in.
+    func install(_ game: Game) {
+        guard state == .signedIn, game.canRunHere, game.install == .notInstalled, installs[game.id] == nil else { return }
+        guard engine.installSteamApp(UInt(game.id)) else {
+            notice = "Steam didn't take the install of \(game.name). The log has the details."
+            return
+        }
+        installsUnanswered.remove(game.id)
+        installs[game.id] = now
+        log?("MetalDeck: asked Steam to install \(game.name)")
+    }
+
+    // After each look at the install states.
+    func followInstalls(_ library: Library) {
+        for (appid, askedAt) in installs {
+            guard let game = library.games[appid] else {
+                installs[appid] = nil
+                continue
+            }
+            switch installProgress(askedAt: askedAt, now: now, install: game.install) {
+            case .waiting:
+                break
+            case .started:
+                installs[appid] = nil
+                log?("MetalDeck: Steam started installing \(game.name)")
+            case .noAnswer:
+                installs[appid] = nil
+                installsUnanswered.insert(appid)
+                log?("MetalDeck: Steam wrote no manifest for \(game.name) after app_install")
+            }
+        }
+    }
+
     private var steamShown: Bool { session.mode == .steam && root?.screenInFront == true && playing == nil }
 
     // Steam's own window over the home: its sign-in, its whole interface, or its install dialog for one game.
@@ -241,6 +278,7 @@ final class SteamService: ObservableObject {
         opening = false
         helperRestored = false
         windowForSignIn = false
+        installs = [:]
         guard [.starting, .connecting, .signedIn, .notSignedIn, .stopped].contains(state) || engine.hasRunningGuests else {
             done()
             return

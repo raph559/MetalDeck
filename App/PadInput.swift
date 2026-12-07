@@ -227,15 +227,15 @@ final class InputRouter {
     }
 
     func primary(_ game: Game) {
-        guard game.canRunHere, service.canPlay else { return }
+        guard game.canRunHere, service.canPlay, service.installs[game.id] == nil else { return }
         switch game.install {
         case .installed:
             Haptics.medium()
             service.play(game)
         case .notInstalled:
             Haptics.medium()
-            state.installAsked = game.id
-            service.showSteam(reason: .install(game.id))
+            service.install(game)
+            state.followDownloads()
         case .downloading:
             break
         }

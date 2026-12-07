@@ -28,6 +28,10 @@ final class HomeState: ObservableObject {
     var primary: ((Game) -> Void)?
     // The game whose install dialog was asked for: its page follows the download that may start.
     var installAsked: UInt32? { didSet { followDownloads() } }
+    // Installs asked of Steam's console that haven't shown up in the appmanifests yet.
+    var installsPending: (() -> Bool)?
+    // Each look at the install states.
+    var onInstallStates: ((Library) -> Void)?
     var menuItems: [MenuPanel.Item] { MenuPanel.Item.allCases }
     private var loading = false
     private var again = false
@@ -65,7 +69,10 @@ final class HomeState: ObservableObject {
 
     private func apply(_ loaded: Library?) {
         loading = false
-        if let loaded { replace(with: loaded) }
+        if let loaded {
+            replace(with: loaded)
+            onInstallStates?(library)
+        }
         self.loaded = true
         if again {
             again = false
@@ -85,13 +92,17 @@ final class HomeState: ObservableObject {
         followDownloads()
     }
 
-    // Every 3 s while Steam downloads a game, or while the page of a game sent to Steam's install dialog is open.
-    private func followDownloads() {
+    // Every 3 s while Steam downloads a game or an install asked of it hasn't started, or while the page of a game
+    // sent to Steam's install dialog is open. iOS pauses the guest, and Steam's download with it, once MetalDeck
+    // leaves the screen, so the screen stays on meanwhile.
+    func followDownloads() {
         let downloading = library.games.values.contains {
             if case .downloading = $0.install { return true }
             return false
         }
-        guard downloading || (installAsked != nil && page == installAsked) else {
+        let pending = installsPending?() ?? false
+        ScreenAwake.keep(.downloads, downloading || pending)
+        guard downloading || pending || (installAsked != nil && page == installAsked) else {
             downloads?.cancel()
             downloads = nil
             return
@@ -116,6 +127,8 @@ final class HomeState: ObservableObject {
 
     private func refreshed(_ refreshed: Library) {
         if !loading { replace(with: refreshed) }
+        onInstallStates?(library)
+        followDownloads()
     }
 
     // A first sign-in: no library to show yet, and Steam waits for its sign-in window.
@@ -247,7 +260,8 @@ struct HomeScreen: View {
             guard game.canRunHere else { return [(.b, "Back")] }
             switch game.install {
             case .installed: return [(.a, "Play"), (.b, "Back")]
-            case .notInstalled: return [(.a, "Install"), (.b, "Back")]
+            case .notInstalled:
+                return service.installs[game.id] == nil ? [(.a, "Install"), (.b, "Back")] : [(.b, "Back")]
             case .downloading: return [(.b, "Back")]
             }
         }
@@ -442,7 +456,7 @@ private struct FocusCaption: View {
         switch game.install {
         case .installed: parts.append(game.canRunHere ? "Installed" : "Needs Windows support")
         case .downloading(let done, let total):
-            parts.append("Downloading \(total > 0 ? Int(done * 100 / total) : 0)%")
+            parts.append(total > 0 ? "Downloading \(Int(done * 100 / total))%" : "Preparing download")
         case .notInstalled: parts.append(game.canRunHere ? "Not installed" : "Needs Windows support")
         }
         return parts.joined(separator: " · ")

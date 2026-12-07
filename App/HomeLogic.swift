@@ -218,6 +218,18 @@ func guideAction(_ context: InputContext) -> GuideAction {
     }
 }
 
+enum InstallProgress: Equatable {
+    case waiting, started, noAnswer
+}
+
+// An install asked of the client through its console: started once Steam writes the game's appmanifest. The client
+// gives no answer on the pipe, so a manifest that never comes is the only sign it didn't take the command.
+func installProgress(askedAt: TimeInterval, now: TimeInterval, install: InstallState,
+                     limit: TimeInterval = 45) -> InstallProgress {
+    if install != .notInstalled { return .started }
+    return now - askedAt > limit ? .noAnswer : .waiting
+}
+
 enum SteamState: Equatable {
     case notInstalled, checkingJIT, noJIT, starting, connecting, signedIn, notSignedIn, stopped, stopping
 }

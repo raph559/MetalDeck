@@ -257,8 +257,8 @@ enum SteamLibrary {
             if flags & 4 != 0, let dir = state["installdir"]?.string {
                 return .installed(guestDir: "\(folder)/steamapps/common/\(dir)", sizeOnDisk: state["SizeOnDisk"]?.int ?? 0)
             }
-            let total = state["BytesToDownload"]?.int ?? 0
-            if total > 0 { return .downloading(done: state["BytesDownloaded"]?.int ?? 0, total: total) }
+            // A fresh install's manifest has no byte counts until the client has the depot manifests.
+            return .downloading(done: state["BytesDownloaded"]?.int ?? 0, total: state["BytesToDownload"]?.int ?? 0)
         }
         return .notInstalled
     }

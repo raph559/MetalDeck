@@ -20,6 +20,8 @@ public final class MDHome: NSObject {
         service.log = { [weak model] line in model?.append(line) }
         service.willPlay = { Task { await ArtLoader.shared.empty() } }
         service.onLeftSteam = { [weak state] in state?.reload() }
+        state.installsPending = { [weak service] in !(service?.installs.isEmpty ?? true) }
+        state.onInstallStates = { [weak service] library in service?.followInstalls(library) }
         // Steam writes the playtime a little after the game ends.
         service.onGameEnded = { [weak state] appid in
             state?.overlay = nil
@@ -29,6 +31,18 @@ public final class MDHome: NSObject {
         }
         root.onAppear = { [weak model] window in model?.appeared(in: window) }
         return root
+    }
+}
+
+// iOS pauses the guest once MetalDeck leaves the screen, so the screen stays on while a download needs it.
+@MainActor
+enum ScreenAwake {
+    enum Reason { case steamInstall, downloads }
+    private static var reasons: Set<Reason> = []
+
+    static func keep(_ reason: Reason, _ on: Bool) {
+        if on { reasons.insert(reason) } else { reasons.remove(reason) }
+        UIApplication.shared.isIdleTimerDisabled = !reasons.isEmpty
     }
 }
 
@@ -129,13 +143,13 @@ final class HomeModel: ObservableObject {
     func installSteam() {
         guard !busy else { return }
         busy = true
-        UIApplication.shared.isIdleTimerDisabled = true
+        ScreenAwake.keep(.steamInstall, true)
         append("Installing Steam (about 650 MB). Keep MetalDeck open; the screen stays on.")
         engine.installSteam(line: { [weak self] line in
             self?.append(line)
         }, done: { [weak self] error in
             guard let self else { return }
-            UIApplication.shared.isIdleTimerDisabled = false
+            ScreenAwake.keep(.steamInstall, false)
             self.busy = false
             self.refresh()
             if let error {

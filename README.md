@@ -9,7 +9,7 @@ MetalDeck is sideload-only. It needs JIT, so it runs from LiveContainer opened w
 Milestone 1, the native home (`docs/superpowers/specs/2026-12-07-native-home-design.md`):
 
 1. The home reads Steam's own files (`appinfo.vdf`, `packageinfo.vdf`, `localconfig.vdf`, `libraryfolders.vdf`, `appmanifest_*.acf`) for the owned games, their cached art, playtime, installs and Linux launch entries, and the engine launches games itself next to the client.
-2. Steam's client starts in the background once JIT is there, signs in, and stays signed in without its interface (the web helper) until Quit. Install and a first sign-in open Steam's own window; leaving it ends the web helper again.
+2. Steam's client starts in the background once JIT is there, signs in, and stays signed in without its interface (the web helper) until Quit. Install asks the client's console to download the game (`app_install`), still without the web helper, and the page follows the download from its appmanifest; MetalDeck keeps the screen on meanwhile, as iOS pauses Steam in the background. A first sign-in opens Steam's own window, and so does Install in Steam when the console didn't start a download; leaving it ends the web helper again.
 
 A controller moves through the home and the game pages, and PS opens the game's menu over the running game. The home's menu holds Steam's window, a Diagnostics screen (Pinguin's self-test, Vulkan and FEX checks and four test sessions: Mines, Vulkan cube, OpenGL, x86 cube) and Quit. Before Steam installs its Linux runtime, Pinguin runs the x86 tests on its own x86 root.
 

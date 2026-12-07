@@ -166,14 +166,14 @@ struct PrimaryAction: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled)
-                if let fix = steamFix {
+                if let other = secondary {
                     Button {
                         Haptics.medium()
-                        fix.action()
+                        other.action()
                     } label: {
                         HStack(spacing: 8) {
-                            Image(systemName: fix.symbol)
-                            Text(fix.title)
+                            Image(systemName: other.symbol)
+                            Text(other.title)
                         }
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.white)
@@ -194,19 +194,34 @@ struct PrimaryAction: View {
         }
         .animation(.easeInOut(duration: 0.25), value: service.state)
         .animation(.easeInOut(duration: 0.25), value: service.opening)
+        .animation(.easeInOut(duration: 0.25), value: asked)
     }
 
-    // What brings Steam back when it is the reason nothing works.
-    private var steamFix: (title: String, symbol: String, action: () -> Void)? {
+    // Brings Steam back when it is the reason nothing works, or Steam's own install window when its console
+    // didn't start the download.
+    private var secondary: (title: String, symbol: String, action: () -> Void)? {
         switch service.state {
         case .notSignedIn: return ("Sign in to Steam", "person.crop.circle", { service.showSteam(reason: .signIn) })
         case .stopped: return ("Start Steam again", "arrow.clockwise", { service.restart() })
+        case .signedIn where unanswered && game.install == .notInstalled && !service.opening:
+            return ("Install in Steam", "macwindow", {
+                state.installAsked = game.id
+                service.showSteam(reason: .install(game.id))
+            })
         default: return nil
         }
     }
 
+    private var asked: Bool { service.installs[game.id] != nil }
+    private var unanswered: Bool { service.installsUnanswered.contains(game.id) }
+
+    private var preparing: Bool {
+        if case .downloading(_, 0) = game.install { return true }
+        return false
+    }
+
     private var actionable: Bool {
-        guard game.canRunHere else { return false }
+        guard game.canRunHere, !asked else { return false }
         if case .downloading = game.install { return false }
         return true
     }
@@ -214,7 +229,8 @@ struct PrimaryAction: View {
     private var enabled: Bool { actionable && service.canPlay }
 
     private var waiting: Bool {
-        service.opening || (actionable && [.checkingJIT, .starting, .connecting].contains(service.state))
+        service.opening || asked || preparing
+            || (actionable && [.checkingJIT, .starting, .connecting].contains(service.state))
     }
 
     private var symbol: String {
@@ -229,15 +245,20 @@ struct PrimaryAction: View {
     private var title: String {
         guard game.canRunHere else { return "Needs Windows support" }
         if service.opening { return "Opening Steam…" }
+        if asked { return "Starting download…" }
         switch game.install {
         case .installed: return "Play"
-        case .downloading(let done, let total): return "Downloading \(total > 0 ? Int(done * 100 / total) : 0)%"
+        case .downloading(let done, let total):
+            return total > 0 ? "Downloading \(Int(done * 100 / total))%" : "Preparing download…"
         case .notInstalled: return "Install"
         }
     }
 
     private var reason: String? {
         guard game.canRunHere else { return "Comes with Windows support, later" }
+        if asked || (game.install != .notInstalled && !game.isInstalled) {
+            return "Keep MetalDeck on screen: iOS pauses Steam while it's in the background"
+        }
         guard actionable, !service.opening else { return nil }
         if service.playing != nil { return "Another game is running" }
         switch service.state {
@@ -247,7 +268,9 @@ struct PrimaryAction: View {
         case .noJIT: return "Open MetalDeck with Launch with JIT"
         case .notInstalled: return "Steam isn't installed"
         case .stopping: return "Steam is stopping"
-        case .signedIn: return game.isInstalled ? nil : "Opens Steam's own install window"
+        case .signedIn:
+            if game.isInstalled { return nil }
+            return unanswered ? "Steam didn't start the download" : "Downloads in the background, without Steam's window"
         }
     }
 
