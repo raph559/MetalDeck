@@ -1,0 +1,310 @@
+import Foundation
+
+struct LaunchEntry: Equatable {
+    let executable: String
+    let arguments: [String]
+    let workingDir: String?
+}
+
+struct GameArt: Equatable {
+    var cover: URL?
+    var hero: URL?
+    var heroBlur: URL?
+    var logo: URL?
+}
+
+enum InstallState: Equatable {
+    case notInstalled
+    case downloading(done: Int64, total: Int64)
+    case installed(guestDir: String, sizeOnDisk: Int64)
+}
+
+struct Game: Identifiable, Equatable {
+    let id: UInt32
+    let name: String
+    var art: GameArt
+    var lastPlayed: Date?
+    var playtimeMinutes: Int
+    var install: InstallState
+    // nil when the game has no Linux build: it needs Windows support.
+    let launch: LaunchEntry?
+
+    var canRunHere: Bool { launch != nil }
+
+    var isInstalled: Bool {
+        if case .installed = install { return true }
+        return false
+    }
+}
+
+struct Library: Equatable {
+    var games: [UInt32: Game] = [:]
+    var recent: [Game] = []
+    var installed: [Game] = []
+    var all: [Game] = []
+
+    init(games: [UInt32: Game] = [:]) {
+        self.games = games
+        let byName = games.values.sorted { sortKey($0.name) < sortKey($1.name) }
+        all = byName
+        recent = Array(byName.filter { $0.lastPlayed != nil }
+            .sorted { $0.lastPlayed! > $1.lastPlayed! }
+            .prefix(10))
+        installed = byName.filter(\.isInstalled).sorted { first, second in
+            switch (first.lastPlayed, second.lastPlayed) {
+            case let (a?, b?): return a > b
+            case (_?, nil): return true
+            default: return false
+            }
+        }
+    }
+}
+
+private func sortKey(_ name: String) -> String {
+    let lowered = name.lowercased()
+    return lowered.hasPrefix("the ") ? String(lowered.dropFirst(4)) : lowered
+}
+
+func splitArguments(_ line: String) -> [String] {
+    var arguments: [String] = []
+    var current = ""
+    var quoted = false
+    var started = false
+    for character in line {
+        if character == "\"" {
+            quoted.toggle()
+            started = true
+        } else if character.isWhitespace && !quoted {
+            if started { arguments.append(current) }
+            current = ""
+            started = false
+        } else {
+            current.append(character)
+            started = true
+        }
+    }
+    if started { arguments.append(current) }
+    return arguments
+}
+
+enum SteamLibrary {
+    enum Failure: Error { case badMagic(String) }
+
+    // The owned games as Steam's own files describe them. steamRoot is the host folder of the guest's Steam
+    // install; guestRoot is the host folder of the guest's / (library folder paths are guest paths).
+    static func load(steamRoot: URL, guestRoot: URL) throws -> Library {
+        let apps = try readAppInfo(steamRoot.appendingPathComponent("appcache/appinfo.vdf"))
+        let packages = try readPackageInfo(steamRoot.appendingPathComponent("appcache/packageinfo.vdf"))
+        let played = readPlayed(steamRoot: steamRoot)
+        let folders = libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot)
+        let cache = steamRoot.appendingPathComponent("appcache/librarycache")
+
+        var inPackages: [UInt32: Set<UInt32>] = [:]
+        for (package, appids) in packages {
+            for appid in appids { inPackages[appid, default: []].insert(package) }
+        }
+
+        var games: [UInt32: Game] = [:]
+        for (appid, info) in apps {
+            guard let common = info["common"], common["type"]?.string?.lowercased() == "game" else { continue }
+            let owners = inPackages[appid] ?? []
+            let lastPlayed = played[appid]?.lastPlayed
+            guard !owners.subtracting([0]).isEmpty || (owners.contains(0) && lastPlayed != nil) else { continue }
+            games[appid] = Game(id: appid,
+                                name: common["name"]?.string ?? "App \(appid)",
+                                art: art(appid: appid, common: common, cache: cache),
+                                lastPlayed: lastPlayed,
+                                playtimeMinutes: played[appid]?.playtime ?? 0,
+                                install: install(appid: appid, folders: folders, guestRoot: guestRoot),
+                                launch: launchEntry(info.at("config", "launch")))
+        }
+        return Library(games: games)
+    }
+
+    static func readAppInfo(_ url: URL) throws -> [UInt32: VDF] {
+        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        var offset = 0
+        let magic = try readUInt32(data, &offset)
+        _ = try readUInt32(data, &offset)
+        var keys: [String]?
+        switch magic {
+        case 0x07564429:
+            let tableOffset = Int(try readUInt64(data, &offset))
+            var at = tableOffset
+            let count = Int(try readUInt32(data, &at))
+            var table: [String] = []
+            table.reserveCapacity(count)
+            for _ in 0..<count {
+                guard let end = data[at...].firstIndex(of: 0) else { throw VDFError.truncated(at: at) }
+                table.append(VDF.decode(data[at..<end]))
+                at = end + 1
+            }
+            keys = table
+        case 0x07564428:
+            keys = nil
+        default:
+            throw Failure.badMagic(String(magic, radix: 16))
+        }
+        var apps: [UInt32: VDF] = [:]
+        while true {
+            let appid = try readUInt32(data, &offset)
+            if appid == 0 { break }
+            let size = Int(try readUInt32(data, &offset))
+            let next = offset + size
+            var at = offset + 60
+            let root = try VDF.binary(data, at: &at, keys: keys)
+            apps[appid] = root["appinfo"] ?? root
+            offset = next
+        }
+        return apps
+    }
+
+    static func readPackageInfo(_ url: URL) throws -> [UInt32: [UInt32]] {
+        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        var offset = 0
+        let magic = try readUInt32(data, &offset)
+        _ = try readUInt32(data, &offset)
+        guard magic == 0x06565528 || magic == 0x06565527 else { throw Failure.badMagic(String(magic, radix: 16)) }
+        var packages: [UInt32: [UInt32]] = [:]
+        while true {
+            let package = try readUInt32(data, &offset)
+            if package == 0xFFFFFFFF { break }
+            offset += 24 + (magic == 0x06565528 ? 8 : 0)
+            let root = try VDF.binary(data, at: &offset, keys: nil)
+            let body = root[String(package)] ?? root
+            let appids = (body["appids"]?.object ?? [:]).values.compactMap { $0.int }.map { UInt32(truncatingIfNeeded: $0) }
+            packages[package] = appids
+        }
+        return packages
+    }
+
+    private struct Played { var lastPlayed: Date?; var playtime: Int }
+
+    private static func readPlayed(steamRoot: URL) -> [UInt32: Played] {
+        guard let config = localConfig(steamRoot: steamRoot),
+              let data = try? Data(contentsOf: config),
+              let root = try? VDF.text(data),
+              let apps = root.at("UserLocalConfigStore", "Software", "Valve", "Steam", "apps")?.object
+        else { return [:] }
+        var played: [UInt32: Played] = [:]
+        for (key, value) in apps {
+            guard let appid = UInt32(key) else { continue }
+            let last = value["LastPlayed"]?.int ?? 0
+            played[appid] = Played(lastPlayed: last > 0 ? Date(timeIntervalSince1970: TimeInterval(last)) : nil,
+                                   playtime: Int(value["Playtime"]?.int ?? 0))
+        }
+        return played
+    }
+
+    // The most recent user's localconfig.vdf: loginusers.vdf names them; else the newest one in userdata.
+    private static func localConfig(steamRoot: URL) -> URL? {
+        let userdata = steamRoot.appendingPathComponent("userdata")
+        if let data = try? Data(contentsOf: steamRoot.appendingPathComponent("config/loginusers.vdf")),
+           let users = (try? VDF.text(data))?["users"]?.object {
+            let chosen = users.max { first, second in
+                let a = (first.value["MostRecent"]?.int ?? 0, first.value["Timestamp"]?.int ?? 0)
+                let b = (second.value["MostRecent"]?.int ?? 0, second.value["Timestamp"]?.int ?? 0)
+                return a < b
+            }
+            if let chosen, let steamID = UInt64(chosen.key) {
+                let url = userdata.appendingPathComponent("\(steamID & 0xFFFFFFFF)/config/localconfig.vdf")
+                if FileManager.default.fileExists(atPath: url.path) { return url }
+            }
+        }
+        let accounts = (try? FileManager.default.contentsOfDirectory(atPath: userdata.path)) ?? []
+        return accounts.map { userdata.appendingPathComponent("\($0)/config/localconfig.vdf") }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+            .max { modified($0) < modified($1) }
+    }
+
+    private static func modified(_ url: URL) -> Date {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date) ?? .distantPast
+    }
+
+    // Library folder guest paths; the Steam install itself when libraryfolders.vdf is missing.
+    private static func libraryFolders(steamRoot: URL, guestRoot: URL) -> [String] {
+        var folders: [String] = []
+        if let data = try? Data(contentsOf: steamRoot.appendingPathComponent("config/libraryfolders.vdf")),
+           let entries = (try? VDF.text(data))?["libraryfolders"]?.object {
+            for key in entries.keys.sorted(by: { (Int($0) ?? 0) < (Int($1) ?? 0) }) {
+                if let path = entries[key]?["path"]?.string { folders.append(path) }
+            }
+        }
+        if folders.isEmpty {
+            let root = guestRoot.standardizedFileURL.path
+            let steam = steamRoot.standardizedFileURL.path
+            folders.append(steam.hasPrefix(root) ? String(steam.dropFirst(root.count)) : steam)
+        }
+        return folders.map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
+    }
+
+    private static func install(appid: UInt32, folders: [String], guestRoot: URL) -> InstallState {
+        for folder in folders {
+            let manifest = guestRoot.appendingPathComponent("\(folder)/steamapps/appmanifest_\(appid).acf")
+            guard let data = try? Data(contentsOf: manifest), let state = (try? VDF.text(data))?["AppState"] else { continue }
+            let flags = state["StateFlags"]?.int ?? 0
+            if flags & 4 != 0, let dir = state["installdir"]?.string {
+                return .installed(guestDir: "\(folder)/steamapps/common/\(dir)", sizeOnDisk: state["SizeOnDisk"]?.int ?? 0)
+            }
+            let total = state["BytesToDownload"]?.int ?? 0
+            if total > 0 { return .downloading(done: state["BytesDownloaded"]?.int ?? 0, total: total) }
+        }
+        return .notInstalled
+    }
+
+    private static func launchEntry(_ launch: VDF?) -> LaunchEntry? {
+        guard let entries = launch?.object else { return nil }
+        for key in entries.keys.sorted(by: { (Int($0) ?? Int.max) < (Int($1) ?? Int.max) }) {
+            guard let entry = entries[key] else { continue }
+            let type = entry["type"]?.string?.lowercased() ?? ""
+            guard type.isEmpty || type == "default" else { continue }
+            let executable = (entry["executable"]?.string ?? "").replacingOccurrences(of: "\\", with: "/")
+            guard !executable.isEmpty else { continue }
+            let systems = (entry.at("config", "oslist")?.string ?? "").lowercased()
+                .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            let lowered = executable.lowercased()
+            let linux = systems.contains("linux") || (systems.isEmpty && !lowered.hasSuffix(".exe") && !lowered.hasSuffix(".bat"))
+            guard linux else { continue }
+            let directory = (entry["workingdir"]?.string ?? "").replacingOccurrences(of: "\\", with: "/")
+            return LaunchEntry(executable: executable, arguments: splitArguments(entry["arguments"]?.string ?? ""),
+                               workingDir: directory.isEmpty ? nil : directory)
+        }
+        return nil
+    }
+
+    private static func art(appid: UInt32, common: VDF, cache: URL) -> GameArt {
+        let folder = cache.appendingPathComponent(String(appid))
+        func existing(_ name: String?) -> URL? {
+            guard let name, !name.isEmpty else { return nil }
+            let url = folder.appendingPathComponent(name)
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+        func asset(_ key: String, fallbacks: [String]) -> URL? {
+            let assets = common.at("library_assets_full", key)
+            for size in ["image2x", "image"] {
+                guard let images = assets?[size]?.object else { continue }
+                let language = images["english"] ?? images.keys.sorted().first.flatMap { images[$0] }
+                if let url = existing(language?.string) { return url }
+            }
+            return fallbacks.lazy.compactMap { existing($0) }.first
+        }
+        return GameArt(cover: asset("library_capsule", fallbacks: ["library_600x900_2x.jpg", "library_600x900.jpg"]),
+                       hero: asset("library_hero", fallbacks: ["library_hero.jpg"]),
+                       heroBlur: asset("library_hero_blur", fallbacks: []),
+                       logo: asset("library_logo", fallbacks: ["logo.png"]))
+    }
+
+    private static func readUInt32(_ data: Data, _ offset: inout Int) throws -> UInt32 {
+        guard offset + 4 <= data.count else { throw VDFError.truncated(at: offset) }
+        let base = data.startIndex + offset
+        var value: UInt32 = 0
+        for shift in 0..<4 { value |= UInt32(data[base + shift]) << (8 * shift) }
+        offset += 4
+        return value
+    }
+
+    private static func readUInt64(_ data: Data, _ offset: inout Int) throws -> UInt64 {
+        let low = UInt64(try readUInt32(data, &offset))
+        return low | UInt64(try readUInt32(data, &offset)) << 32
+    }
+}
