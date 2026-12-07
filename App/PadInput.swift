@@ -3,7 +3,7 @@ import QuartzCore
 import SwiftUI
 
 enum PadButton: Hashable {
-    case a, b, menu, guide
+    case a, b, x, y, leftShoulder, rightShoulder, menu, guide
 }
 
 // The controller for the app's own screens. The engine owns each pad's valueChangedHandler and calls the listener
@@ -52,9 +52,7 @@ final class PadInput: ObservableObject {
         connected = pad != nil
         var symbols: [PadButton: String] = [:]
         if let pad {
-            symbols[.a] = pad.buttonA.sfSymbolsName
-            symbols[.b] = pad.buttonB.sfSymbolsName
-            symbols[.menu] = pad.buttonMenu.sfSymbolsName
+            for (button, input) in buttons(pad) { symbols[button] = input.sfSymbolsName }
         }
         glyphs = symbols
     }
@@ -79,7 +77,7 @@ final class PadInput: ObservableObject {
             }
         }
         let held = buttonsHeld
-        for (button, input) in [(PadButton.a, pad.buttonA), (.b, pad.buttonB), (.menu, pad.buttonMenu)] {
+        for (button, input) in buttons(pad) {
             if input.isPressed {
                 if pressed.insert(button).inserted { onButton?(button) }
             } else {
@@ -91,6 +89,11 @@ final class PadInput: ObservableObject {
 
     private func step() {
         if let direction = gate.update(held, at: CACurrentMediaTime()) { onDirection?(direction) }
+    }
+
+    private func buttons(_ pad: GCExtendedGamepad) -> [(PadButton, GCControllerButtonInput)] {
+        [(.a, pad.buttonA), (.b, pad.buttonB), (.x, pad.buttonX), (.y, pad.buttonY),
+         (.leftShoulder, pad.leftShoulder), (.rightShoulder, pad.rightShoulder), (.menu, pad.buttonMenu)]
     }
 }
 
@@ -132,7 +135,8 @@ final class InputRouter {
 
     private var context: InputContext {
         InputContext(screen: screen, overlayOpen: state.overlay != nil, modalOpen: state.modalOpen,
-                     menuOpen: state.menuOpen, pageOpen: state.page != nil, signInShown: state.showsSignIn(service))
+                     menuOpen: state.menuOpen, pageOpen: state.page != nil, libraryOpen: state.libraryOpen,
+                     keyboardOpen: state.keyboardOpen, signInShown: state.showsSignIn(service))
     }
 
     func updateGuestInput() {
@@ -154,7 +158,24 @@ final class InputRouter {
             if direction == .down { moveFocus(&state.menuFocus, by: 1, count: state.menuItems.count) }
         case .home:
             if state.focus.move(direction) { Haptics.light() }
-        case .guest, .modal, .page, .signIn:
+        case .page:
+            if let shot = state.viewer {
+                if direction == .left || direction == .right {
+                    state.showShot(shot + (direction == .left ? -1 : 1))
+                }
+            } else if state.pageFocus.move(direction) {
+                Haptics.light()
+            }
+        case .library:
+            if state.grid.move(direction) { Haptics.light() }
+        case .keyboard:
+            if state.keyboard.move(direction) {
+                Haptics.light()
+            } else if direction == .down {
+                state.keyboardOpen = false
+                pad.blockDirection()
+            }
+        case .guest, .modal, .signIn:
             break
         }
     }
@@ -193,15 +214,49 @@ final class InputRouter {
             }
         case .page:
             guard let game = state.pageGame else { return }
+            if state.viewer != nil {
+                if button == .b { state.viewer = nil }
+                return
+            }
             switch button {
             case .a:
-                if service.state == .notSignedIn {
+                switch pageCommand(state.pageFocus, notSignedIn: service.state == .notSignedIn) {
+                case .primary:
+                    primary(game)
+                case .signIn:
                     Haptics.medium()
                     service.showSteam(reason: .signIn)
-                } else {
-                    primary(game)
+                case .openShot(let index):
+                    Haptics.light()
+                    state.viewer = index
+                case .none:
+                    break
                 }
             case .b: state.page = nil
+            case .menu: openMenu()
+            default: break
+            }
+        case .keyboard:
+            switch button {
+            case .a: state.type(state.keyboard.key)
+            case .x: state.type(.delete)
+            case .y: state.type(.space)
+            case .b: state.keyboardOpen = false
+            case .leftShoulder, .rightShoulder: switchTab(button)
+            case .menu: openMenu()
+            default: break
+            }
+        case .library:
+            switch button {
+            case .a:
+                Haptics.light()
+                state.openShelf(state.grid.index)
+            case .b: state.closeLibrary()
+            case .x:
+                Haptics.light()
+                state.cycleSort()
+            case .y: state.keyboardOpen = true
+            case .leftShoulder, .rightShoulder: switchTab(button)
             case .menu: openMenu()
             default: break
             }
@@ -220,10 +275,21 @@ final class InputRouter {
                     Haptics.light()
                     state.page = game.id
                 }
+            case .x:
+                Haptics.light()
+                state.openLibrary()
+            case .y:
+                Haptics.light()
+                state.openSearch(withPad: true)
             case .menu: openMenu()
             default: break
             }
         }
+    }
+
+    private func switchTab(_ button: PadButton) {
+        Haptics.light()
+        state.switchTab(button == .leftShoulder ? state.libraryTab.previous : state.libraryTab.next)
     }
 
     func primary(_ game: Game) {

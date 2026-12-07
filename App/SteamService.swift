@@ -14,6 +14,8 @@ final class SteamService: ObservableObject {
     @Published var notice: String?
     // Installs asked of the client's console, with when, until Steam writes their manifest.
     @Published private(set) var installs: [UInt32: TimeInterval] = [:]
+    // Of those, the ones the client hasn't taken yet: the engine may bring the web helper back for them.
+    @Published private(set) var installsHanded: Set<UInt32> = []
     // Installs the client never started: their page offers Steam's own install window instead.
     @Published private(set) var installsUnanswered: Set<UInt32> = []
 
@@ -163,13 +165,22 @@ final class SteamService: ObservableObject {
     // Without Steam's interface: the client's own console command, the call its install dialog ends in.
     func install(_ game: Game) {
         guard state == .signedIn, game.canRunHere, game.install == .notInstalled, installs[game.id] == nil else { return }
-        guard engine.installSteamApp(UInt(game.id)) else {
-            notice = "Steam didn't take the install of \(game.name). The log has the details."
-            return
-        }
-        installsUnanswered.remove(game.id)
-        installs[game.id] = now
-        log?("MetalDeck: asked Steam to install \(game.name)")
+        let appid = game.id, name = game.name, asked = run
+        installsUnanswered.remove(appid)
+        installs[appid] = now
+        installsHanded.insert(appid)
+        log?("MetalDeck: asked Steam to install \(name)")
+        engine.installSteamApp(UInt(appid), done: { [weak self] started in
+            guard let self, self.run == asked, self.installsHanded.remove(appid) != nil else { return }
+            if started {
+                self.installs[appid] = self.now
+                self.log?("MetalDeck: Steam took the install of \(name)")
+            } else {
+                self.installs[appid] = nil
+                self.installsUnanswered.insert(appid)
+                self.log?("MetalDeck: Steam didn't take the install of \(name)")
+            }
+        })
     }
 
     // After each look at the install states.
@@ -179,7 +190,8 @@ final class SteamService: ObservableObject {
                 installs[appid] = nil
                 continue
             }
-            switch installProgress(askedAt: askedAt, now: now, install: game.install) {
+            switch installProgress(askedAt: askedAt, now: now, install: game.install,
+                                   taken: !installsHanded.contains(appid)) {
             case .waiting:
                 break
             case .started:
@@ -199,8 +211,9 @@ final class SteamService: ObservableObject {
     func showSteam(reason: SteamWindowReason) {
         guard !opening, playing == nil, launching == nil, root?.screenInFront != true else { return }
         let helperRunning = !signedInThisRun || helperRestored
-        switch steamWindowPlan(reason, state: state, helperRunning: helperRunning) {
+        switch steamWindowPlan(reason, state: state, helperRunning: helperRunning, installing: !installsHanded.isEmpty) {
         case .refuse:
+            if !installsHanded.isEmpty { notice = "Steam's window opens once Steam has taken the download." }
             return
         case .showNow:
             openWindow(reason)
@@ -213,7 +226,8 @@ final class SteamService: ObservableObject {
                 try? await Task.sleep(nanoseconds: self?.helperWait ?? 0)
                 guard let self, !Task.isCancelled, self.opening else { return }
                 self.opening = false
-                guard steamWindowPlan(reason, state: self.state, helperRunning: true) == .showNow,
+                guard steamWindowPlan(reason, state: self.state, helperRunning: true,
+                                      installing: !self.installsHanded.isEmpty) == .showNow,
                       self.playing == nil, self.launching == nil, self.root?.screenInFront != true else {
                     if self.state == .signedIn { self.stopHelper(after: 0) }
                     return
@@ -279,6 +293,7 @@ final class SteamService: ObservableObject {
         helperRestored = false
         windowForSignIn = false
         installs = [:]
+        installsHanded = []
         guard [.starting, .connecting, .signedIn, .notSignedIn, .stopped].contains(state) || engine.hasRunningGuests else {
             done()
             return

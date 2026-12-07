@@ -5,7 +5,10 @@ struct GamePage: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     let insets: EdgeInsets
+    let padConnected: Bool
     @State private var entered = false
+
+    private var store: StoreDetails? { state.store[game.id] }
 
     var body: some View {
         GeometryReader { geometry in
@@ -19,16 +22,65 @@ struct GamePage: View {
                                startPoint: .leading, endPoint: .trailing)
                 LinearGradient(colors: [Palette.background.opacity(0), Palette.background.opacity(0.85)],
                                startPoint: UnitPoint(x: 0.5, y: 0.55), endPoint: .bottom)
-                content(size: size)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            content(size: size)
+                                .padding(.leading, insets.leading + 32)
+                                .padding(.top, insets.top + 60)
+                                .padding(.bottom, max(insets.bottom, 14) + 10)
+                                .frame(height: size.height, alignment: .topLeading)
+                                .id(PageZone.action)
+                            GameSections(game: game, store: store, loading: state.storeLoading.contains(game.id),
+                                         state: state, size: size, insets: insets)
+                        }
+                    }
+                    .onChange(of: state.pageFocus.zone) { zone in
+                        withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) {
+                            proxy.scrollTo(zone, anchor: zone == .action ? .top : UnitPoint(x: 0.5, y: 0.35))
+                        }
+                    }
+                }
+                backButton
                     .padding(.leading, insets.leading + 32)
                     .padding(.top, insets.top + 14)
-                    .padding(.bottom, max(insets.bottom, 14) + 14)
+                if let shot = state.viewer, let shots = store?.screenshots, shots.indices.contains(shot) {
+                    ScreenshotViewer(shots: shots, index: shot, size: size, insets: insets,
+                                     show: { state.showShot($0) }, close: { state.viewer = nil })
+                        .transition(.opacity)
+                        .zIndex(1)
+                }
             }
+            .animation(.easeInOut(duration: 0.25), value: state.viewer)
         }
         .ignoresSafeArea()
+        .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
+            if state.viewer == nil && value.startLocation.x < insets.leading + 30 && value.translation.width > 80
+                && abs(value.translation.height) < 60 {
+                state.page = nil
+            }
+        })
         .onAppear {
             withAnimation(.easeOut(duration: 0.6)) { entered = true }
         }
+    }
+
+    private var backButton: some View {
+        Button {
+            Haptics.light()
+            state.page = nil
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.backward")
+                Text(state.libraryOpen ? "Library" : "Home")
+            }
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Palette.primary.opacity(0.85))
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(.ultraThinMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private func hero(size: CGSize) -> some View {
@@ -43,22 +95,7 @@ struct GamePage: View {
 
     private func content(size: CGSize) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                Haptics.light()
-                state.page = nil
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.backward")
-                    Text("Home")
-                }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Palette.primary.opacity(0.85))
-                .padding(.horizontal, 12)
-                .frame(height: 32)
-                .background(.ultraThinMaterial, in: Capsule())
-            }
-            .buttonStyle(.plain)
-            Spacer(minLength: 12)
+            Spacer(minLength: 0)
             title(size: size)
             Text(metaLine)
                 .font(.system(size: 15))
@@ -75,13 +112,21 @@ struct GamePage: View {
                 .padding(.top, 18)
                 .transition(.opacity)
             } else {
-                PrimaryAction(game: game, state: state, service: service)
+                PrimaryAction(game: game, state: state, service: service,
+                              focused: padConnected && state.pageFocus.zone == .action)
                     .padding(.top, 18)
                     .transition(.opacity)
             }
             Spacer(minLength: 12)
             facts
                 .opacity(service.launching == game.id ? 0.4 : 1)
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.down")
+                Text("About, screenshots and details")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Palette.secondary)
+            .padding(.top, 14)
         }
         .frame(maxWidth: size.width * 0.5, alignment: .leading)
         .animation(.easeInOut(duration: 0.25), value: service.launching)
@@ -144,6 +189,7 @@ struct PrimaryAction: View {
     let game: Game
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
+    var focused = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -163,6 +209,11 @@ struct PrimaryAction: View {
                                 in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .shadow(color: enabled ? Palette.accent.opacity(0.45) : .clear, radius: 16, y: 6)
                     .overlay(alignment: .bottom) { progressBar }
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(.white.opacity(focused ? 0.6 : 0), lineWidth: 2)
+                    }
+                    .animation(.easeOut(duration: 0.15), value: focused)
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled)
@@ -213,6 +264,7 @@ struct PrimaryAction: View {
     }
 
     private var asked: Bool { service.installs[game.id] != nil }
+    private var handed: Bool { service.installsHanded.contains(game.id) }
     private var unanswered: Bool { service.installsUnanswered.contains(game.id) }
 
     private var preparing: Bool {
@@ -245,6 +297,7 @@ struct PrimaryAction: View {
     private var title: String {
         guard game.canRunHere else { return "Needs Windows support" }
         if service.opening { return "Opening Steam…" }
+        if handed { return "Asking Steam…" }
         if asked { return "Starting download…" }
         switch game.install {
         case .installed: return "Play"
@@ -256,6 +309,7 @@ struct PrimaryAction: View {
 
     private var reason: String? {
         guard game.canRunHere else { return "Comes with Windows support, later" }
+        if handed { return "Up to a minute. Keep MetalDeck on screen meanwhile" }
         if asked || (game.install != .notInstalled && !game.isInstalled) {
             return "Keep MetalDeck on screen: iOS pauses Steam while it's in the background"
         }

@@ -184,11 +184,13 @@ struct InputContext {
     var modalOpen = false
     var menuOpen = false
     var pageOpen = false
+    var libraryOpen = false
+    var keyboardOpen = false
     var signInShown = false
 }
 
 enum InputTarget: Equatable {
-    case guest, overlay, modal, menu, page, signIn, home
+    case guest, overlay, modal, menu, page, keyboard, library, signIn, home
 }
 
 // Where the controller's moves and presses go.
@@ -197,6 +199,7 @@ func inputTarget(_ context: InputContext) -> InputTarget {
     if context.modalOpen { return .modal }
     if context.menuOpen { return .menu }
     if context.pageOpen { return .page }
+    if context.libraryOpen { return context.keyboardOpen ? .keyboard : .library }
     if context.signInShown { return .signIn }
     return .home
 }
@@ -222,11 +225,13 @@ enum InstallProgress: Equatable {
     case waiting, started, noAnswer
 }
 
-// An install asked of the client through its console: started once Steam writes the game's appmanifest. The client
-// gives no answer on the pipe, so a manifest that never comes is the only sign it didn't take the command.
-func installProgress(askedAt: TimeInterval, now: TimeInterval, install: InstallState,
+// An install asked of the client through its console: started once Steam writes the game's appmanifest. Until the
+// engine says the client took the command (up to about a minute, when it brings the web helper back for it) there is no
+// limit; after that, a manifest that never comes means the download didn't start.
+func installProgress(askedAt: TimeInterval, now: TimeInterval, install: InstallState, taken: Bool = true,
                      limit: TimeInterval = 45) -> InstallProgress {
     if install != .notInstalled { return .started }
+    guard taken else { return .waiting }
     return now - askedAt > limit ? .noAnswer : .waiting
 }
 
@@ -243,9 +248,11 @@ enum SteamWindowPlan: Equatable {
 }
 
 // Steam's window needs its web helper: shown at once while one runs (the first sign-in's, or one restored before),
-// after restoring it otherwise. An install needs a signed-in client.
-func steamWindowPlan(_ reason: SteamWindowReason, state: SteamState, helperRunning: Bool) -> SteamWindowPlan {
-    guard [.connecting, .signedIn, .notSignedIn].contains(state) else { return .refuse }
+// after restoring it otherwise. An install needs a signed-in client. While the engine hands an install over, it may
+// bring the helper back and end it again, which would take the window down with it.
+func steamWindowPlan(_ reason: SteamWindowReason, state: SteamState, helperRunning: Bool,
+                     installing: Bool = false) -> SteamWindowPlan {
+    guard [.connecting, .signedIn, .notSignedIn].contains(state), !installing else { return .refuse }
     switch reason {
     case .install: if state != .signedIn { return .refuse }
     case .signIn: if state == .signedIn { return .refuse }

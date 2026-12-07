@@ -19,6 +19,33 @@ enum InstallState: Equatable {
     case installed(guestDir: String, sizeOnDisk: Int64)
 }
 
+struct GameReview: Equatable {
+    // Steam's review summary, 1 (overwhelmingly negative) to 9 (overwhelmingly positive).
+    let score: Int
+    let percent: Int
+
+    var summary: String {
+        let names = ["Overwhelmingly Negative", "Very Negative", "Negative", "Mostly Negative", "Mixed",
+                     "Mostly Positive", "Positive", "Very Positive", "Overwhelmingly Positive"]
+        return names[min(max(score, 1), 9) - 1]
+    }
+}
+
+enum ControllerSupport: Equatable { case full, partial }
+
+struct GameDetails: Equatable {
+    var developer: String?
+    var publisher: String?
+    var released: Date?
+    var review: GameReview?
+    var metacritic: Int?
+    var controller: ControllerSupport?
+    var languages: [String] = []
+    // Bytes of the Linux or OS-neutral public depots in English; 0 when appinfo gives no sizes.
+    var download: Int64 = 0
+    var disk: Int64 = 0
+}
+
 struct Game: Identifiable, Equatable {
     let id: UInt32
     let name: String
@@ -28,6 +55,7 @@ struct Game: Identifiable, Equatable {
     var install: InstallState
     // nil when the game has no Linux build: it needs Windows support.
     let launch: LaunchEntry?
+    var details = GameDetails()
 
     var canRunHere: Bool { launch != nil }
 
@@ -42,6 +70,7 @@ struct Library: Equatable {
     var recent: [Game] = []
     var installed: [Game] = []
     var all: [Game] = []
+    var readyToInstall: [Game] = []
 
     init(games: [UInt32: Game] = [:]) {
         self.games = games
@@ -50,7 +79,8 @@ struct Library: Equatable {
         recent = Array(byName.filter { $0.lastPlayed != nil }
             .sorted { $0.lastPlayed! > $1.lastPlayed! }
             .prefix(10))
-        installed = byName.filter(\.isInstalled).sorted { first, second in
+        readyToInstall = byName.filter { $0.canRunHere && $0.install == .notInstalled }
+        installed = byName.filter { $0.install != .notInstalled }.sorted { first, second in
             switch (first.lastPlayed, second.lastPlayed) {
             case let (a?, b?): return a > b
             case (_?, nil): return true
@@ -116,7 +146,8 @@ enum SteamLibrary {
                                 lastPlayed: lastPlayed,
                                 playtimeMinutes: played[appid]?.playtime ?? 0,
                                 install: install(appid: appid, folders: folders, guestRoot: guestRoot),
-                                launch: launchEntry(info.at("config", "launch")))
+                                launch: launchEntry(info.at("config", "launch")),
+                                details: details(info))
         }
         return Library(games: games)
     }
@@ -292,6 +323,59 @@ enum SteamLibrary {
             if rank == 0 { break }
         }
         return best?.entry
+    }
+
+    static let languageNames: [String: String] = [
+        "english": "English", "french": "French", "german": "German", "italian": "Italian", "spanish": "Spanish (Spain)",
+        "latam": "Spanish (Latin America)", "portuguese": "Portuguese", "brazilian": "Portuguese (Brazil)",
+        "russian": "Russian", "polish": "Polish", "japanese": "Japanese", "koreana": "Korean",
+        "schinese": "Simplified Chinese", "tchinese": "Traditional Chinese", "turkish": "Turkish", "ukrainian": "Ukrainian",
+        "dutch": "Dutch", "czech": "Czech", "hungarian": "Hungarian", "swedish": "Swedish", "danish": "Danish",
+        "finnish": "Finnish", "norwegian": "Norwegian", "greek": "Greek", "romanian": "Romanian", "bulgarian": "Bulgarian",
+        "thai": "Thai", "vietnamese": "Vietnamese", "arabic": "Arabic", "indonesian": "Indonesian",
+    ]
+
+    private static func details(_ info: VDF) -> GameDetails {
+        let common = info["common"]
+        var details = GameDetails()
+        for association in (common?["associations"]?.object ?? [:]).sorted(by: { (Int($0.key) ?? 0) < (Int($1.key) ?? 0) }) {
+            guard let name = association.value["name"]?.string, !name.isEmpty else { continue }
+            switch association.value["type"]?.string {
+            case "developer" where details.developer == nil: details.developer = name
+            case "publisher" where details.publisher == nil: details.publisher = name
+            default: break
+            }
+        }
+        details.developer = details.developer ?? info.at("extended", "developer")?.string
+        details.publisher = details.publisher ?? info.at("extended", "publisher")?.string
+        if let released = common?["steam_release_date"]?.int ?? common?["original_release_date"]?.int, released > 0 {
+            details.released = Date(timeIntervalSince1970: TimeInterval(released))
+        }
+        if let score = common?["review_score"]?.int, (1...9).contains(score) {
+            details.review = GameReview(score: Int(score), percent: Int(common?["review_percentage"]?.int ?? 0))
+        }
+        if let metacritic = common?["metacritic_score"]?.int, metacritic > 0 { details.metacritic = Int(metacritic) }
+        switch common?["controller_support"]?.string?.lowercased() {
+        case "full": details.controller = .full
+        case "partial": details.controller = .partial
+        default: break
+        }
+        let languages = (common?["supported_languages"]?.object ?? [:])
+            .filter { $0.value["supported"]?.string?.lowercased() == "true" }.keys
+        details.languages = languages.map { languageNames[$0] ?? $0.capitalized }
+            .sorted { ($0 == "English" ? 0 : 1, $0) < ($1 == "English" ? 0 : 1, $1) }
+        for (key, depot) in info["depots"]?.object ?? [:] where UInt32(key) != nil {
+            guard depot["dlcappid"] == nil, depot["sharedinstall"] == nil, depot["depotfromapp"] == nil,
+                  depot["optional"] == nil, let manifest = depot.at("manifests", "public") else { continue }
+            let config = depot["config"]
+            let systems = (config?["oslist"]?.string ?? "").lowercased()
+            let language = (config?["language"]?.string ?? "").lowercased()
+            guard systems.isEmpty || systems.contains("linux"), language.isEmpty || language == "english",
+                  config?["lowviolence"] == nil else { continue }
+            details.download += manifest["download"]?.int ?? 0
+            details.disk += manifest["size"]?.int ?? 0
+        }
+        return details
     }
 
     private static func art(appid: UInt32, common: VDF, cache: URL) -> GameArt {

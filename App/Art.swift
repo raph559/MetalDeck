@@ -31,6 +31,68 @@ actor ArtLoader {
     }
 }
 
+// The store's screenshots, kept on disk in Caches under a hash of their URL and decoded like Steam's own art.
+actor RemoteImages {
+    static let shared = RemoteImages()
+    private let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("store/images")
+    private let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 15
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration)
+    }()
+    private var pending: [URL: Task<URL?, Never>] = [:]
+
+    func file(for url: URL) async -> URL? {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in url.absoluteString.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100_0000_01b3 }
+        let file = folder.appendingPathComponent(String(hash, radix: 16) + ".jpg")
+        if FileManager.default.fileExists(atPath: file.path) { return file }
+        if let task = pending[url] { return await task.value }
+        let task = Task<URL?, Never> { [session, folder] in
+            guard let (data, response) = try? await session.data(from: url),
+                  (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return (try? data.write(to: file, options: .atomic)) == nil ? nil : file
+        }
+        pending[url] = task
+        let result = await task.value
+        pending[url] = nil
+        return result
+    }
+}
+
+// A store image over a dark tile until it has loaded.
+struct RemoteArtView: View {
+    let url: URL
+    // The largest side shown, in points.
+    let side: CGFloat
+    var fit = false
+    @State private var image: CGImage?
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.06)
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: fit ? .fit : .fill)
+                    .transition(.opacity)
+            } else {
+                ProgressView().tint(Palette.secondary)
+            }
+        }
+        .task(id: url) {
+            image = nil
+            guard let file = await RemoteImages.shared.file(for: url) else { return }
+            let loaded = await ArtLoader.shared.image(file, maxPixel: Int(side * scale))
+            withAnimation(.easeOut(duration: 0.25)) { image = loaded }
+        }
+    }
+}
+
 enum Palette {
     static let background = Color(red: 0x10 / 255, green: 0x12 / 255, blue: 0x16 / 255)
     static let accent = Color(red: 0x1f / 255, green: 0x6f / 255, blue: 0xd1 / 255)

@@ -10,7 +10,22 @@ enum HomeCover: String, Identifiable {
 final class HomeState: ObservableObject {
     @Published private(set) var library = Library()
     @Published var focus = FocusGrid(rowCounts: [0, 0, 0])
-    @Published var page: UInt32? { didSet { followDownloads() } }
+    @Published var page: UInt32? { didSet { pageChanged(from: oldValue) } }
+    @Published var pageFocus = PageFocus(shotCount: 0)
+    // The screenshot shown full screen over the page.
+    @Published var viewer: Int?
+    @Published private(set) var store: [UInt32: StoreDetails] = [:]
+    @Published private(set) var storeLoading: Set<UInt32> = []
+    @Published var libraryOpen = false
+    @Published private(set) var libraryTab = LibraryTab.installed
+    @Published private(set) var librarySort = LibrarySort.name
+    @Published var query = "" { didSet { if query != oldValue { refreshShelf(resetFocus: true) } } }
+    @Published var keyboardOpen = false
+    @Published var keyboard = PadKeyboard()
+    @Published var grid = GridFocus(count: 0, columns: 5)
+    @Published private(set) var shelf: [Game] = []
+    // Asks the library screen to put the search field's cursor in, for touch.
+    @Published var wantsSearchField = false
     @Published var menuOpen = false
     @Published var menuFocus = 0
     // The game whose menu is drawn over it (PS in a game).
@@ -38,9 +53,32 @@ final class HomeState: ObservableObject {
     private var downloads: Task<Void, Never>?
     private let engine = MetalSessionController.engine
 
-    static let rowTitles = ["Recent", "Installed", "Library"]
+    static let rowTitles = ["Recent", "Installed", "Ready to install"]
 
-    var rows: [[Game]] { [library.recent, library.installed, library.all] }
+    var rows: [[Game]] { [library.recent, library.installed, library.readyToInstall] }
+
+    static let storeClient: StoreClient = {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 10
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: configuration)
+        return StoreClient(directory: caches.appendingPathComponent("store")) { url in
+            let (data, response) = try await session.data(from: url)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            return data
+        }
+    }()
+
+    var shelfGame: Game? { shelf.indices.contains(grid.index) ? shelf[grid.index] : nil }
+
+    // The first game Steam is downloading, for the top bar.
+    var downloading: Game? {
+        library.installed.first {
+            if case .downloading = $0.install { return true }
+            return false
+        }
+    }
 
     var focusedGame: Game? {
         let rows = rows
@@ -80,16 +118,121 @@ final class HomeState: ObservableObject {
         }
     }
 
+    // The focused game stays focused, in its row or in the row it moved to (Ready to install to Installed).
     private func replace(with loaded: Library) {
         guard loaded != library else { return }
         let focused = focusedGame?.id
         library = loaded
         focus.setRowCounts(rows.map(\.count))
-        if let focused, focusedGame?.id != focused,
-           let column = rows[focus.row].firstIndex(where: { $0.id == focused }) {
-            focus.focus(row: focus.row, column: column)
+        if let focused, focusedGame?.id != focused {
+            let rows = rows
+            let row = rows[focus.row].contains { $0.id == focused } ? focus.row
+                : rows.firstIndex { $0.contains { $0.id == focused } }
+            if let row, let column = rows[row].firstIndex(where: { $0.id == focused }) {
+                focus.focus(row: row, column: column)
+            }
         }
+        refreshShelf(resetFocus: false)
         followDownloads()
+    }
+
+    private func pageChanged(from old: UInt32?) {
+        followDownloads()
+        guard page != old else { return }
+        viewer = nil
+        pageFocus = PageFocus(shotCount: page.flatMap { store[$0] }?.screenshots.count ?? 0)
+        if let page { loadStore(page) }
+    }
+
+    // The page shows appinfo's details at once and the store's when they come, from its cache or the network.
+    private func loadStore(_ appid: UInt32) {
+        guard store[appid] == nil, !storeLoading.contains(appid) else { return }
+        storeLoading.insert(appid)
+        Task { [weak self] in
+            let details = await HomeState.storeClient.details(appid)
+            guard let self else { return }
+            self.storeLoading.remove(appid)
+            if let details { self.store[appid] = details }
+            if self.page == appid { self.pageFocus.setShotCount(details?.screenshots.count ?? 0) }
+        }
+    }
+
+    func showShot(_ index: Int) {
+        guard let count = page.flatMap({ store[$0] })?.screenshots.count, count > 0 else { return }
+        let shot = min(max(index, 0), count - 1)
+        guard shot != viewer else { return }
+        viewer = shot
+        pageFocus.focusShot(shot)
+    }
+
+    func openLibrary() {
+        page = nil
+        if libraryTab == .installed && library.installed.isEmpty { libraryTab = .runsHere }
+        libraryOpen = true
+        refreshShelf(resetFocus: false)
+    }
+
+    func openSearch(withPad: Bool) {
+        page = nil
+        libraryTab = .all
+        query = ""
+        libraryOpen = true
+        refreshShelf(resetFocus: true)
+        if withPad {
+            keyboard = PadKeyboard()
+            keyboardOpen = true
+        } else {
+            wantsSearchField = true
+        }
+    }
+
+    func closeLibrary() {
+        keyboardOpen = false
+        libraryOpen = false
+        if !query.isEmpty { query = "" }
+    }
+
+    func switchTab(_ tab: LibraryTab) {
+        guard tab != libraryTab else { return }
+        libraryTab = tab
+        refreshShelf(resetFocus: true)
+    }
+
+    func setSort(_ sort: LibrarySort) {
+        guard sort != librarySort else { return }
+        librarySort = sort
+        refreshShelf(resetFocus: true)
+    }
+
+    func cycleSort() {
+        setSort(librarySort.next)
+    }
+
+    func type(_ key: KeyboardKey) {
+        Haptics.light()
+        query = PadKeyboard.apply(key, to: query)
+    }
+
+    func openShelf(_ index: Int) {
+        guard shelf.indices.contains(index) else { return }
+        grid.focus(index)
+        page = shelf[index].id
+    }
+
+    func setGridColumns(_ columns: Int) {
+        if grid.columns != columns { grid.setColumns(columns) }
+    }
+
+    // The library screen's games, the focused one kept across install refreshes.
+    private func refreshShelf(resetFocus: Bool) {
+        let focused = resetFocus ? nil : shelfGame?.id
+        shelf = libraryGames(library, tab: libraryTab, sort: librarySort, query: query)
+        grid.setCount(shelf.count)
+        if resetFocus {
+            grid.focus(0)
+        } else if let focused, let index = shelf.firstIndex(where: { $0.id == focused }) {
+            grid.focus(index)
+        }
     }
 
     // Every 3 s while Steam downloads a game or an install asked of it hasn't started, or while the page of a game
@@ -164,6 +307,7 @@ struct HomeScreen: View {
             }
             .ignoresSafeArea()
             .animation(.easeInOut(duration: 0.35), value: state.page)
+            .animation(.easeInOut(duration: 0.3), value: state.libraryOpen)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.menuOpen)
             .animation(.easeInOut(duration: 0.3), value: service.notice)
         }
@@ -224,20 +368,31 @@ struct HomeScreen: View {
                 LibraryRows(state: state, service: service, height: height, insets: insets)
             }
             VStack(spacing: 0) {
-                TopBar(service: service, insets: insets) { open(menu: true) }
+                TopBar(service: service, insets: insets, downloading: state.downloading,
+                       openDownload: { id in state.page = id },
+                       library: { state.openLibrary() },
+                       search: { state.openSearch(withPad: false) },
+                       menu: { open(menu: true) })
                 Spacer()
             }
+            if state.libraryOpen {
+                LibraryScreen(state: state, pad: pad, insets: insets)
+                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .zIndex(0.8)
+            }
             if let game = state.pageGame {
-                GamePage(game: game, state: state, service: service, insets: insets)
+                GamePage(game: game, state: state, service: service, insets: insets, padConnected: pad.connected)
                     .transition(.opacity)
                     .zIndex(1)
             }
-            HintBar(pad: pad, hints: hints)
-                .padding(.trailing, insets.trailing + 24)
-                .padding(.bottom, max(insets.bottom, 12) + 8)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .allowsHitTesting(false)
-                .zIndex(1.5)
+            if !(state.keyboardOpen && state.libraryOpen && state.page == nil && !state.menuOpen) {
+                HintBar(pad: pad, hints: hints)
+                    .padding(.trailing, insets.trailing + 24)
+                    .padding(.bottom, max(insets.bottom, 12) + 8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .allowsHitTesting(false)
+                    .zIndex(1.5)
+            }
             if state.menuOpen {
                 MenuPanel(items: state.menuItems, focus: pad.connected ? state.menuFocus : nil, insets: insets,
                           close: { open(menu: false) }, choose: choose)
@@ -256,6 +411,12 @@ struct HomeScreen: View {
     private var hints: [(PadButton, String)] {
         if state.menuOpen { return [(.a, "Select"), (.b, "Close")] }
         if let game = state.pageGame {
+            if state.viewer != nil { return [(.b, "Close")] }
+            switch state.pageFocus.zone {
+            case .screenshots: return [(.a, "View"), (.b, "Back")]
+            case .details: return [(.b, "Back")]
+            case .action: break
+            }
             if service.state == .notSignedIn { return [(.a, "Sign in"), (.b, "Back")] }
             guard game.canRunHere else { return [(.b, "Back")] }
             switch game.install {
@@ -265,8 +426,12 @@ struct HomeScreen: View {
             case .downloading: return [(.b, "Back")]
             }
         }
+        if state.libraryOpen {
+            if state.keyboardOpen { return [(.a, "Type"), (.x, "Delete"), (.y, "Space"), (.b, "Done")] }
+            return [(.a, "Open"), (.y, "Search"), (.x, "Sort"), (.b, "Back")]
+        }
         if state.showsSignIn(service) { return [(.a, "Sign in"), (.menu, "Menu")] }
-        return [(.a, "Open"), (.menu, "Menu")]
+        return [(.a, "Open"), (.x, "Library"), (.y, "Search"), (.menu, "Menu")]
     }
 
     private func open(menu: Bool) {
@@ -277,6 +442,8 @@ struct HomeScreen: View {
     private func choose(_ item: MenuPanel.Item) {
         state.menuOpen = false
         switch item {
+        case .library: state.openLibrary()
+        case .search: state.openSearch(withPad: pad.connected)
         case .steam: service.showSteam(reason: .menu)
         case .diagnostics: state.cover = .diagnostics
         case .logs: state.cover = .logs
@@ -398,7 +565,7 @@ private struct CoverRow: View {
     }
 }
 
-private struct CoverCard: View {
+struct CoverCard: View {
     let game: Game
     let height: CGFloat
     let focused: Bool
@@ -417,6 +584,17 @@ private struct CoverCard: View {
                         .padding(.vertical, 3)
                         .background(.black.opacity(0.6), in: Capsule())
                         .padding(6)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if case .downloading(let done, let total) = game.install {
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.black.opacity(0.55))
+                        Capsule().fill(Palette.accent)
+                            .frame(width: total > 0 ? (width - 16) * CGFloat(done) / CGFloat(total) : 0)
+                    }
+                    .frame(width: width - 16, height: 4)
+                    .padding(.bottom, 8)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -466,6 +644,10 @@ private struct FocusCaption: View {
 private struct TopBar: View {
     @ObservedObject var service: SteamService
     let insets: EdgeInsets
+    let downloading: Game?
+    let openDownload: (UInt32) -> Void
+    let library: () -> Void
+    let search: () -> Void
     let menu: () -> Void
     @State private var battery = UIDevice.current.batteryLevel
 
@@ -479,7 +661,24 @@ private struct TopBar: View {
             Text("MetalDeck")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.primary)
+            BarButton(symbol: "magnifyingglass", label: "Search", action: search)
+                .padding(.leading, 8)
+            BarButton(symbol: "square.grid.2x2", label: "Library", action: library)
             Spacer()
+            if let game = downloading, case .downloading(let done, let total) = game.install {
+                Button {
+                    Haptics.light()
+                    openDownload(game.id)
+                } label: {
+                    Chip {
+                        Image(systemName: "arrow.down.circle.fill").foregroundStyle(Palette.accent)
+                        Text(game.name).lineLimit(1).frame(maxWidth: 140)
+                        if total > 0 { Text("\(Int(done * 100 / total))%") }
+                    }
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+            }
             if let action = statusAction {
                 Button {
                     Haptics.light()
@@ -579,7 +778,32 @@ private struct TopBar: View {
     }
 }
 
-private struct Chip<Content: View>: View {
+private struct BarButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            Haptics.light()
+            action()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                Text(label)
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(Palette.primary.opacity(0.9))
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(.ultraThinMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+}
+
+struct Chip<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -594,10 +818,12 @@ private struct Chip<Content: View>: View {
 
 struct MenuPanel: View {
     enum Item: CaseIterable {
-        case steam, diagnostics, logs, quit
+        case library, search, steam, diagnostics, logs, quit
 
         var title: String {
             switch self {
+            case .library: return "Library"
+            case .search: return "Search"
             case .steam: return "Steam"
             case .diagnostics: return "Diagnostics"
             case .logs: return "Logs"
@@ -607,6 +833,8 @@ struct MenuPanel: View {
 
         var symbol: String {
             switch self {
+            case .library: return "square.grid.2x2"
+            case .search: return "magnifyingglass"
             case .steam: return "macwindow"
             case .diagnostics: return "stethoscope"
             case .logs: return "text.alignleft"
