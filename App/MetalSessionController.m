@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <stdio.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static NSString *const HUDEnabledKey = @"performanceHUDEnabled";
@@ -228,7 +229,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
         engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent" ] : nil;
         engine.steamWebHelperFlags = kind == MetalSessionSteamHidden ? @[ @"--enable-low-end-device-mode" ] : nil;
-        engine.steamWebHelperOff = NO;
+        engine.steamWebHelperOff = kind == MetalSessionSteamHidden;
         // Test: with no client yet, the engine must refuse the URL.
         [engine record:[NSString stringWithFormat:@"MetalDeck: steam://open/main before Steam starts: %@",
                                                   [engine openSteamURL:@"steam://open/main"] ? @"handed" : @"refused"]];
@@ -529,6 +530,23 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }];
     helper.subtitle = @"Once Steam is signed in; the client keeps running without its interface";
     [steamActions insertObject:helper atIndex:0];
+    UIAction *launch = [UIAction actionWithTitle:@"Start Upload Labs (engine)" image:nil identifier:nil
+                                         handler:^(UIAction *action) {
+        PinguinEngine *engine = MetalSessionController.engine;
+        BOOL started = [engine launchSteamGame:3606890 installDir:@"Upload Labs" executable:@"Upload Labs.x86_64"
+                                     arguments:nil directory:nil exit:^(int status) {
+            NSString *text = status == -1 ? @"MetalDeck: Upload Labs did not start"
+                           : WIFEXITED(status) ? [NSString stringWithFormat:@"MetalDeck: Upload Labs exited with %d", WEXITSTATUS(status)]
+                                               : [NSString stringWithFormat:@"MetalDeck: Upload Labs ended by signal %d", WTERMSIG(status)];
+            [engine record:text];
+            [weak show:text];
+        }];
+        NSString *text = started ? @"MetalDeck: Upload Labs starting" : @"MetalDeck: Upload Labs refused";
+        [engine record:text];
+        [weak show:text];
+    }];
+    launch.subtitle = @"Started by the engine, next to the signed-in client";
+    [steamActions insertObject:launch atIndex:1];
     UIAction *quit = [UIAction actionWithTitle:@"Shut Steam down" image:nil identifier:nil handler:^(UIAction *action) {
         PinguinEngine *engine = MetalSessionController.engine;
         NSString *text = [NSString stringWithFormat:@"MetalDeck: steam -shutdown %@",
