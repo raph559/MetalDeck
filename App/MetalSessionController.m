@@ -486,6 +486,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     NSArray<NSArray<NSString *> *> *commands = @[
         @[ @"Show Steam window", @"" ], @[ @"Steam main window", @"steam://open/main" ],
         @[ @"Steam Big Picture", @"steam://open/bigpicture" ], @[ @"Play Upload Labs", @"steam://rungameid/3606890" ],
+        @[ @"Upload Labs, OpenGL option", @"steam://launch/3606890/Option1" ],
+        @[ @"Upload Labs, default option", @"steam://launch/3606890/Default" ],
+        @[ @"Upload Labs, no option type", @"steam://launch/3606890/None" ],
         @[ @"Install Doki Doki Literature Club", @"steam://install/698780" ]
     ];
     for (NSArray<NSString *> *command in commands) {
@@ -510,6 +513,15 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }];
     helper.subtitle = @"Once Steam is signed in; the client keeps running without its interface";
     [steamActions insertObject:helper atIndex:0];
+    UIAction *quit = [UIAction actionWithTitle:@"Shut Steam down" image:nil identifier:nil handler:^(UIAction *action) {
+        PinguinEngine *engine = MetalSessionController.engine;
+        NSString *text = [NSString stringWithFormat:@"MetalDeck: steam -shutdown %@",
+                                                    [engine shutdownSteam] ? @"handed to Steam" : @"refused"];
+        [engine record:text];
+        [weak show:text];
+    }];
+    quit.subtitle = @"Quits the client cleanly, as steam -shutdown does";
+    [steamActions addObject:quit];
     UIMenu *steam = [UIMenu menuWithTitle:@"Steam commands (test)" image:[UIImage systemImageNamed:@"paperplane"]
                                identifier:nil options:0 children:steamActions];
     UIAction *stop = [UIAction actionWithTitle:@"Stop session" image:[UIImage systemImageNamed:@"stop.fill"] identifier:nil
