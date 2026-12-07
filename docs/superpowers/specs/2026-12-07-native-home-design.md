@@ -1,6 +1,6 @@
 # MetalDeck native home: library, game page and Play
 
-Date: 2026-12-07. Status: draft for approval.
+Date: 2026-12-07. Status: approved 2026-12-07.
 
 ## Intent
 
