@@ -73,23 +73,23 @@ struct RemoteArtView: View {
     @Environment(\.displayScale) private var scale
 
     var body: some View {
-        ZStack {
-            Color.white.opacity(0.06)
-            if let image {
-                Image(decorative: image, scale: 1)
-                    .resizable()
-                    .aspectRatio(contentMode: fit ? .fit : .fill)
-                    .transition(.opacity)
-            } else {
-                ProgressView().tint(Palette.secondary)
+        Color.white.opacity(0.06)
+            .overlay {
+                if let image {
+                    Image(decorative: image, scale: 1)
+                        .resizable()
+                        .aspectRatio(contentMode: fit ? .fit : .fill)
+                        .transition(.opacity)
+                } else {
+                    ProgressView().tint(Palette.secondary)
+                }
             }
-        }
-        .task(id: url) {
-            image = nil
-            guard let file = await RemoteImages.shared.file(for: url) else { return }
-            let loaded = await ArtLoader.shared.image(file, maxPixel: Int(side * scale))
-            withAnimation(.easeOut(duration: 0.25)) { image = loaded }
-        }
+            .task(id: url) {
+                image = nil
+                guard let file = await RemoteImages.shared.file(for: url) else { return }
+                let loaded = await ArtLoader.shared.image(file, maxPixel: Int(side * scale))
+                withAnimation(.easeOut(duration: 0.25)) { image = loaded }
+            }
     }
 }
 
@@ -110,8 +110,7 @@ enum Haptics {
     static func soft() { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
 }
 
-// A full-screen page's column, inside the safe area with a margin. Its width is given outright: a scroll view left to
-// size itself laid Settings out wider than the phone.
+// A full-screen page's column, inside the safe area, starting at the home's margin.
 struct ScreenColumn<Content: View>: View {
     let insets: EdgeInsets
     @ViewBuilder let content: (CGFloat) -> Content
@@ -159,6 +158,26 @@ struct ArtView: View {
     @Environment(\.displayScale) private var scale
 
     var body: some View {
+        Group {
+            if fit {
+                art
+            } else {
+                // Filled art covers the size it is offered without asking for more, which would widen its container.
+                Color.clear.overlay { art }
+            }
+        }
+        .task(id: url) {
+            guard let url else {
+                image = nil
+                return
+            }
+            let loaded = await ArtLoader.shared.image(url, maxPixel: Int(side * scale))
+            withAnimation(.easeOut(duration: 0.25)) { image = loaded }
+        }
+    }
+
+    @ViewBuilder
+    private var art: some View {
         ZStack {
             if image == nil && placeholder {
                 GeneratedTile(game: game)
@@ -169,14 +188,6 @@ struct ArtView: View {
                     .aspectRatio(contentMode: fit ? .fit : .fill)
                     .transition(.opacity)
             }
-        }
-        .task(id: url) {
-            guard let url else {
-                image = nil
-                return
-            }
-            let loaded = await ArtLoader.shared.image(url, maxPixel: Int(side * scale))
-            withAnimation(.easeOut(duration: 0.25)) { image = loaded }
         }
     }
 }

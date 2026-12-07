@@ -549,6 +549,7 @@ private struct LibraryRows: View {
 }
 
 private struct CoverRow: View {
+    private static let glowRoom: CGFloat = 36
     let index: Int
     let games: [Game]
     @ObservedObject var state: HomeState
@@ -582,8 +583,12 @@ private struct CoverRow: View {
                     }
                     .padding(.leading, insets.leading + 24)
                     .padding(.trailing, insets.trailing + 24)
-                    .padding(.vertical, 14)
+                    .padding(.top, 14 + Self.glowRoom)
+                    .padding(.bottom, 14 + Self.glowRoom)
                 }
+                // The scroll view clips what it holds: the room lets the focused cover's glow fade out inside it,
+                // and the row keeps its place.
+                .padding(.vertical, -Self.glowRoom)
                 .onChange(of: focusedRow ? state.focus.column : nil) { column in
                     guard let column, games.indices.contains(column) else { return }
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
