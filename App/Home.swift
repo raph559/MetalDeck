@@ -5,9 +5,15 @@ import UIKit
 public final class MDHome: NSObject {
     @MainActor @objc public static func makeController() -> UIViewController {
         let model = HomeModel()
-        let host = UIHostingController(rootView: HomeView(model: model))
-        model.host = host
-        return host
+        let service = SteamService()
+        let host = UIHostingController(rootView: HomeView(model: model, service: service))
+        let root = RootController(home: host)
+        model.root = root
+        model.service = service
+        service.root = root
+        service.log = { [weak model] line in model?.append(line) }
+        root.onAppear = { [weak model] window in model?.appeared(in: window) }
+        return root
     }
 }
 
@@ -16,9 +22,10 @@ final class HomeModel: ObservableObject {
     @Published private(set) var lines: [String] = []
     @Published private(set) var busy = false
     @Published private(set) var steamInstalled = false
-    weak var host: UIViewController?
+    weak var root: RootController?
+    var service: SteamService?
+    private var window: UIWindow?
     private let engine = MetalSessionController.engine
-    private var autorunChecked = false
     private var support: URL { engine.supportDirectory() }
 
     init() {
@@ -68,18 +75,36 @@ final class HomeModel: ObservableObject {
             .map { $0.replacingOccurrences(of: "PINGUIN ", with: "") }
     }
 
+    func appeared(in window: UIWindow) {
+        self.window = window
+        if !runAutorun() { service?.begin(in: window) }
+    }
+
+    // Steam again once a check or a test session is over.
+    private func restartSteam() {
+        guard let window else { return }
+        service?.begin(in: window)
+    }
+
+    // A test session needs the one guest session: Steam quits cleanly first.
     func play(_ kind: MetalSessionKind) {
-        guard !busy, let host else { return }
+        guard !busy else { return }
         busy = true
-        let session = MetalSessionController.shared
-        session.lineHandler = { [weak self] line in self?.append(line) }
-        session.endHandler = { [weak self] in
+        service?.suspend { [weak self] in
             guard let self else { return }
-            self.busy = false
-            self.refresh()
-            self.append("The session has ended.")
+            let session = MetalSessionController.shared
+            session.lineHandler = { [weak self] line in self?.append(line) }
+            session.endHandler = { [weak self] in
+                guard let self else { return }
+                self.busy = false
+                self.root?.showScreen(false, animated: true)
+                self.refresh()
+                self.append("The session has ended.")
+                self.restartSteam()
+            }
+            session.startTestSession(kind)
+            self.root?.showScreen(true, animated: true)
         }
-        session.presentSession(kind, from: host)
     }
 
     func installSteam() {
@@ -97,7 +122,8 @@ final class HomeModel: ObservableObject {
             if let error {
                 self.append("Steam install failed: \(error)")
             } else {
-                self.append("Steam is installed. Steam needs MetalDeck opened with Launch with JIT.")
+                self.append("Steam is installed.")
+                self.restartSteam()
             }
         })
     }
@@ -107,22 +133,25 @@ final class HomeModel: ObservableObject {
     func run(_ check: Check) {
         guard !busy else { return }
         busy = true
-        let line: (String?) -> Void = { [weak self] text in self?.append(text) }
-        let done: () -> Void = { [weak self] in
-            self?.busy = false
-            self?.refresh()
-        }
-        switch check {
-        case .selfTest: engine.runSelfTest(line: line, done: done)
-        case .vulkan: engine.runVulkanTest(line: line, done: done)
-        case .fex: engine.runFEXTest(line: line, done: done)
+        service?.suspend { [weak self] in
+            guard let self else { return }
+            let line: (String?) -> Void = { [weak self] text in self?.append(text) }
+            let done: () -> Void = { [weak self] in
+                self?.busy = false
+                self?.refresh()
+                self?.restartSteam()
+            }
+            switch check {
+            case .selfTest: self.engine.runSelfTest(line: line, done: done)
+            case .vulkan: self.engine.runVulkanTest(line: line, done: done)
+            case .fex: self.engine.runFEXTest(line: line, done: done)
+            }
         }
     }
 
     // tools/device.py writes the test to run into the support directory before it starts the app.
-    func runAutorun() {
-        guard !autorunChecked else { return }
-        autorunChecked = true
+    // Whether it started a check or a test session, which then starts Steam when it ends.
+    func runAutorun() -> Bool {
         switch engine.takeAutorun() ?? "" {
         case "selftest": run(.selfTest)
         case "vktest": run(.vulkan)
@@ -132,41 +161,22 @@ final class HomeModel: ObservableObject {
         case "vkcube": play(.cube)
         case "x86cube": play(.x86Cube)
         case "opengl": play(.openGL)
-        case "steam": play(.steam)
-        case "steamdeck": play(.steamDeck)
-        case "steamdeckcpu": play(.steamDeckCPU)
-        case "steamhidden": play(.steamHidden)
-        default: break
+        default: return false
         }
+        return true
     }
 }
 
 struct HomeView: View {
     @ObservedObject var model: HomeModel
+    @ObservedObject var service: SteamService
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     if model.steamInstalled {
-                        PlayRow(title: "Steam", detail: "Valve's ARM64 Linux client", symbol: "gamecontroller.fill") {
-                            model.play(.steam)
-                        }
-                        PlayRow(title: "Steam Deck interface (test, GPU)",
-                                detail: "Steam's gamepad interface drawn on the GPU; time how long it takes to appear",
-                                symbol: "rectangle.on.rectangle") {
-                            model.play(.steamDeck)
-                        }
-                        PlayRow(title: "Steam Deck interface (test, CPU)",
-                                detail: "The same, drawn on the CPU as before, to compare",
-                                symbol: "rectangle.on.rectangle") {
-                            model.play(.steamDeckCPU)
-                        }
-                        PlayRow(title: "Steam hidden (test)",
-                                detail: "The client signed in without its window; leave it 3 minutes for its memory",
-                                symbol: "eye.slash") {
-                            model.play(.steamHidden)
-                        }
+                        Text("Steam: \(String(describing: service.state))")
                     } else {
                         PlayRow(title: "Install Steam", detail: "About 650 MB from Valve, no JIT needed",
                                 symbol: "arrow.down.circle.fill") {
@@ -186,32 +196,13 @@ struct HomeView: View {
                     NavigationLink {
                         LogView(model: model)
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Label("Logs", systemImage: "text.alignleft")
-                            if let last = model.lines.last {
-                                Text(last)
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
-                        }
+                        Label("Logs", systemImage: "text.alignleft")
                     }
                 }
             }
             .navigationTitle("MetalDeck")
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    if model.busy {
-                        ProgressView()
-                    }
-                }
-            }
         }
         .preferredColorScheme(.dark)
-        .onAppear {
-            // A session is presented from the hosting controller, which is in the window only after this pass.
-            DispatchQueue.main.async { model.runAutorun() }
-        }
     }
 }
 

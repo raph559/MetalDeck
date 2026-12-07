@@ -7,7 +7,6 @@
 #include <fcntl.h>
 #include <stdatomic.h>
 #include <stdio.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 static NSString *const HUDEnabledKey = @"performanceHUDEnabled";
@@ -16,7 +15,12 @@ static const PerformanceHUDMetrics HUDDefaultMetrics =
     PerformanceHUDFPS | PerformanceHUDFrameInterval | PerformanceHUDMemory | PerformanceHUDMemoryGraph;
 
 static _Atomic unsigned frames_received;
+static _Atomic bool next_frame_wanted;
 static __weak MetalSessionController *existing;
+
+@interface MetalSessionController ()
+- (void)fireNextFrame;
+@end
 
 static void receive_frame(void *context, unsigned width, unsigned height, const uint8_t *bgra) {
     Screen *screen = (__bridge Screen *)context;
@@ -24,6 +28,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     static double last;
     frames++;
     atomic_fetch_add(&frames_received, 1);
+    if (atomic_exchange(&next_frame_wanted, false)) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [existing fireNextFrame]; });
+    }
     // The RFB reader stays on one dispatch block until disconnect, so its Metal drawables are released per frame.
     @autoreleasepool {
         if ([screen showFrame:bgra width:width height:height]) shown++;
@@ -52,7 +59,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     NSTimer *_stall;
     BOOL _running;
     BOOL _stopping;
-    BOOL _steam;
+    void (^_nextFrame)(void);
+    unsigned _nextFrameRequest;
 }
 
 + (MetalSessionController *)shared {
@@ -81,7 +89,6 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     _screen.userInteractionEnabled = YES;
     _screen.input = dispatch_queue_create("metaldeck.input", DISPATCH_QUEUE_SERIAL);
     ScreenInstall(_screen);
-    self.modalPresentationStyle = UIModalPresentationFullScreen;
     return self;
 }
 
@@ -154,6 +161,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [statusStack.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor constant:-24],
         [_statusLabel.widthAnchor constraintLessThanOrEqualToConstant:520],
     ]];
+    _status.hidden = YES;
     [self updateMenu];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sceneActivated:)
                                                name:UISceneDidActivateNotification object:nil];
@@ -166,18 +174,69 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
 
-- (void)presentSession:(MetalSessionKind)kind from:(UIViewController *)presenter {
+- (void)startTestSession:(MetalSessionKind)kind {
     if (_running) {
         [self emit:@"A session is already running: stop it first."];
         return;
     }
     [self loadViewIfNeeded];
     _running = YES;
+    self.mode = MetalScreenTest;
     _statusLabel.text = @"Starting...";
     _status.hidden = NO;
-    // Steam's screen size is taken from the window, so the session starts once the controller is on screen.
+    [self startSession:kind];
+}
+
+- (void)prepareSteamSession {
+    [self loadViewIfNeeded];
+    _running = YES;
+    _status.hidden = YES;
+    [self setUpFrameGeneration];
+    [self updateMenu];
+}
+
+- (void)steamSessionEnded {
+    [self endScreen];
+    [_screen clear];
+    _running = NO;
+    _stopping = NO;
+    [self updateMenu];
+}
+
+- (void)whenNextFrameWithin:(NSTimeInterval)limit ready:(void (^)(void))ready {
+    unsigned request = ++_nextFrameRequest;
+    _nextFrame = [ready copy];
+    atomic_store(&next_frame_wanted, true);
     __weak MetalSessionController *weak = self;
-    [presenter presentViewController:self animated:YES completion:^{ [weak startSession:kind]; }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(limit * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        MetalSessionController *strong = weak;
+        if (strong && strong->_nextFrameRequest == request) [strong fireNextFrame];
+    });
+}
+
+- (void)fireNextFrame {
+    void (^ready)(void) = _nextFrame;
+    _nextFrame = nil;
+    atomic_store(&next_frame_wanted, false);
+    if (ready) ready();
+}
+
+- (void)setMode:(MetalScreenMode)mode {
+    _mode = mode;
+    [self updateMenu];
+}
+
+- (void)setScreenShown:(BOOL)shown {
+    _screenShown = shown;
+    if (shown) {
+        if (_mode != MetalScreenSteam) [self watchForStall];
+    } else {
+        [_stall invalidate];
+        _stall = nil;
+        [_screen resignFirstResponder];
+        [_screen releaseTouch];
+    }
+    [self updateHUDVisibility];
 }
 
 - (void)emit:(NSString *)line {
@@ -199,13 +258,22 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     __weak MetalSessionController *weak = self;
     void (^line)(NSString *) = ^(NSString *text) { [weak show:text]; };
     void (^attach)(int) = ^(int fd) { [weak attachScreen:fd]; };
-    _steam = kind == MetalSessionSteam || kind == MetalSessionSteamDeck || kind == MetalSessionSteamDeckCPU ||
-             kind == MetalSessionSteamHidden;
-    engine.steamSignInChanged = ^(BOOL signedIn) {
-        [weak show:signedIn ? @"MetalDeck: Steam signed in" : @"MetalDeck: Steam not signed in"];
-    };
-    // Frame generation while playing: the engine paces the game to the frames a second to show divided by the
-    // multiplier, and the screen makes the frames between.
+    [self setUpFrameGeneration];
+    [self updateMenu];
+    switch (kind) {
+    case MetalSessionMines: [engine startMinesWithLine:line attach:attach]; break;
+    case MetalSessionGears: [engine startGearsWithLine:line attach:attach]; break;
+    case MetalSessionCube: [engine startCubeWithLine:line attach:attach]; break;
+    case MetalSessionX86Cube: [engine startX86CubeWithLine:line attach:attach]; break;
+    case MetalSessionOpenGL: [engine startOpenGLWithLine:line attach:attach]; break;
+    case MetalSessionDesktop: [engine startDesktopWithLine:line attach:attach]; break;
+    }
+}
+
+// Frame generation while playing: the engine paces the game to the frames a second to show divided by the
+// multiplier, and the screen makes the frames between.
+- (void)setUpFrameGeneration {
+    PinguinEngine *engine = MetalSessionController.engine;
     if (PinguinFrameGeneration()) {
         NSInteger shown = PinguinShownRate();
         NSInteger multiplier = PinguinFrameGenerationMultiplier(), factor = PinguinFactor(shown, multiplier);
@@ -221,44 +289,14 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [self show:text];
         [engine record:text];
     }
-    [self updateMenu];
-    switch (kind) {
-    case MetalSessionSteam:
-    case MetalSessionSteamDeck:
-    case MetalSessionSteamDeckCPU:
-    case MetalSessionSteamHidden:
-        // The Deck interface keeps the Deck's 800 lines, widened to the whole display; the desktop one is 600 high.
-        engine.steamDeckInterface = kind == MetalSessionSteamDeck || kind == MetalSessionSteamDeckCPU;
-        engine.steamWebHelperGPU = kind == MetalSessionSteamDeck;
-        engine.steamArguments = kind == MetalSessionSteamHidden ? @[ @"-silent" ] : nil;
-        engine.steamWebHelperFlags = kind == MetalSessionSteamHidden ? @[ @"--enable-low-end-device-mode" ] : nil;
-        engine.steamWebHelperOff = NO;
-        // The web helper signs Steam in, then the engine ends it; games start through the engine.
-        engine.steamWebHelperUntilSignedIn = kind == MetalSessionSteamHidden;
-        // Test: with no client yet, the engine must refuse the URL.
-        [engine record:[NSString stringWithFormat:@"MetalDeck: steam://open/main before Steam starts: %@",
-                                                  [engine openSteamURL:@"steam://open/main"] ? @"handed" : @"refused"]];
-        engine.steamGeometry = [self steamGeometryWithHeight:engine.steamDeckInterface ? 800 : 600
-                                                wholeDisplay:engine.steamDeckInterface];
-        [engine startSteamWithLine:line attach:attach];
-        break;
-    case MetalSessionMines: [engine startMinesWithLine:line attach:attach]; break;
-    case MetalSessionGears: [engine startGearsWithLine:line attach:attach]; break;
-    case MetalSessionCube: [engine startCubeWithLine:line attach:attach]; break;
-    case MetalSessionX86Cube: [engine startX86CubeWithLine:line attach:attach]; break;
-    case MetalSessionOpenGL: [engine startOpenGLWithLine:line attach:attach]; break;
-    case MetalSessionDesktop: [engine startDesktopWithLine:line attach:attach]; break;
-    }
 }
 
-// Steam's X screen in the display's landscape shape: the whole display for the Deck interface, the safe area for the
-// desktop one, whose windows must stay clear of the camera housing. 600 lines is the desktop client's minimum height.
-- (NSString *)steamGeometryWithHeight:(unsigned)height wholeDisplay:(BOOL)whole {
-    CGSize size = self.view.window.bounds.size;
-    UIEdgeInsets insets = whole ? UIEdgeInsetsZero : self.view.window.safeAreaInsets;
+// Steam's X screen in the display's landscape shape, over the whole display.
+- (NSString *)steamGeometryForWindow:(UIWindow *)window {
+    const unsigned height = 800;
+    CGSize size = window.bounds.size;
     CGFloat longSide = MAX(size.width, size.height), shortSide = MIN(size.width, size.height);
-    CGFloat side = MAX(insets.top, MAX(insets.left, insets.right)), bottom = whole ? 0 : 21;
-    CGFloat aspect = shortSide > bottom ? (longSide - 2 * side) / (shortSide - bottom) : 1.6;
+    CGFloat aspect = shortSide > 0 ? longSide / shortSide : 1.6;
     unsigned width = ((unsigned)(height * aspect + 4)) & ~7u;
     return [NSString stringWithFormat:@"%ux%u", MIN(MAX(width, height * 8 / 5), height * 8 / 3), height];
 }
@@ -291,7 +329,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
             if (screen.rfb == rfb) {
                 screen.rfb = NULL;
                 [strong updateHUDVisibility];
-                if (strong && strong->_running) {
+                if (strong && strong->_running && strong->_mode == MetalScreenTest) {
                     strong->_status.hidden = NO;
                     strong->_statusLabel.text = @"The display closed.";
                 }
@@ -325,36 +363,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 - (void)stop {
     if (!_running || _stopping) return;
     _stopping = YES;
-    [_stall invalidate];
-    _stall = nil;
-    [_screen generateFrames:NO screenRate:0 cycle:NO];
-    [_hud showMetrics:0];
-    [_screen resignFirstResponder];
+    [self endScreen];
     _status.hidden = NO;
-    PinguinEngine *engine = MetalSessionController.engine;
-    __weak MetalSessionController *weak = self;
-    if (_steam && engine.steamGameRunning) {
-        _statusLabel.text = @"Closing the game...";
-        [self show:@"Closing the game..."];
-        if ([engine stopSteamGameWithDone:^(BOOL ended) { [weak quitSteam]; }]) return;
-    }
-    [self quitSteam];
-}
-
-// A Steam client ended any other way starts next time with an update check.
-- (void)quitSteam {
-    PinguinEngine *engine = MetalSessionController.engine;
-    if (_steam && engine.steamClientRunning) {
-        _statusLabel.text = @"Quitting Steam...";
-        [self show:@"Quitting Steam..."];
-        __weak MetalSessionController *weak = self;
-        [engine shutdownSteamWaiting:8 done:^(BOOL exited) { [weak stopEngine]; }];
-        return;
-    }
-    [self stopEngine];
-}
-
-- (void)stopEngine {
     _statusLabel.text = @"Stopping the session...";
     [self show:@"Stopping the session..."];
     __weak MetalSessionController *weak = self;
@@ -362,16 +372,21 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         MetalSessionController *strong = weak;
         if (!strong) return;
         [strong->_screen clear];
-        [strong dismissViewControllerAnimated:YES completion:^{
-            MetalSessionController *view = weak;
-            if (!view) return;
-            view->_running = NO;
-            view->_stopping = NO;
-            [view updateMenu];
-            void (^ended)(void) = view.endHandler;
-            if (ended) ended();
-        }];
+        strong->_running = NO;
+        strong->_stopping = NO;
+        strong->_status.hidden = YES;
+        [strong updateMenu];
+        void (^ended)(void) = strong.endHandler;
+        if (ended) ended();
     }];
+}
+
+- (void)endScreen {
+    [_stall invalidate];
+    _stall = nil;
+    [_screen generateFrames:NO screenRate:0 cycle:NO];
+    [_hud showMetrics:0];
+    [_screen resignFirstResponder];
 }
 
 - (void)toggleKeyboard {
@@ -381,7 +396,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 
 - (void)updateHUDVisibility {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    BOOL active = _running && _screen.rfb &&
+    BOOL active = _running && _screenShown && _screen.rfb &&
                   self.view.window.windowScene.activationState == UISceneActivationStateForegroundActive;
     [_hud showMetrics:active && [defaults boolForKey:HUDEnabledKey] ? [defaults integerForKey:HUDMetricsKey] : 0];
 }
@@ -514,88 +529,26 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [weak show:@"PINGUIN dumping guest processes"];
         [MetalSessionController.engine dumpState];
     }];
-    NSMutableArray<UIMenuElement *> *steamActions = [NSMutableArray array];
-    // Test: commands handed to the running Steam client, as the native home screen will send them.
-    NSArray<NSArray<NSString *> *> *commands = @[
-        @[ @"Show Steam window", @"" ], @[ @"Steam main window", @"steam://open/main" ],
-        @[ @"Steam Big Picture", @"steam://open/bigpicture" ], @[ @"Play Upload Labs", @"steam://rungameid/3606890" ],
-        @[ @"Upload Labs, OpenGL option", @"steam://launch/3606890/Option1" ],
-        @[ @"Upload Labs, default option", @"steam://launch/3606890/Default" ],
-        @[ @"Upload Labs, no option type", @"steam://launch/3606890/None" ],
-        @[ @"Install Doki Doki Literature Club", @"steam://install/698780" ]
-    ];
-    for (NSArray<NSString *> *command in commands) {
-        NSString *url = command[1];
-        UIAction *item = [UIAction actionWithTitle:command[0] image:nil identifier:nil handler:^(UIAction *action) {
-            PinguinEngine *engine = MetalSessionController.engine;
-            BOOL handed = url.length ? [engine openSteamURL:url] : [engine showSteamWindow];
-            NSString *text = [NSString stringWithFormat:@"MetalDeck: %@ %@", url.length ? url : @"show window",
-                                                        handed ? @"handed to Steam" : @"refused"];
-            [engine record:text];
-            [weak show:text];
+    UIAction *leave;
+    if (_mode == MetalScreenTest) {
+        leave = [UIAction actionWithTitle:@"Stop session" image:[UIImage systemImageNamed:@"stop.fill"] identifier:nil
+                                  handler:^(UIAction *action) { [weak stop]; }];
+    } else {
+        BOOL game = _mode == MetalScreenGame;
+        leave = [UIAction actionWithTitle:game ? @"Close the game" : @"Back to MetalDeck"
+                                    image:[UIImage systemImageNamed:game ? @"xmark.circle.fill" : @"chevron.backward"]
+                               identifier:nil
+                                  handler:^(UIAction *action) {
+            void (^handler)(void) = weak.leaveHandler;
+            if (handler) handler();
         }];
-        if (url.length) item.subtitle = url;
-        [steamActions addObject:item];
     }
-    UIAction *helper = [UIAction actionWithTitle:@"Stop Steam's web helper" image:nil identifier:nil
-                                         handler:^(UIAction *action) {
-        PinguinEngine *engine = MetalSessionController.engine;
-        NSString *text = [NSString stringWithFormat:@"MetalDeck: stopped %d web helper processes", [engine stopSteamWebHelper]];
-        [engine record:text];
-        [weak show:text];
-    }];
-    helper.subtitle = @"Once Steam is signed in; the client keeps running without its interface";
-    [steamActions insertObject:helper atIndex:0];
-    UIAction *launch = [UIAction actionWithTitle:@"Start Upload Labs (engine)" image:nil identifier:nil
-                                         handler:^(UIAction *action) {
-        PinguinEngine *engine = MetalSessionController.engine;
-        BOOL started = [engine launchSteamGame:3606890 installDir:@"Upload Labs" executable:@"Upload Labs.x86_64"
-                                     arguments:nil directory:nil exit:^(int status) {
-            NSString *text = status == -1 ? @"MetalDeck: Upload Labs did not start"
-                           : WIFEXITED(status) ? [NSString stringWithFormat:@"MetalDeck: Upload Labs exited with %d", WEXITSTATUS(status)]
-                                               : [NSString stringWithFormat:@"MetalDeck: Upload Labs ended by signal %d", WTERMSIG(status)];
-            [engine record:text];
-            [weak show:text];
-        }];
-        NSString *text = started ? @"MetalDeck: Upload Labs starting" : @"MetalDeck: Upload Labs refused";
-        [engine record:text];
-        [weak show:text];
-    }];
-    launch.subtitle = @"Started by the engine, next to the signed-in client";
-    [steamActions insertObject:launch atIndex:1];
-    UIAction *close = [UIAction actionWithTitle:@"Close the game (engine)" image:nil identifier:nil
-                                        handler:^(UIAction *action) {
-        PinguinEngine *engine = MetalSessionController.engine;
-        CFAbsoluteTime asked = CFAbsoluteTimeGetCurrent();
-        BOOL closing = [engine stopSteamGameWithDone:^(BOOL ended) {
-            NSString *text = [NSString stringWithFormat:@"MetalDeck: game %@ after %.1f s", ended ? @"closed" : @"still runs",
-                                                        CFAbsoluteTimeGetCurrent() - asked];
-            [engine record:text];
-            [weak show:text];
-        }];
-        if (!closing) [weak show:@"MetalDeck: no game runs"];
-    }];
-    [steamActions insertObject:close atIndex:2];
-    UIAction *quit = [UIAction actionWithTitle:@"Shut Steam down" image:nil identifier:nil handler:^(UIAction *action) {
-        PinguinEngine *engine = MetalSessionController.engine;
-        NSString *text = [NSString stringWithFormat:@"MetalDeck: steam -shutdown %@",
-                                                    [engine shutdownSteam] ? @"handed to Steam" : @"refused"];
-        [engine record:text];
-        [weak show:text];
-    }];
-    quit.subtitle = @"Quits the client cleanly, as steam -shutdown does";
-    [steamActions addObject:quit];
-    UIMenu *steam = [UIMenu menuWithTitle:@"Steam commands (test)" image:[UIImage systemImageNamed:@"paperplane"]
-                               identifier:nil options:0 children:steamActions];
-    UIAction *stop = [UIAction actionWithTitle:@"Stop session" image:[UIImage systemImageNamed:@"stop.fill"] identifier:nil
-                                       handler:^(UIAction *action) { [weak stop]; }];
-    stop.attributes = UIMenuElementAttributesDestructive;
+    if (_mode != MetalScreenSteam) leave.attributes = UIMenuElementAttributesDestructive;
     UIMenu *tuning = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
                                   children:@[lowLag, shortQueue]];
     UIMenu *end = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
-                               children:@[dump, stop]];
+                               children:@[dump, leave]];
     NSArray<UIMenuElement *> *items = @[ keyboard, hud, frames, scale, tuning, end ];
-    if (_steam) items = [@[ steam ] arrayByAddingObjectsFromArray:items];
     _menuButton.menu = [UIMenu menuWithTitle:@"" children:items];
 }
 

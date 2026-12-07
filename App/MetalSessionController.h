@@ -4,10 +4,6 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, MetalSessionKind) {
-    MetalSessionSteam,
-    MetalSessionSteamDeck,
-    MetalSessionSteamDeckCPU,
-    MetalSessionSteamHidden,
     MetalSessionMines,
     MetalSessionGears,
     MetalSessionCube,
@@ -16,20 +12,44 @@ typedef NS_ENUM(NSInteger, MetalSessionKind) {
     MetalSessionDesktop,
 };
 
-// One Linux session at a time, fullscreen in landscape: the X server's screen, the performance HUD, touch, keyboard
-// and controller input. The controller and its screen live as long as the process, because the engine keeps the
-// screen as its Vulkan presenter.
+// What the screen shows, which sets the menu's last item: a test session (Stop session), a Steam game (Close the
+// game) or Steam's own window (Back to MetalDeck).
+typedef NS_ENUM(NSInteger, MetalScreenMode) {
+    MetalScreenTest,
+    MetalScreenGame,
+    MetalScreenSteam,
+};
+
+// The X server's screen with the performance HUD, touch, keyboard and controller input. Its view stays in the window
+// under the home for the whole process, because the engine keeps the screen as its Vulkan presenter.
 @interface MetalSessionController : UIViewController
 @property(class, nonatomic, readonly) MetalSessionController *shared;
 // One engine per process: iOS authorizes the JIT region once per launch.
 @property(class, nonatomic, readonly) PinguinEngine *engine;
 // The session's lines, on the main queue.
 @property(nonatomic, copy, nullable) void (^lineHandler)(NSString *line);
-// After a session has stopped and the controller was dismissed.
+// After a test session has stopped.
 @property(nonatomic, copy, nullable) void (^endHandler)(void);
+// The menu's "Close the game" or "Back to MetalDeck".
+@property(nonatomic, copy, nullable) void (^leaveHandler)(void);
+@property(nonatomic) MetalScreenMode mode;
+// Whether the screen is in front of the home: the HUD and the keyboard follow it.
+@property(nonatomic) BOOL screenShown;
 @property(nonatomic, readonly) BOOL running;
-- (void)presentSession:(MetalSessionKind)kind from:(UIViewController *)presenter;
+
+// A test session, started at once; the caller shows the screen. endHandler runs once it has stopped.
+- (void)startTestSession:(MetalSessionKind)kind;
 - (void)stop;
+
+// The background Steam session: the screen is set up to take the X server's display; nothing is shown.
+- (void)prepareSteamSession;
+- (void)attachScreen:(int)fd;
+// ready runs once on the main queue, at the next frame the X server sends or after limit seconds.
+- (void)whenNextFrameWithin:(NSTimeInterval)limit ready:(void (^)(void))ready;
+// After the engine stopped the Steam session.
+- (void)steamSessionEnded;
+// Steam's X screen: the whole display at 800 lines, in the display's landscape shape.
+- (NSString *)steamGeometryForWindow:(UIWindow *)window;
 
 // The app's own standard error, and that of the libraries in it, goes to NativeHost.log beside the engine's logs.
 // Call before UIApplicationMain.
