@@ -21,4 +21,4 @@ Attach these files from MetalDeck's data folder (`Library/Application Support/Pi
 - `NativeSession.log`
 - `NativeHost.log`
 
-They hold your Steam account name and ID; remove them if you prefer.
+They contain your Steam account name and ID; remove those lines first if you prefer.
