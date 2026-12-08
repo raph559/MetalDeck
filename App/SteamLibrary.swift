@@ -207,8 +207,25 @@ enum SteamLibrary {
         let folders = libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot)
         let cache = steamRoot.appendingPathComponent("appcache/librarycache")
         var games = local.games
+        func launchEntry(_ launch: StoreLibraryLaunch) -> LaunchEntry {
+            var entry = LaunchEntry(executable: launch.executable, arguments: splitArguments(launch.arguments),
+                                    workingDir: launch.workingDir.isEmpty ? nil : launch.workingDir)
+            entry.description = launch.description
+            return entry
+        }
         for entry in remote {
-            if games[entry.appId] != nil { continue }
+            let launch = entry.launch.map(launchEntry)
+            let launches = entry.launches.map(launchEntry)
+            // Steam's answer is newer than appinfo.vdf, which a Steam client wrote when it last ran: it says whether
+            // the public branch still has a Linux build, and how big its install is.
+            if var game = games[entry.appId] {
+                game.launch = launch
+                game.launches = launches
+                game.details.download = entry.linuxDownload
+                game.details.disk = entry.linuxDisk
+                games[entry.appId] = game
+                continue
+            }
             var details = GameDetails()
             if !entry.developer.isEmpty { details.developer = entry.developer }
             if !entry.publisher.isEmpty { details.publisher = entry.publisher }
@@ -224,14 +241,6 @@ enum SteamLibrary {
             }
             details.download = entry.linuxDownload
             details.disk = entry.linuxDisk
-            func launchEntry(_ launch: StoreLibraryLaunch) -> LaunchEntry {
-                var entry = LaunchEntry(executable: launch.executable, arguments: splitArguments(launch.arguments),
-                                        workingDir: launch.workingDir.isEmpty ? nil : launch.workingDir)
-                entry.description = launch.description
-                return entry
-            }
-            let launch = entry.launch.map(launchEntry)
-            let launches = entry.launches.map(launchEntry)
             let folder = cache.appendingPathComponent(String(entry.appId))
             func cached(_ names: [String]) -> URL? {
                 names.lazy.map { folder.appendingPathComponent($0) }

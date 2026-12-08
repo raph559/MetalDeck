@@ -146,44 +146,6 @@ fn linux_launch_entries(info: &KVNode) -> Vec<LaunchEntry> {
     ranked.into_iter().map(|(_, _, e)| e).collect()
 }
 
-fn linux_depot_sizes(info: &KVNode) -> (u64, u64) {
-    let Some(depots) = info.child("depots") else {
-        return (0, 0);
-    };
-    let (mut dl, mut disk) = (0u64, 0u64);
-    for depot in &depots.children {
-        if depot.name.parse::<u32>().is_err() || !depot.is_object() {
-            continue;
-        }
-        if depot.child("dlcappid").is_some()
-            || depot.child("sharedinstall").is_some()
-            || depot.child("depotfromapp").is_some()
-            || depot.child("optional").is_some()
-        {
-            continue;
-        }
-        let config = depot.child("config");
-        let oslist = config
-            .map(|c| str_at(c, &["oslist"]).to_ascii_lowercase())
-            .unwrap_or_default();
-        let lang = config
-            .map(|c| str_at(c, &["language"]).to_ascii_lowercase())
-            .unwrap_or_default();
-        let low_v = config.is_some_and(|c| c.child("lowviolence").is_some());
-        if !(oslist.is_empty() || oslist.contains("linux"))
-            || !(lang.is_empty() || lang == "english")
-            || low_v
-        {
-            continue;
-        }
-        if let Some((_, size, download)) = crate::steam::plan::public_manifest(depot) {
-            dl = dl.saturating_add(download);
-            disk = disk.saturating_add(size);
-        }
-    }
-    (dl, disk)
-}
-
 /// Each depot of an app as the size count saw it, for the log when a Linux game's size comes out at 0.
 fn depot_summary(info: &KVNode) -> String {
     let Some(depots) = info.child("depots") else {
@@ -252,7 +214,21 @@ pub fn game_from_appinfo(app_id: u32, appinfo: &KVNode) -> Option<Game> {
     if name.is_empty() {
         return None;
     }
-    let (linux_download, linux_disk) = linux_depot_sizes(info);
+    // A Linux game is one MetalDeck can install for Linux: a Linux launch entry alone, without Linux content in the
+    // public branch, is not. Its size is what that install writes.
+    let linux_plan = crate::steam::plan::plan_app_for_os(
+        app_id,
+        info,
+        &HashSet::new(),
+        None,
+        "english",
+        crate::steam::plan::TargetOs::Linux,
+    )
+    .ok();
+    let (linux_download, linux_disk) = linux_plan
+        .as_ref()
+        .map(|plan| (plan.download_bytes(), plan.install_bytes()))
+        .unwrap_or((0, 0));
     let common = info.child("common");
     let mut developer = String::new();
     let mut publisher = String::new();
@@ -306,7 +282,11 @@ pub fn game_from_appinfo(app_id: u32, appinfo: &KVNode) -> Option<Game> {
             )
         })
         .unwrap_or_default();
-    let linux_launches = linux_launch_entries(info);
+    let linux_launches = if linux_plan.is_some() {
+        linux_launch_entries(info)
+    } else {
+        Vec::new()
+    };
     Some(Game {
         app_id,
         name,
@@ -607,7 +587,9 @@ mod tests {
     #[test]
     fn play_offers_every_linux_entry_of_the_public_branch_default_first() {
         let info = vdf::parse_text(
-            br#""appinfo" { "common" { "name" "Hearts of Iron IV" "type" "game" } "config" { "launch" {
+            br#""appinfo" { "common" { "name" "Hearts of Iron IV" "type" "game" }
+                "depots" { "394362" { "config" { "oslist" "linux" } "manifests" { "public" { "gid" "1" "size" "9" } } } }
+                "config" { "installdir" "Hearts of Iron IV" "launch" {
                 "0" { "executable" "dowser.exe" "arguments" "-- " "type" "default" "config" { "oslist" "windows" } }
                 "2" { "executable" "dowser" "arguments" "-- " "type" "default" "config" { "oslist" "linux" } }
                 "8" { "executable" "hoi4" "config" { "oslist" "linux" "BetaKey" "1.0.0 1.7.1" }
@@ -629,6 +611,43 @@ mod tests {
         assert_eq!(json["games"][0]["launch"]["executable"], "dowser");
         assert_eq!(json["games"][0]["launches"][1]["description"], "Launch game (skip launcher)");
         assert_eq!(json["games"][0]["launches"][1]["executable"], "run_hoi4");
+    }
+
+    #[test]
+    fn a_linux_launch_without_linux_content_in_the_public_branch_is_no_linux_game() {
+        let info = vdf::parse_text(
+            br#""appinfo" { "common" { "name" "Survival" "type" "game" } "config" { "installdir" "Survival"
+                "launch" { "0" { "executable" "Game.exe" "config" { "oslist" "windows" } }
+                           "1" { "executable" "game.sh" "config" { "oslist" "linux" } } } }
+                "depots" {
+                    "11" { "config" { "oslist" "windows" }
+                           "manifests" { "public" { "gid" "5" "size" "100" "download" "40" } } }
+                    "12" { "config" { "oslist" "linux" } } } }"#,
+        )
+        .unwrap();
+        let game = game_from_appinfo(1, &info).unwrap();
+        assert!(game.linux_launch.is_none() && game.linux_launches.is_empty());
+        assert_eq!((game.linux_disk, game.linux_download), (0, 0));
+    }
+
+    #[test]
+    fn a_linux_games_size_is_what_its_install_writes() {
+        let info = vdf::parse_text(
+            br#""appinfo" { "common" { "name" "Colony" "type" "game" } "config" { "installdir" "Colony"
+                "launch" { "0" { "executable" "Colony.x86_64" "config" { "oslist" "linux" } } } }
+                "depots" {
+                    "21" { "config" { "oslist" "linux" "osarch" "64" }
+                           "manifests" { "public" { "gid" "1" "size" "300" "download" "100" } } }
+                    "22" { "config" { "oslist" "linux" "osarch" "32" }
+                           "manifests" { "public" { "gid" "2" "size" "290" "download" "90" } } }
+                    "23" { "manifests" { "public" { "gid" "3" "size" "50" "download" "20" } } }
+                    "24" { "config" { "oslist" "windows" }
+                           "manifests" { "public" { "gid" "4" "size" "999" "download" "999" } } } } }"#,
+        )
+        .unwrap();
+        let game = game_from_appinfo(2, &info).unwrap();
+        assert_eq!(game.linux_launch.as_ref().map(|l| l.executable.as_str()), Some("Colony.x86_64"));
+        assert_eq!((game.linux_disk, game.linux_download), (350, 120));
     }
 
     #[test]
