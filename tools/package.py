@@ -173,7 +173,7 @@ def compile_app(binary):
     command = [*compiler(), "-fobjc-arc", "-framework", "Foundation", "-framework", "UIKit",
                "-framework", "SwiftUI", "-framework", "CoreGraphics", "-framework", "CoreImage",
                "-framework", "Metal", "-framework", "QuartzCore", "-framework", "AVFoundation",
-               "-framework", "GameController", "-framework", "AudioToolbox", "-framework", "CoreHaptics",
+               "-framework", "GameController", "-framework", "CoreHaptics",
                "-weak_framework", "MetalFX",
                "-Wl,-rpath,@executable_path/Frameworks", "-Wl,-rpath,/usr/lib/swift",
                *swift_libraries, "-L", sdk / "usr/lib/swift",

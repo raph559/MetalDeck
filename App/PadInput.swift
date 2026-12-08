@@ -566,7 +566,8 @@ final class InputRouter: HomeActions {
         switch game.install {
         case .installed:
             guard service.canPlay else { return }
-            Feedback.play(.launch)
+            let asks = game.launches.count > 1 && service.keptLaunch(for: game) == nil
+            Feedback.play(asks ? .select : .launch)
             service.play(game)
         case .notInstalled, .downloading:
             guard service.canInstall else { return }

@@ -1,10 +1,10 @@
-import AudioToolbox
+import AVFoundation
 import CoreHaptics
 import UIKit
 
 // The interface's taps and sounds, as Settings allows. A game or a test session in front gets none, but for Quick
-// Access's tap. The sounds are system sounds: the ring/silent switch mutes them and they never touch the audio session,
-// which Pinguin's AudioOut sets up for the game.
+// Access's tap. The sounds play in the audio session Pinguin's AudioOut sets for the games (playback, mixed with other
+// apps'), set the same way from launch: they follow the volume buttons and the silent switch leaves them on, as games.
 enum Feedback {
     enum Cue: Equatable {
         // Focus moved.
@@ -38,17 +38,23 @@ enum Feedback {
         case tick = "Tick", select = "Select", back = "Back", launch = "Launch", panel = "Panel", toggle = "Toggle"
     }
 
-    private static var sounds: [Sound: SystemSoundID] = [:]
+    private static var sounds: [Sound: AVAudioPlayer] = [:]
+    static let level: Float = 0.5
     private static let selection = UISelectionFeedbackGenerator()
     private static var impacts: [UIImpactFeedbackGenerator.FeedbackStyle: UIImpactFeedbackGenerator] = [:]
     private static var lastMove: TimeInterval = 0
 
     // Loads the sounds and wakes the Taptic Engine, so the first tick comes on time.
     static func prepare() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, options: .mixWithOthers)
+        try? session.setActive(true)
         for sound in Sound.allCases where sounds[sound] == nil {
-            guard let url = Bundle.main.url(forResource: sound.rawValue, withExtension: "caf") else { continue }
-            var id: SystemSoundID = 0
-            if AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr { sounds[sound] = id }
+            guard let url = Bundle.main.url(forResource: sound.rawValue, withExtension: "caf"),
+                  let player = try? AVAudioPlayer(contentsOf: url) else { continue }
+            player.volume = level
+            player.prepareToPlay()
+            sounds[sound] = player
         }
         selection.prepare()
     }
@@ -61,8 +67,9 @@ enum Feedback {
             lastMove = now
         }
         if !sessionShown || cue == .panel(open: true) || cue == .panel(open: false) { tap(cue) }
-        guard soundsOn, !sessionShown, let id = sounds[sound(cue)] else { return }
-        AudioServicesPlaySystemSound(id)
+        guard soundsOn, !sessionShown, let player = sounds[sound(cue)] else { return }
+        player.currentTime = 0
+        player.play()
     }
 
     static func tap(_ cue: Cue) {
@@ -102,7 +109,7 @@ enum Feedback {
 // The startup's sound and taps on one timeline: the taps land on the sound's hit, and HomeState's end of the startup
 // cuts both, so a skip leaves nothing playing over the home.
 enum StartupFeedback {
-    private static var sound: SystemSoundID = 0
+    private static var sound: AVAudioPlayer?
     private static var engine: CHHapticEngine?
     private static var player: CHHapticPatternPlayer?
 
@@ -110,8 +117,10 @@ enum StartupFeedback {
     static var needsFallbackTap: Bool { Feedback.hapticsOn && player == nil }
 
     static func prepare() {
-        if Feedback.soundsOn, sound == 0, let url = Bundle.main.url(forResource: "Startup", withExtension: "caf") {
-            AudioServicesCreateSystemSoundID(url as CFURL, &sound)
+        if Feedback.soundsOn, sound == nil, let url = Bundle.main.url(forResource: "Startup", withExtension: "caf") {
+            sound = try? AVAudioPlayer(contentsOf: url)
+            sound?.volume = Feedback.level
+            sound?.prepareToPlay()
         }
         guard Feedback.hapticsOn, player == nil, CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
         do {
@@ -127,27 +136,17 @@ enum StartupFeedback {
 
     // At the sound's start, BootFrame.soundHit before the ignition.
     static func start() {
-        if sound != 0 {
-            let id = sound
-            AudioServicesPlaySystemSoundWithCompletion(id) {
-                DispatchQueue.main.async { if sound == id { stopSound() } }
-            }
-        }
+        sound?.play()
         try? player?.start(atTime: CHHapticTimeImmediate)
     }
 
     static func stop() {
-        stopSound()
+        sound?.stop()
+        sound = nil
         try? player?.stop(atTime: CHHapticTimeImmediate)
         engine?.stop(completionHandler: nil)
         player = nil
         engine = nil
-    }
-
-    private static func stopSound() {
-        guard sound != 0 else { return }
-        AudioServicesDisposeSystemSoundID(sound)
-        sound = 0
     }
 
     // From the sound's start: a click as the line powers on, a rumble rising while the ball charges, a gap while the

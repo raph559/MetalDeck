@@ -34,7 +34,7 @@ func settingsGroups(state: HomeState, service: SteamService) -> [SettingsGroup] 
         ]),
         SettingsGroup(title: "Sound and haptics", items: [
             SettingItem(id: "interfaceSounds", symbol: "speaker.wave.2.fill", title: "Interface sounds",
-                        note: "Soft sounds as you move and choose, and at startup. The silent switch mutes them",
+                        note: "Soft sounds as you move and choose, and at startup, at the volume the buttons set",
                         value: .toggle(settings.interfaceSounds) { settings.interfaceSounds = $0 }),
             SettingItem(id: "haptics", symbol: "hand.tap.fill", title: "Haptics",
                         note: "Taps as you move and choose, and at startup",
