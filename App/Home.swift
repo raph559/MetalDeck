@@ -162,7 +162,17 @@ final class HomeModel: ObservableObject {
         StartupClock.mark("shown")
         append(StartupClock.line())
         self.window = window
-        if !runAutorun() { service?.begin(in: window) }
+        // The first frame reaches the screen before the authorisation stops the process.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            engine.prepareCodeMemory()
+            engine.checkJIT { [weak self] _ in
+                StartupClock.mark("code memory answered")
+                self?.state?.beginBoot()
+                self?.append(StartupClock.line())
+            }
+            if !runAutorun() { service?.begin(in: window) }
+        }
     }
 
     // Steam again once a check or a test session is over.

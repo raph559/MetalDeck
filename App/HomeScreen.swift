@@ -73,6 +73,9 @@ final class HomeState: ObservableObject {
     @Published private(set) var prompt: Prompt?
     @Published var promptFocus = 0
     @Published private(set) var booting = false
+    // When the startup's animation began. Until then it holds its first frame: the debugger's authorisation of
+    // Pinguin's code memory stops the whole process, and comes once that frame is on screen.
+    @Published private(set) var bootBegan: Date?
     // The startup's fade-out: it still takes every press, so none reaches the home before the home shows.
     private(set) var bootFading = false
     @Published var quitting = false
@@ -109,6 +112,12 @@ final class HomeState: ObservableObject {
     func startBoot() {
         guard settings.startupShown else { return }
         booting = true
+    }
+
+    func beginBoot() {
+        guard booting, bootBegan == nil else { return }
+        bootBegan = Date()
+        StartupClock.mark("animation")
         let length = UIAccessibility.isReduceMotionEnabled ? BootScreen.calmLength : BootScreen.length
         DispatchQueue.main.asyncAfter(deadline: .now() + length) { [weak self] in self?.endBoot() }
     }
@@ -356,7 +365,7 @@ struct HomeScreen: View {
                     home(insets: insets, height: geometry.size.height + insets.top + insets.bottom)
                 }
                 if state.booting {
-                    BootScreen(running: { state.booting }) { state.endBoot() }
+                    BootScreen(began: state.bootBegan, running: { state.booting }) { state.endBoot() }
                         .transition(.opacity)
                         .zIndex(5)
                 }

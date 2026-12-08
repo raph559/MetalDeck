@@ -27,6 +27,7 @@ double MDMainStartedTime(void) { return mainStarted; }
 
 int main(int argc, char *argv[]) {
     mainStarted = CFAbsoluteTimeGetCurrent();
+    [PinguinEngine setPreparesCodeMemoryLater:YES];
     @autoreleasepool {
         [MetalSessionController redirectHostErrors];
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(AppDelegate.class));

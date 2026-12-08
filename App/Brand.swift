@@ -66,11 +66,12 @@ struct BootScreen: View {
     static let length: TimeInterval = 3.0
     static let calmLength: TimeInterval = 1.1
     static let fade: TimeInterval = 0.3
+    // Nil while it holds its first frame.
+    let began: Date?
     // Whether the startup still runs: a skip ends it, and the sound and taps then never start.
     let running: () -> Bool
     let skip: () -> Void
     @Environment(\.accessibilityReduceMotion) private var calm
-    @State private var start: Date?
     @State private var shown = false
 
     var body: some View {
@@ -81,7 +82,8 @@ struct BootScreen: View {
                         .opacity(shown ? 1 : 0)
                 } else {
                     TimelineView(.animation) { timeline in
-                        BootScene(frame: BootFrame(t: start.map { timeline.date.timeIntervalSince($0) } ?? 0),
+                        BootScene(frame: BootFrame(t: BootFrame.hold
+                                                       + (began.map { max(timeline.date.timeIntervalSince($0), 0) } ?? 0)),
                                   size: geometry.size)
                     }
                 }
@@ -93,19 +95,24 @@ struct BootScreen: View {
         .ignoresSafeArea()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("MetalDeck")
-        .onAppear(perform: run)
+        .onAppear(perform: appear)
+        .onChange(of: began) { _ in run() }
     }
 
-    private func run() {
-        StartupClock.mark("animation")
+    private func appear() {
+        StartupClock.mark("first frame")
         if calm {
             withAnimation(.easeOut(duration: 0.4)) { shown = true }
             return
         }
-        start = Date()
         StartupFeedback.prepare()
-        later(BootFrame.ignition - BootFrame.soundHit, StartupFeedback.start)
-        if StartupFeedback.needsFallbackTap { later(BootFrame.ignition) { Feedback.tap(.launch) } }
+        run()
+    }
+
+    private func run() {
+        guard !calm, began != nil else { return }
+        StartupFeedback.start()
+        if StartupFeedback.needsFallbackTap { later(BootFrame.ignition - BootFrame.hold) { Feedback.tap(.launch) } }
     }
 
     private func later(_ delay: TimeInterval, _ effect: @escaping () -> Void) {
