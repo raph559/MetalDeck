@@ -24,13 +24,15 @@ MetalDeck is not on the App Store. You install it yourself with LiveContainer, a
 
 ### Quick access in a game
 
-The PS button, or the `...` button on screen, opens quick access over the game:
+In a game, the PS button opens MetalDeck's menu over it (Resume, Quick settings, Close the game, Power). Hold PS to go straight to quick access:
 
 - a performance HUD with the frame rate, frame times, memory, GPU load and thermal state;
 - a frame limit: the screen's highest rate, 80, 60 or 30 frames a second;
 - scaling with MetalFX, FSR 1.0, Sharp or Linear;
 - frame generation (Performance, Balanced or Quality, at x2, x3, x4 or Auto), which you can turn on or off while you play;
-- full screen, rumble, brightness, an on-screen keyboard that types into the game, and Close the game.
+- full screen (from the next game you start), rumble, brightness, and an on-screen keyboard that types into the game.
+
+On touch, the `...` button at the top right of a game holds the game settings and Close the game.
 
 ### Controls
 
