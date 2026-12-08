@@ -644,6 +644,18 @@ func installPrompt(_ game: Game, space: InstallSpace, install: @escaping () -> V
                   eyebrow: "Install", layout: .row, game: game, space: space, focus: 1)
 }
 
+// iOS gives the PS button to its Games app unless the user lists the app iOS sees, LiveContainer, in Home Button
+// Overrides; no app can add itself there.
+func psButtonPrompt(openSettings: @escaping () -> Void) -> Prompt {
+    Prompt(title: "PS button",
+           message: "iOS opens its Games app with the PS button unless LiveContainer is in Home Button Overrides. "
+               + "In Settings, under General › Game Controller, add LiveContainer to Home Button Overrides, and PS "
+               + "opens MetalDeck's menu.",
+           choices: [PromptChoice(title: "Open Settings", role: .normal, run: openSettings),
+                     PromptChoice(title: "Later", role: .cancel, run: {})],
+           eyebrow: "Controller")
+}
+
 // Cancel comes first and is where the controller starts: an uninstall is only one more press away.
 func uninstallPrompt(_ game: Game, uninstall: @escaping () -> Void) -> Prompt {
     Prompt(title: game.name, message: "The game files will be removed from this device.",

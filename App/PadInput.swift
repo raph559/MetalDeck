@@ -14,6 +14,7 @@ final class PadInput: ObservableObject {
     @Published private(set) var connected = false
     @Published private(set) var glyphs: [PadButton: String] = [:]
     var onDirection: ((Direction) -> Void)?
+    var onConnect: (() -> Void)?
     var onButton: ((PadButton) -> Void)?
     var onGuide: ((GuideGesture) -> Void)?
     // Once no button is held any more.
@@ -60,7 +61,9 @@ final class PadInput: ObservableObject {
 
     private func refresh() {
         let pad = GCController.controllers().lazy.compactMap(\.extendedGamepad).first
+        let was = connected
         connected = pad != nil
+        if connected && !was { onConnect?() }
         if pad == nil { cancelGuide() }
         var symbols: [PadButton: String] = [:]
         if let pad {
@@ -159,6 +162,7 @@ final class InputRouter: HomeActions {
         pad.onButton = { [weak self] button in self?.press(button) }
         pad.onGuide = { [weak self] gesture in self?.guide(gesture) }
         pad.onRelease = { [weak self] in self?.updateGuestInput() }
+        pad.onConnect = { [weak self] in self?.offerPSButtonHelp() }
         root.onScreenChange = { [weak self] in self?.screenChanged() }
         state.actions = self
         updateGuestInput()
@@ -188,9 +192,19 @@ final class InputRouter: HomeActions {
     private var settingsItems: [SettingItem] { settingsGroups(state: state, service: service).flatMap(\.items) }
     private var downloadIDs: [UInt32] { downloadEntries(library: state.library, service: service).map(\.id) }
 
+    // Said once, the first time a controller is on the home with nothing else asked.
+    private func offerPSButtonHelp() {
+        let key = "psButtonHelpShown"
+        guard pad.connected, screen == .none, !state.booting, !state.bootFading, state.prompt == nil,
+              state.cover == nil, !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        state.ask(psButtonPrompt { openControllerSettings() })
+    }
+
     // A game or a test coming in front takes the place of the home's menus.
     private func screenChanged() {
         Feedback.sessionShown = screen != .none
+        if screen == .none { offerPSButtonHelp() }
         if screen != .none && state.overlay == nil {
             state.menuOpen = false
             state.quickOpen = false
@@ -445,6 +459,7 @@ final class InputRouter: HomeActions {
         pad.blockDirection()
         pad.cancelGuide()
         updateGuestInput()
+        offerPSButtonHelp()
     }
 
     private func guide(_ gesture: GuideGesture) {

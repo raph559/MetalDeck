@@ -41,6 +41,11 @@ func settingsGroups(state: HomeState, service: SteamService) -> [SettingsGroup] 
                         value: .toggle(settings.haptics) { settings.haptics = $0 }),
         ]),
         SettingsGroup(title: "Games", items: settings.gameItems),
+        SettingsGroup(title: "Controller", items: [
+            SettingItem(id: "psButton", symbol: "playstation.logo", title: "PS button",
+                        note: "Add LiveContainer to Home Button Overrides in iOS, so PS opens MetalDeck's menu",
+                        value: .action("Open Settings") { openControllerSettings() }),
+        ]),
         SettingsGroup(title: "System", items: [
             SettingItem(id: "diagnostics", symbol: "stethoscope", title: "Diagnostics",
                         note: "Checks and test sessions", value: .action(nil) { state.cover = .diagnostics }),
@@ -51,6 +56,19 @@ func settingsGroups(state: HomeState, service: SteamService) -> [SettingsGroup] 
             SettingItem(id: "version", symbol: "info.circle.fill", title: "MetalDeck", value: .info(appVersion())),
         ]),
     ]
+}
+
+// Settings' Game Controller page has no documented link: the undocumented one, then Settings itself, then
+// LiveContainer's own page there.
+@MainActor
+func openControllerSettings() {
+    let links = ["App-prefs:General&path=GAME_CONTROLLER", "App-prefs:", UIApplication.openSettingsURLString]
+        .compactMap(URL.init(string:))
+    func open(_ index: Int) {
+        guard links.indices.contains(index) else { return }
+        UIApplication.shared.open(links[index]) { opened in if !opened { open(index + 1) } }
+    }
+    open(0)
 }
 
 @MainActor
