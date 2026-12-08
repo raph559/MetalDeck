@@ -36,6 +36,8 @@ protocol HomeActions: AnyObject {
 final class HomeState: ObservableObject {
     @Published private(set) var library = Library()
     var libraryRead: ((Library) -> Void)?
+    // The side of the screen the notch or Dynamic Island is on, from how the phone is held.
+    @Published var housing: HousingSide?
     @Published var focus = FocusGrid(rowCounts: [0, 0, 0])
     @Published var page: UInt32? { didSet { pageChanged(from: oldValue) } }
     @Published var pageFocus = PageFocus(shotCount: 0)
@@ -330,7 +332,7 @@ struct HomeScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let insets = geometry.safeAreaInsets
+            let insets = homeInsets(geometry.safeAreaInsets, housing: state.housing)
             ZStack {
                 if state.overlay != nil {
                     MenusOver(state: state, service: service, pad: pad, game: state.overlayGame, inGame: true,
@@ -710,6 +712,11 @@ private struct FocusCaption: View {
     }
 }
 
+func homeInsets(_ safe: EdgeInsets, housing: HousingSide?) -> EdgeInsets {
+    let sides = sideMargins(leading: safe.leading, trailing: safe.trailing, housing: housing)
+    return EdgeInsets(top: safe.top, leading: sides.leading, bottom: safe.bottom, trailing: sides.trailing)
+}
+
 private struct TopBar: View {
     @ObservedObject var service: SteamService
     let insets: EdgeInsets
@@ -797,8 +804,8 @@ private struct TopBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Quick settings")
         }
-        .padding(.leading, insets.leading + 24)
-        .padding(.trailing, insets.trailing + 24)
+        .padding(.leading, topBarSideMargin(insets.leading) + 24)
+        .padding(.trailing, topBarSideMargin(insets.trailing) + 24)
         .padding(.top, insets.top + 8)
         .padding(.bottom, 8)
         .background(alignment: .top) {

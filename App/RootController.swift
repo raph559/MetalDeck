@@ -8,6 +8,7 @@ final class RootController: UIViewController {
     private(set) var screenInFront = false
     var onAppear: ((UIWindow) -> Void)?
     var onScreenChange: (() -> Void)?
+    var onHousing: ((HousingSide?) -> Void)?
     private var appeared = false
 
     init(home: UIViewController) {
@@ -35,6 +36,30 @@ final class RootController: UIViewController {
         guard !appeared, let window = view.window else { return }
         appeared = true
         onAppear?(window)
+        reportHousing()
+        NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            // The interface turns a moment after the device does.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                self?.reportHousing()
+            }
+        }
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+    }
+
+    // Turning the phone from one landscape side to the other keeps the view's size, so the side is read again after.
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.reportHousing() }
+    }
+
+    private func reportHousing() {
+        switch view.window?.windowScene?.interfaceOrientation {
+        case .landscapeRight: onHousing?(.leading)
+        case .landscapeLeft: onHousing?(.trailing)
+        default: onHousing?(nil)
+        }
     }
 
     func showScreen(_ front: Bool, animated: Bool) {

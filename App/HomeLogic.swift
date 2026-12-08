@@ -755,3 +755,20 @@ struct FrameWatch {
 func launchChoiceTitle(_ entry: LaunchEntry, game: String) -> String {
     entry.description.isEmpty ? "Play \(game)" : entry.description
 }
+
+// In landscape iOS gives the same side margin left and right, but the sensor housing (notch or Dynamic Island) is on
+// one side only, midway up. The other side keeps what the rounded corners need.
+enum HousingSide: Equatable { case leading, trailing }
+
+private let cornerMargin = 12.0
+
+func sideMargins(leading: Double, trailing: Double, housing: HousingSide?) -> (leading: Double, trailing: Double) {
+    switch housing {
+    case .leading: return (leading, min(trailing, cornerMargin))
+    case .trailing: return (min(leading, cornerMargin), trailing)
+    case nil: return (leading, trailing)
+    }
+}
+
+// The top bar runs above the housing, so on both sides it only keeps clear of the corners.
+func topBarSideMargin(_ safe: Double) -> Double { min(safe, cornerMargin) }
