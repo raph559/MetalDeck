@@ -40,7 +40,7 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // screen can take it, and shown in the session menu, so the two never disagree.
 @property(nonatomic) BOOL hudShown;
 // The game over the whole display, rounded corners included; off, the full height between the safe area's sides,
-// with the X screen resized to that shape. From the next game started while one is on the screen, else at once.
+// with the X screen resized to that shape. At once.
 @property(nonatomic) BOOL fullScreen;
 @property(nonatomic) NSInteger upscaler;
 // The frames a second shown, 0 for the screen's highest: at once while frames are made, else from the next game.

@@ -47,7 +47,9 @@ In a game, the PS button opens MetalDeck's menu over it (Resume, Quick settings,
 - a frame limit: the screen's highest rate, 80, 60 or 30 frames a second;
 - scaling with MetalFX, FSR 1.0, Sharp or Linear;
 - frame generation (Performance, Balanced or Quality, at x2, x3, x4 or Auto), which you can turn on or off while you play;
-- full screen (from the next game you start), rumble, brightness, and an on-screen keyboard that types into the game.
+- full screen, rumble, brightness, and an on-screen keyboard that types into the game.
+
+Full screen changes the game's screen at once. A game that keeps the size it started with stays cut until you pick the new resolution in its own options or restart it.
 
 On touch, the `...` button at the top right of a game holds the game settings and Close the game.
 
