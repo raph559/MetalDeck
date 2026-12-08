@@ -74,7 +74,7 @@ final class HomeState: ObservableObject {
     @Published var promptFocus = 0
     @Published private(set) var booting = false
     private var bootTimeUp = false
-    private var codeMemoryReady = false
+    @Published private(set) var codeMemoryReady = false
     // The startup's fade-out: it still takes every press, so none reaches the home before the home shows.
     private(set) var bootFading = false
     @Published var quitting = false
@@ -108,24 +108,24 @@ final class HomeState: ObservableObject {
     var shelfGame: Game? { shelf.indices.contains(grid.index) ? shelf[grid.index] : nil }
 
     // The startup, unless Settings turned it off. The home ends it on time whatever the animation does, once Pinguin's
-    // code memory is authorised.
+    // code memory is authorised. The animation only starts then (BootScreen), so its time counts from there.
     func startBoot() {
         guard settings.startupShown else { return }
         booting = true
-        let length = UIAccessibility.isReduceMotionEnabled ? BootScreen.calmLength : BootScreen.length
+        if UIAccessibility.isReduceMotionEnabled { bootTimeUpAfter(BootScreen.calmLength) }
+    }
+
+    func codeMemoryAnswered() {
+        codeMemoryReady = true
+        if booting && !UIAccessibility.isReduceMotionEnabled { bootTimeUpAfter(BootScreen.handover + BootScreen.length) }
+        endBootWhenReady()
+    }
+
+    private func bootTimeUpAfter(_ length: TimeInterval) {
         DispatchQueue.main.asyncAfter(deadline: .now() + length) { [weak self] in
             self?.bootTimeUp = true
             self?.endBootWhenReady()
         }
-    }
-
-    // The debugger stops the whole process while it authorises the code memory: once the startup's animation has
-    // come to rest and its sound has ended, so its last frame stays on screen meanwhile.
-    var codeMemoryWait: TimeInterval { booting && !UIAccessibility.isReduceMotionEnabled ? BootFrame.rest : 0.1 }
-
-    func codeMemoryAnswered() {
-        codeMemoryReady = true
-        endBootWhenReady()
     }
 
     private func endBootWhenReady() {
@@ -375,7 +375,7 @@ struct HomeScreen: View {
                     home(insets: insets, height: geometry.size.height + insets.top + insets.bottom)
                 }
                 if state.booting {
-                    BootScreen(running: { state.booting }) { state.endBoot() }
+                    BootScreen(held: !state.codeMemoryReady, running: { state.booting }) { state.endBoot() }
                         .transition(.opacity)
                         .zIndex(5)
                 }

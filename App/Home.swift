@@ -162,7 +162,9 @@ final class HomeModel: ObservableObject {
         StartupClock.mark("shown")
         append(StartupClock.line())
         self.window = window
-        DispatchQueue.main.asyncAfter(deadline: .now() + (state?.codeMemoryWait ?? 0.1)) { [weak self] in
+        // As soon as a frame is on screen: the debugger stops the whole process while it authorises the code memory,
+        // and StikDebug leaves without authorising it when asked after about 4 s.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             guard let self else { return }
             StartupClock.mark("code memory asked")
             engine.prepareCodeMemory()

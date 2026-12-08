@@ -60,17 +60,22 @@ struct BrandMark: View {
 
 // MetalDeck's opening: a line of light powers on and draws into a point, the point charges into the ball while the
 // halves of the M come out of the dark around it, they snap shut and the ball lights with a shockwave and the startup
-// sound's hit, light runs over the metal and the name comes up (BootFrame times it). HomeState owns the deadline and
-// the fade to the home.
+// sound's hit, light runs over the metal and the name comes up (BootFrame times it). While held, the settled logo
+// stands still instead: the debugger stops the whole process while it authorises Pinguin's code memory, so the
+// animation plays once that is over. HomeState owns the deadline and the fade to the home.
 struct BootScreen: View {
     static let length: TimeInterval = 3.0
     static let calmLength: TimeInterval = 1.1
     static let fade: TimeInterval = 0.3
+    // From the still logo to the animation's dark first frame.
+    static let handover: TimeInterval = 0.25
+    let held: Bool
     // Whether the startup still runs: a skip ends it, and the sound and taps then never start.
     let running: () -> Bool
     let skip: () -> Void
     @Environment(\.accessibilityReduceMotion) private var calm
     @State private var start: Date?
+    @State private var playing = false
     @State private var shown = false
 
     var body: some View {
@@ -79,11 +84,13 @@ struct BootScreen: View {
                 if calm {
                     BootScene(frame: BootFrame(t: BootFrame.rest), size: geometry.size)
                         .opacity(shown ? 1 : 0)
-                } else {
+                } else if let start {
                     TimelineView(.animation) { timeline in
-                        BootScene(frame: BootFrame(t: start.map { timeline.date.timeIntervalSince($0) } ?? 0),
-                                  size: geometry.size)
+                        BootScene(frame: BootFrame(t: timeline.date.timeIntervalSince(start)), size: geometry.size)
                     }
+                } else {
+                    BootScene(frame: BootFrame(t: BootFrame.rest), size: geometry.size)
+                        .opacity(playing ? 0 : 1)
                 }
             }
             .contentShape(Rectangle())
@@ -94,6 +101,7 @@ struct BootScreen: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("MetalDeck")
         .onAppear(perform: run)
+        .onChange(of: held) { held in if !held { play() } }
     }
 
     private func run() {
@@ -102,10 +110,18 @@ struct BootScreen: View {
             withAnimation(.easeOut(duration: 0.4)) { shown = true }
             return
         }
-        start = Date()
+        if !held { play() }
+    }
+
+    private func play() {
+        guard !calm, !playing else { return }
         StartupFeedback.prepare()
-        later(BootFrame.ignition - BootFrame.soundHit, StartupFeedback.start)
-        if StartupFeedback.needsFallbackTap { later(BootFrame.ignition) { Feedback.tap(.launch) } }
+        withAnimation(.easeIn(duration: Self.handover)) { playing = true }
+        later(Self.handover) {
+            start = Date()
+            later(BootFrame.ignition - BootFrame.soundHit, StartupFeedback.start)
+            if StartupFeedback.needsFallbackTap { later(BootFrame.ignition) { Feedback.tap(.launch) } }
+        }
     }
 
     private func later(_ delay: TimeInterval, _ effect: @escaping () -> Void) {
