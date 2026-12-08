@@ -252,37 +252,85 @@ struct PromptPanel: View {
     @ObservedObject var pad: PadInput
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(prompt.title)
-                .font(.system(size: 20, weight: .bold))
+                .font(.system(size: 22, weight: .bold))
                 .foregroundStyle(Palette.primary)
-                .padding(.horizontal, 14)
-            Text(prompt.message)
-                .font(.system(size: 14))
-                .foregroundStyle(Palette.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
-            ForEach(prompt.choices.indices, id: \.self) { index in
-                let choice = prompt.choices[index]
-                MenuRow(title: choice.title, symbol: choice.role == .cancel ? "xmark" : "checkmark",
-                        focused: pad.connected && state.promptFocus == index,
-                        tint: choice.role == .cancel ? Palette.secondary : Palette.accent) {
-                    Haptics.light()
-                    state.answer(index)
+            if !prompt.message.isEmpty {
+                Text(prompt.message)
+                    .font(.system(size: 15))
+                    .foregroundStyle(Palette.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
+            VStack(spacing: 10) {
+                ForEach(prompt.choices.indices, id: \.self) { index in
+                    PromptButton(title: prompt.choices[index].title,
+                                 look: look(index),
+                                 focused: pad.connected && state.promptFocus == index) {
+                        Haptics.light()
+                        state.answer(index)
+                    }
                 }
             }
-            HintBar(pad: pad, hints: prompt.cancel == nil ? [(.a, "Select")] : [(.a, "Select"), (.b, "Cancel")])
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, 10)
+            .padding(.top, 22)
+            if pad.connected {
+                HintBar(pad: pad, hints: prompt.cancel == nil ? [(.a, "Select")] : [(.a, "Select"), (.b, "Cancel")])
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.top, 14)
+            }
         }
-        .padding(16)
-        .frame(width: 440)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(24)
+        .frame(width: 460)
+        .background(Palette.background.opacity(0.92), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.08))
+            RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.08))
         }
-        .shadow(color: .black.opacity(0.5), radius: 30, y: 10)
+        .shadow(color: .black.opacity(0.55), radius: 40, y: 14)
+    }
+
+    // The first answer that isn't Cancel is the main one, drawn like the game page's Play button.
+    private func look(_ index: Int) -> PromptButton.Look {
+        if prompt.choices[index].role == .cancel { return .quiet }
+        return index == prompt.choices.firstIndex { $0.role != .cancel } ? .main : .other
+    }
+}
+
+struct PromptButton: View {
+    enum Look { case main, other, quiet }
+    let title: String
+    let look: Look
+    let focused: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(look == .quiet && !focused ? Palette.secondary : .white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.horizontal, 18)
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(.white.opacity(focused ? 0.7 : 0), lineWidth: 2)
+                }
+                .shadow(color: look == .main ? Palette.accent.opacity(focused ? 0.55 : 0.35) : .clear, radius: 14, y: 5)
+                .scaleEffect(focused ? 1.02 : 1)
+                .animation(.easeOut(duration: 0.12), value: focused)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var fill: Color {
+        switch look {
+        case .main: return Palette.accent
+        case .other: return Color.white.opacity(focused ? 0.18 : 0.10)
+        case .quiet: return Color.white.opacity(focused ? 0.12 : 0)
+        }
     }
 }
 
