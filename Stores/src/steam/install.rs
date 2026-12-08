@@ -10,7 +10,7 @@ use crate::steam::plan::{AppPlan, TargetOs};
 use crate::steam::register::{self, InstalledDepot, LibraryRoot, SharedInstall, Takeover};
 use crate::steam::session::Session;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -37,6 +37,27 @@ pub struct StartRequest {
     pub ca_bundle_path: String,
     pub max_workers: usize,
     pub process_workers: usize,
+    /// The space the install may take, as the phone counts it (purgeable caches included); None skips the check.
+    pub free_bytes: Option<u64>,
+}
+
+/// The bytes an install still has to write when they are more than the free space; files already in the game's
+/// folder (a resumed or updated install) are written over in place.
+pub fn space_shortfall(total: u64, present: u64, free: u64) -> Option<u64> {
+    let to_write = total.saturating_sub(present);
+    (to_write > free).then_some(to_write)
+}
+
+fn folder_bytes(path: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else { return 0 };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => folder_bytes(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// Decode/write threads when the caller passes 0: half the cores, between 2 and 6.
@@ -384,6 +405,13 @@ pub fn run(
     let total: u64 = game_depots.iter().map(|(p, _)| depot_bytes(p)).sum::<u64>()
         + shared_jobs.iter().map(|(p, _)| depot_bytes(p)).sum::<u64>();
     progress.total.store(total, Ordering::Relaxed);
+    if let Some(free) = req.free_bytes {
+        let present = folder_bytes(&req.game_library.common_dir(&plan.install_dir));
+        if let Some(needed) = space_shortfall(total, present, free) {
+            log(&format!("not enough space: {needed} bytes to write, {free} free"));
+            return fail(format!("not_enough_space:{needed}:{free}"));
+        }
+    }
 
     let max_workers = if req.max_workers == 0 {
         DEFAULT_MAX_WORKERS
@@ -590,6 +618,14 @@ mod tests {
 
     fn seen(recorder: &Recorder) -> Vec<(u64, u64, String)> {
         recorder.0.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn an_install_that_does_not_fit_is_refused_with_what_it_still_writes() {
+        assert_eq!(space_shortfall(1000, 0, 999), Some(1000));
+        assert_eq!(space_shortfall(1000, 0, 1000), None);
+        assert_eq!(space_shortfall(1000, 400, 599), Some(600));
+        assert_eq!(space_shortfall(1000, 1500, 0), None);
     }
 
     #[test]

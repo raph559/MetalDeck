@@ -269,6 +269,25 @@ struct PromptPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
             }
+            if !prompt.details.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(prompt.details.indices, id: \.self) { index in
+                        let detail = prompt.details[index]
+                        HStack {
+                            Text(detail.label)
+                                .foregroundStyle(Palette.secondary)
+                            Spacer(minLength: 12)
+                            Text(detail.value)
+                                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(detail.problem ? Palette.problem : Palette.primary)
+                        }
+                        .font(.system(size: 15))
+                    }
+                }
+                .padding(14)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.top, 16)
+            }
             VStack(spacing: 10) {
                 ForEach(prompt.choices.indices, id: \.self) { index in
                     PromptButton(title: prompt.choices[index].title,

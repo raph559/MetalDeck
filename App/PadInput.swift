@@ -555,7 +555,12 @@ final class InputRouter: HomeActions {
         case .notInstalled, .downloading:
             guard service.canInstall else { return }
             Haptics.medium()
-            service.install(game)
+            if case .notInstalled = game.install {
+                let service = service
+                state.ask(installPrompt(game.name, space: service.installSpace(for: game)) { service.install(game) })
+            } else {
+                service.install(game)
+            }
         }
     }
 

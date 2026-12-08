@@ -281,6 +281,7 @@ pub extern "C" fn md_stores_install_app(
     library_host: *const c_char,
     library_guest: *const c_char,
     journal_dir: *const c_char,
+    free_bytes: i64,
     progress_cb: Option<ProgressCallback>,
     progress_ctx: *mut c_void,
 ) -> *mut c_char {
@@ -327,6 +328,7 @@ pub extern "C" fn md_stores_install_app(
         ca_bundle_path: String::new(),
         max_workers: 12,
         process_workers: 4,
+        free_bytes: u64::try_from(free_bytes).ok(),
     };
     let events = CallbackEvents {
         cb: progress_cb,

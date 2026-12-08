@@ -218,13 +218,15 @@ enum StoreBridge {
 
     static func installApp(appId: UInt32, targetOs: String = "linux", language: String = "english",
                            steamRoot: String, libraryHost: String, libraryGuest: String, journalDir: String,
+                           freeBytes: Int64?,
                            onProgress: @escaping @Sendable (Int64, Int64, String) -> Void) async -> StoreInstallResult {
         await Task.detached(priority: .userInitiated) {
             let box = ProgressBox(onProgress)
             let opaque = Unmanaged.passRetained(box).toOpaque()
             defer { Unmanaged<ProgressBox>.fromOpaque(opaque).release() }
             let obj = takeJSON(md_stores_install_app(appId, targetOs, language, steamRoot, libraryHost,
-                                                     libraryGuest, journalDir, storeProgressTrampoline, opaque))
+                                                     libraryGuest, journalDir, freeBytes ?? -1,
+                                                     storeProgressTrampoline, opaque))
             if obj["ok"] as? Bool == true {
                 return .ok(alreadyInstalled: obj["alreadyInstalled"] as? Bool ?? false)
             }

@@ -24,6 +24,7 @@ void md_stores_sign_out(const char *steam_root, const char *registry_vdf, bool c
 
 char *md_stores_load_library(void);
 
+// free_bytes: the space the install may take; a negative value skips the check.
 char *md_stores_install_app(uint32_t app_id,
                             const char *target_os,
                             const char *language,
@@ -31,6 +32,7 @@ char *md_stores_install_app(uint32_t app_id,
                             const char *library_host,
                             const char *library_guest,
                             const char *journal_dir,
+                            int64_t free_bytes,
                             md_stores_progress_cb progress_cb,
                             void *progress_ctx);
 void md_stores_cancel_install(uint32_t app_id);

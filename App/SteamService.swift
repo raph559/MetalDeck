@@ -375,6 +375,28 @@ final class SteamService: ObservableObject {
         download(game.id, name: game.name, total: game.details.disk, listedWhenDone: true)
     }
 
+    // The space installing the game takes, with the runtime when it comes too, and the space left for it.
+    func installSpace(for game: Game) -> InstallSpace {
+        var pending = game
+        pending.install = .downloading(done: 0, total: game.details.disk)
+        let runtime = SteamLibrary.installState(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
+        let withRuntime = storeState.isSignedIn && !steamRuntimeTried && steamRuntimeNeeded(runtime, games: [pending])
+        return InstallSpace(game: game.details.disk, runtime: withRuntime ? steamRuntimeDisk : 0, free: freeSpace())
+    }
+
+    // What iOS would free for an app the user installs, less what the downloads running now still write.
+    private func freeSpace() -> Int64? {
+        let key = URLResourceKey.volumeAvailableCapacityForImportantUsageKey
+        guard let free = (try? guestRoot.resourceValues(forKeys: [key]))?.volumeAvailableCapacityForImportantUsage
+        else { return nil }
+        let pending = downloads.reduce(Int64(0)) { sum, entry in
+            let (appid, download) = entry
+            let total = download.total > 0 ? download.total : appid == steamRuntimeAppID ? steamRuntimeDisk : 0
+            return sum + max(0, total - download.done)
+        }
+        return max(0, free - pending)
+    }
+
     // The library as the home read it: a Linux game on disk brings the runtime, as with the Steam client.
     func libraryRead(_ library: Library) {
         installSteamRuntime(for: Array(library.games.values))
@@ -390,6 +412,7 @@ final class SteamService: ObservableObject {
     }
 
     private func download(_ appid: UInt32, name: String, total: Int64, listedWhenDone: Bool) {
+        let free = freeSpace()
         downloads[appid] = StoreDownload(done: 0, total: total, phase: "preparing")
         downloadOrder.removeAll { $0 == appid }
         downloadOrder.append(appid)
@@ -412,7 +435,7 @@ final class SteamService: ObservableObject {
             let outcome = await StoreBridge.installApp(
                 appId: appid, targetOs: "linux", language: "english",
                 steamRoot: steamRoot, libraryHost: steamRoot, libraryGuest: guestLib, journalDir: journal,
-                onProgress: reportProgress
+                freeBytes: free, onProgress: reportProgress
             )
             guard let self else { return }
             switch outcome {
@@ -435,7 +458,7 @@ final class SteamService: ObservableObject {
                 case .cancelled:
                     break
                 case .failed(let err):
-                    self.notice = .problem("Could not install \(name): \(err)")
+                    self.notice = .problem(installErrorText(err, name: name))
                 }
             }
         }

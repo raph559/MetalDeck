@@ -581,6 +581,54 @@ func steamRuntimeNeeded(_ runtime: InstallState, games: [Game]) -> Bool {
     }
 }
 
+// What the runtime takes on disk once installed, for the space an install asks for before its exact size is known.
+let steamRuntimeDisk: Int64 = 711_000_000
+
+// The space an install takes, asked before it starts as Steam does. The game's size is 0 when Steam doesn't say and the
+// free space nil when iOS doesn't: neither blocks, and the installer checks again with the exact size.
+struct InstallSpace: Equatable {
+    let game: Int64
+    let runtime: Int64
+    let free: Int64?
+
+    var needed: Int64 { game + runtime }
+    var fits: Bool { free.map { $0 >= needed } ?? true }
+}
+
+func installPrompt(_ name: String, space: InstallSpace, install: @escaping () -> Void) -> Prompt {
+    let needed = space.needed > 0 ? formatSize(bytes: space.needed) : "Unknown"
+    var details = [PromptDetail(label: "Space needed", value: needed)]
+    if let free = space.free {
+        details.append(PromptDetail(label: "Available", value: formatSize(bytes: free)))
+        details.append(space.fits
+            ? PromptDetail(label: "Left after install", value: formatSize(bytes: free - space.needed))
+            : PromptDetail(label: "Missing", value: formatSize(bytes: space.needed - free), problem: true))
+    }
+    let runtime = space.runtime > 0
+        ? "Includes \(steamRuntimeName) (\(formatSize(bytes: space.runtime))), which Linux games need." : ""
+    if let free = space.free, !space.fits {
+        let missing = formatSize(bytes: space.needed - free)
+        return Prompt(title: "Not enough space",
+                      message: "Free up \(missing) on this device to install \(name). \(runtime)"
+                          .trimmingCharacters(in: .whitespaces),
+                      choices: [PromptChoice(title: "OK", role: .cancel, run: {})], details: details)
+    }
+    return Prompt(title: "Install \(name)?", message: runtime,
+                  choices: [PromptChoice(title: "Install", role: .normal, run: install),
+                            PromptChoice(title: "Cancel", role: .cancel, run: {})],
+                  details: details)
+}
+
+// The installer's refusal for lack of space comes as "not_enough_space:<bytes to write>:<bytes free>".
+func installErrorText(_ error: String, name: String) -> String {
+    let parts = error.split(separator: ":")
+    if parts.count == 3, parts[0] == "not_enough_space", let needed = Int64(parts[1]), let free = Int64(parts[2]) {
+        let (needs, has) = (formatSize(bytes: needed), formatSize(bytes: free))
+        return "Not enough space for \(name): it needs \(needs) and \(has) is free."
+    }
+    return "Could not install \(name): \(error)"
+}
+
 // The library with the runtime in it, so its download lists like a game's. It is not a game the home shows.
 func withSteamRuntime(_ games: [UInt32: Game]) -> [UInt32: Game] {
     var games = games
@@ -681,11 +729,18 @@ struct PromptChoice {
     let run: () -> Void
 }
 
+struct PromptDetail {
+    let label: String
+    let value: String
+    var problem = false
+}
+
 struct Prompt: Identifiable {
     let id = UUID()
     let title: String
     let message: String
     let choices: [PromptChoice]
+    var details: [PromptDetail] = []
     // The answer the controller starts on.
     var focus = 0
 
