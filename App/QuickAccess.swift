@@ -91,7 +91,7 @@ final class EngineSettings: ObservableObject {
     }
 
     func quickItems(inGame: Bool, keyboard: @escaping () -> Void) -> [SettingItem] {
-        var items = [hud, frameLimit, scaling] + generation
+        var items = [hud, frameLimit, scaling, fullScreen] + generation
         items.append(SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
                                  value: .level(brightness) { [weak self] in self?.setBrightness($0) }))
         if inGame {
@@ -102,7 +102,7 @@ final class EngineSettings: ObservableObject {
     }
 
     // Settings' Games section: what each game starts with.
-    var gameItems: [SettingItem] { generation + [frameLimit, scaling, hud] }
+    var gameItems: [SettingItem] { generation + [frameLimit, scaling, fullScreen, hud] }
 
     // The multiplier only counts while frames are made.
     private var generation: [SettingItem] {
@@ -114,6 +114,13 @@ final class EngineSettings: ObservableObject {
         return SettingItem(id: "hud", symbol: "speedometer", title: "Performance HUD",
                            note: "Frame rate and memory over the game",
                            value: .toggle(session.hudShown) { session.hudShown = $0 })
+    }
+
+    private var fullScreen: SettingItem {
+        let session = self.session
+        return SettingItem(id: "fullscreen", symbol: "aspectratio", title: "Full screen",
+                           note: "The whole display, rounded corners included. At once",
+                           value: .toggle(session.fullScreen) { session.fullScreen = $0 })
     }
 
     private var frameLimit: SettingItem {

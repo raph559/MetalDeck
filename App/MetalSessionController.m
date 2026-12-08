@@ -11,6 +11,7 @@
 
 static NSString *const HUDEnabledKey = @"performanceHUDEnabled";
 static NSString *const HUDMetricsKey = @"performanceHUDMetrics";
+static NSString *const FullScreenKey = @"fullScreen";
 static const PerformanceHUDMetrics HUDDefaultMetrics =
     PerformanceHUDFPS | PerformanceHUDFrameInterval | PerformanceHUDMemory | PerformanceHUDMemoryGraph;
 
@@ -68,6 +69,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     void (^_shown)(void);
     unsigned _showRequest;
     CFTimeInterval _showAsked;
+    NSArray<NSLayoutConstraint *> *_wholeDisplay;
+    NSArray<NSLayoutConstraint *> *_safeArea;
 }
 
 + (MetalSessionController *)shared {
@@ -90,7 +93,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 - (instancetype)initWithNibName:(NSString *)nibName bundle:(NSBundle *)bundle {
     if (!(self = [super initWithNibName:nibName bundle:bundle])) return nil;
     [NSUserDefaults.standardUserDefaults registerDefaults:@{HUDMetricsKey: @(HUDDefaultMetrics), FrameGenWideKey: @YES,
-                                                            FrameGenHoldKey: @YES}];
+                                                            FrameGenHoldKey: @YES, FullScreenKey: @YES}];
     // Low input lag and the short screen queue cost a game nothing it would notice, so they are always on.
     [NSUserDefaults.standardUserDefaults removeObjectForKey:PinguinLowInputLagKey];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:PinguinShortScreenQueueKey];
@@ -158,12 +161,22 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     UILayoutGuide *safe = all.safeAreaLayoutGuide;
     NSLayoutConstraint *hudWidth = [_hud.widthAnchor constraintEqualToConstant:206];
     hudWidth.priority = UILayoutPriorityDefaultHigh;
-    // The whole display, past the safe area: the X screen has the display's shape and size.
-    [NSLayoutConstraint activateConstraints:@[
+    // The whole display, past the safe area: the X screen has the display's shape and size. Inside the safe area
+    // the screen fits its picture, smaller, clear of the rounded corners and the sensor housing.
+    _wholeDisplay = @[
         [_screen.topAnchor constraintEqualToAnchor:all.topAnchor],
         [_screen.leadingAnchor constraintEqualToAnchor:all.leadingAnchor],
         [_screen.trailingAnchor constraintEqualToAnchor:all.trailingAnchor],
         [_screen.bottomAnchor constraintEqualToAnchor:all.bottomAnchor],
+    ];
+    _safeArea = @[
+        [_screen.topAnchor constraintEqualToAnchor:safe.topAnchor],
+        [_screen.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [_screen.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [_screen.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+    ];
+    [NSLayoutConstraint activateConstraints:self.fullScreen ? _wholeDisplay : _safeArea];
+    [NSLayoutConstraint activateConstraints:@[
         [_hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [_hud.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
         [_hud.trailingAnchor constraintLessThanOrEqualToAnchor:_menuButton.leadingAnchor constant:-8],
@@ -460,6 +473,21 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     [self updateHUDVisibility];
 }
 
+- (BOOL)fullScreen { return [NSUserDefaults.standardUserDefaults boolForKey:FullScreenKey]; }
+
+- (void)setFullScreen:(BOOL)fullScreen {
+    if (fullScreen == self.fullScreen) return;
+    [NSUserDefaults.standardUserDefaults setBool:fullScreen forKey:FullScreenKey];
+    if (self.isViewLoaded) {
+        [NSLayoutConstraint deactivateConstraints:fullScreen ? _safeArea : _wholeDisplay];
+        [NSLayoutConstraint activateConstraints:fullScreen ? _wholeDisplay : _safeArea];
+        [UIView animateWithDuration:0.25 animations:^{ [self.view layoutIfNeeded]; }];
+    }
+    void (^log)(NSString *) = _screen.log;
+    if (log) log(fullScreen ? @"MetalDeck: full screen on" : @"MetalDeck: full screen off, inside the safe area");
+    [self updateMenu];
+}
+
 - (NSInteger)upscaler {
     NSInteger upscaler = [NSUserDefaults.standardUserDefaults integerForKey:@"upscaler"];
     return upscaler >= 0 && upscaler < Upscalers ? upscaler : UpscalerMetalFX;
@@ -644,6 +672,13 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
                                identifier:nil options:0 children:scales];
     scale.subtitle = ScaleNames[upscaler];
 
+    UIAction *whole = [UIAction actionWithTitle:@"Full screen" image:[UIImage systemImageNamed:@"aspectratio"]
+                                     identifier:nil handler:^(UIAction *action) {
+        [weak setFullScreen:!weak.fullScreen];
+    }];
+    whole.subtitle = @"The whole display, rounded corners included";
+    whole.state = self.fullScreen ? UIMenuElementStateOn : UIMenuElementStateOff;
+
     UIAction *dump = [UIAction actionWithTitle:@"Log guest state" image:[UIImage systemImageNamed:@"doc.text.magnifyingglass"]
                                     identifier:nil handler:^(UIAction *action) {
         [weak show:@"PINGUIN dumping guest processes"];
@@ -665,7 +700,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     leave.attributes = UIMenuElementAttributesDestructive;
     UIMenu *end = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
                                children:@[dump, leave]];
-    NSArray<UIMenuElement *> *items = @[ keyboard, hud, frames, limitMenu, scale, end ];
+    NSArray<UIMenuElement *> *items = @[ keyboard, hud, frames, limitMenu, scale, whole, end ];
     _menuButton.menu = [UIMenu menuWithTitle:@"" children:items];
     void (^changed)(void) = self.settingsChanged;
     if (changed) changed();
