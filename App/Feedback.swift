@@ -105,39 +105,68 @@ enum Feedback {
     }
 }
 
-// The startup's sound and taps on one timeline: the taps land on the sound's hit, and HomeState's end of the startup
-// cuts both, so a skip leaves nothing playing over the home.
+// The startup's sound and taps as one Core Haptics pattern, so the taps land on the sound's hit. The pattern goes to
+// the haptic server with its start time before the code memory is asked for, as the animation goes to the render
+// server: the debugger stops this whole process while it authorises the code memory, during the startup. Without
+// haptics hardware there is no Core Haptics and the sound plays from this process. HomeState's end of the startup cuts
+// both, so a skip leaves nothing playing over the home.
 enum StartupFeedback {
-    private static var sound: AVAudioPlayer?
     private static var engine: CHHapticEngine?
     private static var player: CHHapticPatternPlayer?
+    private static var sound: AVAudioPlayer?
+    // What plays the sound and the taps, and how they were started, for MetalDeck.log.
+    private(set) static var route: String?
 
     // Haptics are on but Core Haptics can't play the pattern.
     static var needsFallbackTap: Bool { Feedback.hapticsOn && player == nil }
 
     static func prepare() {
-        if Feedback.soundsOn, sound == nil, let url = Bundle.main.url(forResource: "Startup", withExtension: "caf") {
-            sound = try? AVAudioPlayer(contentsOf: url)
-            sound?.volume = Feedback.level
-            sound?.prepareToPlay()
+        guard engine == nil, sound == nil else { return }
+        let url = Feedback.soundsOn ? Bundle.main.url(forResource: "Startup", withExtension: "caf") : nil
+        guard url != nil || Feedback.hapticsOn else { return }
+        var refusal = "no haptics hardware"
+        if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+            do {
+                // The shared session, so the sound follows the volume buttons and the silent switch as the others do.
+                let engine = try CHHapticEngine(audioSession: AVAudioSession.sharedInstance())
+                // Without its default fade in and out.
+                let resource = try url.map {
+                    try engine.registerAudioResource($0, options: [CHHapticAudioResourceKeyUseVolumeEnvelope: false])
+                }
+                try engine.start()
+                player = try engine.makePlayer(with: pattern(sound: resource))
+                self.engine = engine
+                route = [url == nil ? nil : "the sound", Feedback.hapticsOn ? "the taps" : nil].compactMap { $0 }
+                    .joined(separator: " and ") + " in a Core Haptics pattern"
+                return
+            } catch {
+                player = nil
+                refusal = "\(error)"
+            }
         }
-        guard Feedback.hapticsOn, player == nil, CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
-        do {
-            let engine = try CHHapticEngine()
-            engine.playsHapticsOnly = true
-            try engine.start()
-            player = try engine.makePlayer(with: pattern())
-            self.engine = engine
-        } catch {
-            player = nil
-        }
+        route = [url == nil ? nil : "the sound from AVAudioPlayer", Feedback.hapticsOn ? "a tap from UIKit" : nil]
+            .compactMap { $0 }.joined(separator: " and ") + ", without Core Haptics: \(refusal)"
+        guard let url else { return }
+        sound = try? AVAudioPlayer(contentsOf: url)
+        sound?.volume = Feedback.level
+        sound?.prepareToPlay()
     }
 
     // `time` is the sound's start in media time, BootFrame.soundHit before the ignition.
     static func start(at time: CFTimeInterval) {
-        let delay = max(time - CACurrentMediaTime(), 0)
-        if let sound { sound.play(atTime: sound.deviceCurrentTime + delay) }
-        if let engine { try? player?.start(atTime: engine.currentTime + delay) }
+        let delay = time - CACurrentMediaTime()
+        if delay < 0 { note("set \(Int(-delay * 1000)) ms late") }
+        if let sound { sound.play(atTime: sound.deviceCurrentTime + max(delay, 0)) }
+        guard let engine, let player else { return }
+        do {
+            try player.start(atTime: engine.currentTime + max(delay, 0))
+        } catch {
+            note("its start failed: \(error)")
+        }
+    }
+
+    private static func note(_ text: String) {
+        route = route.map { "\($0), \(text)" } ?? text
     }
 
     static func stop() {
@@ -151,7 +180,13 @@ enum StartupFeedback {
 
     // From the sound's start: a click as the line powers on, a rumble rising while the ball charges, a gap while the
     // halves snap shut, the hit with a falling rumble, and a tick on the glint.
-    private static func pattern() throws -> CHHapticPattern {
+    private static func pattern(sound: CHHapticAudioResourceID?) throws -> CHHapticPattern {
+        let audio = sound.map {
+            [CHHapticEvent(audioResourceID: $0, parameters: [
+                CHHapticEventParameter(parameterID: .audioVolume, value: Feedback.level),
+            ], relativeTime: 0)]
+        } ?? []
+        guard Feedback.hapticsOn else { return try CHHapticPattern(events: audio, parameterCurves: []) }
         let zero = BootFrame.ignition - BootFrame.soundHit
         let hit = BootFrame.soundHit, charge = 0.32 - zero, snap = 0.93 - zero
         let events = [
@@ -168,7 +203,7 @@ enum StartupFeedback {
             CHHapticParameterCurve.ControlPoint(relativeTime: hit + 0.4, value: 0),
             CHHapticParameterCurve.ControlPoint(relativeTime: hit + 0.42, value: 1),
         ], relativeTime: 0)
-        return try CHHapticPattern(events: events, parameterCurves: [swell])
+        return try CHHapticPattern(events: audio + events, parameterCurves: [swell])
     }
 
     private static func event(_ type: CHHapticEvent.EventType, at time: TimeInterval, duration: TimeInterval = 0,

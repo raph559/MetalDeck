@@ -179,6 +179,7 @@ final class HomeModel: ObservableObject {
             StartupClock.mark("code memory answered")
             self?.state?.codeMemoryAnswered()
             self?.append(StartupClock.line())
+            self?.append(StartupFeedback.route.map { "MetalDeck: startup sound and taps: \($0)" })
         }
         if !runAutorun() { service?.begin(in: window) }
     }
