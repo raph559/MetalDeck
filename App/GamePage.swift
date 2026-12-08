@@ -42,7 +42,7 @@ struct GamePage: View {
                     }
                 }
                 backButton
-                    .padding(.leading, insets.leading + 32)
+                    .padding(.leading, edgeRowMargin(insets.leading) + 32)
                     .padding(.top, insets.top + 14)
                 if let shot = state.viewer, let shots = store?.screenshots, shots.indices.contains(shot) {
                     ScreenshotViewer(shots: shots, index: shot, size: size, insets: insets,

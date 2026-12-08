@@ -125,6 +125,13 @@ struct ScreenColumn<Content: View>: View {
     }
 }
 
+extension View {
+    func headerRow(_ insets: EdgeInsets) -> some View {
+        padding(.leading, edgeRowMargin(insets.leading) - insets.leading)
+            .padding(.trailing, edgeRowMargin(insets.trailing) - insets.trailing)
+    }
+}
+
 // A game with no art in Steam's cache: a dark gradient of its own hue, with its name.
 struct GeneratedTile: View {
     let game: Game

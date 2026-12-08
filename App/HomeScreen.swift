@@ -440,7 +440,7 @@ struct HomeScreen: View {
             }
             if showsHints {
                 HintBar(pad: pad, hints: hints)
-                    .padding(.trailing, insets.trailing + 24)
+                    .padding(.trailing, edgeRowMargin(insets.trailing) + 24)
                     .padding(.bottom, max(insets.bottom, 12) + 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .allowsHitTesting(false)
@@ -804,8 +804,8 @@ private struct TopBar: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Quick settings")
         }
-        .padding(.leading, topBarSideMargin(insets.leading) + 24)
-        .padding(.trailing, topBarSideMargin(insets.trailing) + 24)
+        .padding(.leading, edgeRowMargin(insets.leading) + 24)
+        .padding(.trailing, edgeRowMargin(insets.trailing) + 24)
         .padding(.top, insets.top + 8)
         .padding(.bottom, 8)
         .background(alignment: .top) {

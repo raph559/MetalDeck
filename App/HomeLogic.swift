@@ -770,5 +770,5 @@ func sideMargins(leading: Double, trailing: Double, housing: HousingSide?) -> (l
     }
 }
 
-// The top bar runs above the housing, so on both sides it only keeps clear of the corners.
-func topBarSideMargin(_ safe: Double) -> Double { min(safe, cornerMargin) }
+// Rows along the top or bottom edge run past the housing, so on both sides they only keep clear of the corners.
+func edgeRowMargin(_ safe: Double) -> Double { min(safe, cornerMargin) }

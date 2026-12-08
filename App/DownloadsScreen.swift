@@ -46,6 +46,7 @@ struct DownloadsScreen: View {
             ScreenColumn(insets: insets) { width in
                 VStack(alignment: .leading, spacing: 0) {
                     header(entries)
+                        .headerRow(insets)
                         .padding(.top, insets.top + 10)
                     if entries.isEmpty {
                         empty

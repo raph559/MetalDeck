@@ -46,8 +46,6 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // While frames are made: the preset shown (a GenerationMode) and the multiplier, 2 to 4 or 0 for auto.
 @property(nonatomic) NSInteger generationMode;
 @property(nonatomic) NSInteger multiplier;
-@property(nonatomic) BOOL lowInputLag;  // from the next game
-@property(nonatomic) BOOL shortScreenQueue;
 @property(nonatomic, readonly) BOOL generating;
 @property(nonatomic, readonly) NSInteger autoFactor;  // auto's multiplier now, while frames are made
 @property(nonatomic, readonly) NSInteger fastestRate;

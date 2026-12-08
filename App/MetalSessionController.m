@@ -91,6 +91,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     if (!(self = [super initWithNibName:nibName bundle:bundle])) return nil;
     [NSUserDefaults.standardUserDefaults registerDefaults:@{HUDMetricsKey: @(HUDDefaultMetrics), FrameGenWideKey: @YES,
                                                             FrameGenHoldKey: @YES}];
+    // Low input lag and the short screen queue cost a game nothing it would notice, so they are always on.
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:PinguinLowInputLagKey];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:PinguinShortScreenQueueKey];
     _screen = [Screen new];
     _screen.backgroundColor = UIColor.blackColor;
     _screen.userInteractionEnabled = YES;
@@ -520,21 +523,6 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     [self updateMenu];
 }
 
-- (BOOL)lowInputLag { return PinguinLowInputLag(); }
-
-- (void)setLowInputLag:(BOOL)on {
-    [NSUserDefaults.standardUserDefaults setBool:on forKey:PinguinLowInputLagKey];
-    [self updateMenu];
-}
-
-- (BOOL)shortScreenQueue { return PinguinShortScreenQueue(); }
-
-- (void)setShortScreenQueue:(BOOL)on {
-    [NSUserDefaults.standardUserDefaults setBool:on forKey:PinguinShortScreenQueueKey];
-    [_screen useShortQueue:on];
-    [self updateMenu];
-}
-
 + (NSArray<NSString *> *)upscalerNames { return [NSArray arrayWithObjects:ScaleNames count:Upscalers]; }
 
 + (NSArray<NSString *> *)upscalerNotes { return [NSArray arrayWithObjects:ScaleNotes count:Upscalers]; }
@@ -594,20 +582,6 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
     UIMenu *hud = [UIMenu menuWithTitle:@"Performance HUD" image:[UIImage systemImageNamed:@"speedometer"]
                              identifier:nil options:0 children:metricActions];
-
-    UIAction *lowLag = [UIAction actionWithTitle:@"Low input lag" image:nil identifier:nil handler:^(UIAction *action) {
-        [weak setLowInputLag:!PinguinLowInputLag()];
-    }];
-    lowLag.subtitle = _mode == MetalScreenTest
-        ? @"The game waits for its turn before it reads input. From the next session started"
-        : @"The game waits for its turn before it reads input. From the next game started";
-    lowLag.state = PinguinLowInputLag() ? UIMenuElementStateOn : UIMenuElementStateOff;
-    UIAction *shortQueue = [UIAction actionWithTitle:@"Short screen queue" image:nil identifier:nil
-                                             handler:^(UIAction *action) {
-        [weak setShortScreenQueue:!PinguinShortScreenQueue()];
-    }];
-    shortQueue.subtitle = @"At most one frame waits for the screen ahead of the game's next";
-    shortQueue.state = PinguinShortScreenQueue() ? UIMenuElementStateOn : UIMenuElementStateOff;
 
     UIAction *generation = [UIAction actionWithTitle:@"Frame generation" image:nil identifier:nil
                                              handler:^(UIAction *action) {
@@ -692,11 +666,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         }];
     }
     leave.attributes = UIMenuElementAttributesDestructive;
-    UIMenu *tuning = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
-                                  children:@[lowLag, shortQueue]];
     UIMenu *end = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
                                children:@[dump, leave]];
-    NSArray<UIMenuElement *> *items = @[ keyboard, hud, frames, limitMenu, scale, tuning, end ];
+    NSArray<UIMenuElement *> *items = @[ keyboard, hud, frames, limitMenu, scale, end ];
     _menuButton.menu = [UIMenu menuWithTitle:@"" children:items];
     void (^changed)(void) = self.settingsChanged;
     if (changed) changed();

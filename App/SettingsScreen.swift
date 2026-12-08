@@ -73,6 +73,7 @@ struct SettingsScreen: View {
             ScreenColumn(insets: insets) { width in
                 VStack(alignment: .leading, spacing: 0) {
                     header
+                        .headerRow(insets)
                         .padding(.top, insets.top + 10)
                     ScrollViewReader { proxy in
                         ScrollView(.vertical, showsIndicators: false) {

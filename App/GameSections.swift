@@ -227,8 +227,8 @@ struct ScreenshotViewer: View {
                 }
                 Spacer()
             }
-            .padding(.leading, insets.leading + 24)
-            .padding(.trailing, insets.trailing + 24)
+            .padding(.leading, edgeRowMargin(insets.leading) + 24)
+            .padding(.trailing, edgeRowMargin(insets.trailing) + 24)
             .padding(.top, insets.top + 14)
         }
         .animation(.easeInOut(duration: 0.2), value: index)

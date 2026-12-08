@@ -150,6 +150,7 @@ struct SideMenu: View {
         .padding(.trailing, 12)
         .frame(width: 310 + insets.leading)
         .frame(maxHeight: .infinity, alignment: .top)
+        .background(Palette.background.opacity(0.94))
         .background(.regularMaterial)
         .overlay(alignment: .trailing) {
             Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)

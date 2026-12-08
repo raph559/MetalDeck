@@ -103,16 +103,7 @@ final class EngineSettings: ObservableObject {
     }
 
     // Settings' Games section: what each game starts with.
-    var gameItems: [SettingItem] {
-        let session = self.session
-        return [frameGeneration, frameLimit, scaling, hud,
-                SettingItem(id: "lowLag", symbol: "bolt.fill", title: "Low input lag",
-                            note: "The game waits for its turn before it reads input. From the next game started",
-                            value: .toggle(session.lowInputLag) { session.lowInputLag = $0 }),
-                SettingItem(id: "shortQueue", symbol: "list.number", title: "Short screen queue",
-                            note: "At most one frame waits for the screen ahead of the game's next",
-                            value: .toggle(session.shortScreenQueue) { session.shortScreenQueue = $0 })]
-    }
+    var gameItems: [SettingItem] { [frameGeneration, frameLimit, scaling, hud] }
 
     private var hud: SettingItem {
         let session = self.session
@@ -338,6 +329,8 @@ struct QuickAccessPanel: View {
         .padding(.trailing, insets.trailing + 12)
         .frame(width: 400 + insets.trailing)
         .frame(maxHeight: .infinity)
+        // Nearly opaque: what is behind, the home's art or the game, made the notes hard to read.
+        .background(Palette.background.opacity(0.94))
         .background(.regularMaterial)
         .overlay(alignment: .leading) {
             Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)

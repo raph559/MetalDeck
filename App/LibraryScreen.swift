@@ -34,14 +34,18 @@ struct LibraryScreen: View {
                 Palette.background
                 LinearGradient(colors: [Palette.accent.opacity(0.12), .clear], startPoint: .top, endPoint: .center)
                 VStack(alignment: .leading, spacing: 0) {
-                    header
-                        .padding(.top, insets.top + 10)
-                    tabs
-                        .padding(.top, 12)
+                    Group {
+                        header
+                            .padding(.top, insets.top + 10)
+                        tabs
+                            .padding(.top, 12)
+                    }
+                    .padding(.leading, edgeRowMargin(insets.leading) + 24)
+                    .padding(.trailing, edgeRowMargin(insets.trailing) + 24)
                     grid(columns: columns, coverHeight: coverHeight, spacing: spacing, keyboardTaken: keyboardTaken)
+                        .padding(.leading, leading)
+                        .padding(.trailing, trailing)
                 }
-                .padding(.leading, leading)
-                .padding(.trailing, trailing)
                 if state.keyboardOpen {
                     keyboard
                         .transition(.move(edge: .bottom).combined(with: .opacity))
