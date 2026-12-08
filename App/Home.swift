@@ -162,13 +162,13 @@ final class HomeModel: ObservableObject {
         StartupClock.mark("shown")
         append(StartupClock.line())
         self.window = window
-        // The first frame reaches the screen before the authorisation stops the process.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (state?.codeMemoryWait ?? 0.1)) { [weak self] in
             guard let self else { return }
+            StartupClock.mark("code memory asked")
             engine.prepareCodeMemory()
             engine.checkJIT { [weak self] _ in
                 StartupClock.mark("code memory answered")
-                self?.state?.beginBoot()
+                self?.state?.codeMemoryAnswered()
                 self?.append(StartupClock.line())
             }
             if !runAutorun() { service?.begin(in: window) }

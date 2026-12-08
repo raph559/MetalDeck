@@ -73,9 +73,8 @@ final class HomeState: ObservableObject {
     @Published private(set) var prompt: Prompt?
     @Published var promptFocus = 0
     @Published private(set) var booting = false
-    // When the startup's animation began. Until then it holds its first frame: the debugger's authorisation of
-    // Pinguin's code memory stops the whole process, and comes once that frame is on screen.
-    @Published private(set) var bootBegan: Date?
+    private var bootTimeUp = false
+    private var codeMemoryReady = false
     // The startup's fade-out: it still takes every press, so none reaches the home before the home shows.
     private(set) var bootFading = false
     @Published var quitting = false
@@ -108,18 +107,29 @@ final class HomeState: ObservableObject {
 
     var shelfGame: Game? { shelf.indices.contains(grid.index) ? shelf[grid.index] : nil }
 
-    // The startup, unless Settings turned it off. The home ends it on time whatever the animation does.
+    // The startup, unless Settings turned it off. The home ends it on time whatever the animation does, once Pinguin's
+    // code memory is authorised.
     func startBoot() {
         guard settings.startupShown else { return }
         booting = true
+        let length = UIAccessibility.isReduceMotionEnabled ? BootScreen.calmLength : BootScreen.length
+        DispatchQueue.main.asyncAfter(deadline: .now() + length) { [weak self] in
+            self?.bootTimeUp = true
+            self?.endBootWhenReady()
+        }
     }
 
-    func beginBoot() {
-        guard booting, bootBegan == nil else { return }
-        bootBegan = Date()
-        StartupClock.mark("animation")
-        let length = UIAccessibility.isReduceMotionEnabled ? BootScreen.calmLength : BootScreen.length
-        DispatchQueue.main.asyncAfter(deadline: .now() + length) { [weak self] in self?.endBoot() }
+    // The debugger stops the whole process while it authorises the code memory: once the startup's animation has
+    // come to rest and its sound has ended, so its last frame stays on screen meanwhile.
+    var codeMemoryWait: TimeInterval { booting && !UIAccessibility.isReduceMotionEnabled ? BootFrame.rest : 0.1 }
+
+    func codeMemoryAnswered() {
+        codeMemoryReady = true
+        endBootWhenReady()
+    }
+
+    private func endBootWhenReady() {
+        if bootTimeUp && codeMemoryReady { endBoot() }
     }
 
     func endBoot() {
@@ -365,7 +375,7 @@ struct HomeScreen: View {
                     home(insets: insets, height: geometry.size.height + insets.top + insets.bottom)
                 }
                 if state.booting {
-                    BootScreen(began: state.bootBegan, running: { state.booting }) { state.endBoot() }
+                    BootScreen(running: { state.booting }) { state.endBoot() }
                         .transition(.opacity)
                         .zIndex(5)
                 }

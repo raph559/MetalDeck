@@ -9,8 +9,6 @@ struct BootFrame {
     static let rest = 2.4
     // Where the hit sits in Startup.caf.
     static let soundHit = 1.0
-    // The frame shown until the startup may run, where its sound begins: the line, dimmed.
-    static let hold = ignition - soundHit
     static let restHalo = 0.22
 
     let t: Double
