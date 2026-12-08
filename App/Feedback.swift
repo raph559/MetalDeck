@@ -35,7 +35,7 @@ enum Feedback {
     }
 
     private enum Sound: String, CaseIterable {
-        case tick = "Tick", select = "Select", back = "Back", launch = "Launch", panel = "Panel", toggle = "Toggle"
+        case tick = "Tick", select = "Select", back = "Back", panel = "Panel", toggle = "Toggle"
     }
 
     private static var sounds: [Sound: AVAudioPlayer] = [:]
@@ -90,9 +90,8 @@ enum Feedback {
     private static func sound(_ cue: Cue) -> Sound {
         switch cue {
         case .move: return .tick
-        case .select, .confirm: return .select
+        case .select, .confirm, .launch: return .select
         case .back, .panel(open: false): return .back
-        case .launch: return .launch
         case .panel(open: true): return .panel
         case .toggle: return .toggle
         }
