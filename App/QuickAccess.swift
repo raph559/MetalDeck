@@ -164,6 +164,11 @@ final class EngineSettings: ObservableObject {
     }
 }
 
+extension AnyTransition {
+    // A row that a setting brings in, like the multiplier under frame generation, slides out from the row above it.
+    static let settingRow = AnyTransition.opacity.combined(with: .move(edge: .top))
+}
+
 // One setting: its title, what it is now, and what changing it does.
 struct SettingRow: View {
     let item: SettingItem
@@ -316,8 +321,10 @@ struct QuickAccessPanel: View {
                         ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                             SettingRow(item: item, focused: pad.connected && state.quickFocus == index)
                                 .id(item.id)
+                                .transition(.settingRow)
                         }
                     }
+                    .animation(.easeInOut(duration: 0.25), value: items.map(\.id))
                     .padding(.bottom, bottom + (pad.connected ? 46 : 0))
                 }
                 .fadesAtBottom()

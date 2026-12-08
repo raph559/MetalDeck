@@ -12,6 +12,8 @@ final class RootController: UIViewController {
     private var appeared = false
     private var housingRead: UIInterfaceOrientation?
     private var housingSide: HousingSide?
+    private var geometryWatch: NSKeyValueObservation?
+    private static let housingKey = "housingSide"
 
     init(home: UIViewController) {
         self.home = home
@@ -39,6 +41,11 @@ final class RootController: UIViewController {
         appeared = true
         onAppear?(window)
         reportHousing()
+        // Under LiveContainer the scene can start out saying portrait with the view in landscape, and set its real
+        // orientation later without a rotation.
+        geometryWatch = window.windowScene?.observe(\.effectiveGeometry) { [weak self] _, _ in
+            Task { @MainActor [weak self] in self?.reportHousing() }
+        }
         NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil,
                                                queue: .main) { [weak self] _ in
             // The interface turns a moment after the device does.
@@ -70,10 +77,18 @@ final class RootController: UIViewController {
         switch interface {
         case .landscapeRight: side = .leading
         case .landscapeLeft: side = .trailing
-        // A landscape view in an interface that says otherwise: the device's side, which is the other way round.
+        // A landscape view in an interface that says otherwise: the device's side, which is the other way round, or,
+        // with the phone lying flat, the side last seen.
         case _ where view.bounds.width > view.bounds.height:
-            side = device == .landscapeLeft ? .leading : device == .landscapeRight ? .trailing : nil
+            switch device {
+            case .landscapeLeft: side = .leading
+            case .landscapeRight: side = .trailing
+            default: side = UserDefaults.standard.string(forKey: Self.housingKey).flatMap(HousingSide.init(rawValue:))
+            }
         default: side = nil
+        }
+        if let side, interface.isLandscape || device.isLandscape {
+            UserDefaults.standard.set(side.rawValue, forKey: Self.housingKey)
         }
         guard interface != housingRead || side != housingSide else { return }
         housingRead = interface

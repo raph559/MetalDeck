@@ -758,7 +758,7 @@ func launchChoiceTitle(_ entry: LaunchEntry, game: String) -> String {
 
 // In landscape iOS gives the same side margin left and right, but the sensor housing (notch or Dynamic Island) is on
 // one side only, midway up. The other side keeps what the rounded corners need.
-enum HousingSide: Equatable { case leading, trailing }
+enum HousingSide: String, Equatable { case leading, trailing }
 
 private let cornerMargin = 12.0
 

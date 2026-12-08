@@ -90,9 +90,11 @@ struct SettingsScreen: View {
                                                        && ids.indices.contains(state.settingsFocus)
                                                        && ids[state.settingsFocus] == item.id)
                                             .id(item.id)
+                                            .transition(.settingRow)
                                     }
                                 }
                             }
+                            .animation(.easeInOut(duration: 0.25), value: ids)
                             .frame(width: width, alignment: .leading)
                             .padding(.top, 14)
                             .padding(.bottom, max(insets.bottom, 16) + 56)

@@ -728,6 +728,7 @@ private struct TopBar: View {
     let menu: () -> Void
     let quick: () -> Void
     @State private var battery = UIDevice.current.batteryLevel
+    @State private var charging = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -797,6 +798,13 @@ private struct TopBar: View {
                     }
                     if battery >= 0 {
                         Image(systemName: batterySymbol)
+                            .foregroundStyle(charging ? Palette.ready : Palette.primary.opacity(0.9))
+                        if charging {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: 10, weight: .bold))
+                                .foregroundStyle(Palette.ready)
+                                .padding(.leading, -3)
+                        }
                         Text("\(Int((battery * 100).rounded()))%")
                     }
                 }
@@ -815,11 +823,19 @@ private struct TopBar: View {
         }
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
-            battery = UIDevice.current.batteryLevel
+            readBattery()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
-            battery = UIDevice.current.batteryLevel
+            readBattery()
         }
+        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
+            readBattery()
+        }
+    }
+
+    private func readBattery() {
+        battery = UIDevice.current.batteryLevel
+        charging = [.charging, .full].contains(UIDevice.current.batteryState)
     }
 
     private var batterySymbol: String {
