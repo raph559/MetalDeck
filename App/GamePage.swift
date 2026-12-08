@@ -248,7 +248,24 @@ struct PrimaryAction: View {
                     .font(.system(size: 13).monospacedDigit())
                     .foregroundStyle(Palette.secondary)
             }
+            if let entry = keptLaunch {
+                HStack(spacing: 6) {
+                    Text("Starts with \(launchChoiceTitle(entry, game: game.name))")
+                        .foregroundStyle(Palette.secondary)
+                        .lineLimit(1)
+                    Button("Change") {
+                        Haptics.light()
+                        service.chooseLaunch(game)
+                    }
+                    .foregroundStyle(Palette.eyebrow)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .font(.system(size: 13, weight: .medium))
+                .transition(.opacity)
+            }
         }
+        .animation(.easeInOut(duration: 0.25), value: keptLaunch)
         .animation(.easeInOut(duration: 0.25), value: service.storeState)
         .animation(.easeInOut(duration: 0.25), value: service.engineState)
         .animation(.easeInOut(duration: 0.25), value: download != nil)
@@ -257,6 +274,10 @@ struct PrimaryAction: View {
         } message: {
             Text("The game files will be removed from this device.")
         }
+    }
+
+    private var keptLaunch: LaunchEntry? {
+        game.isInstalled && game.launches.count > 1 ? service.keptLaunch(for: game) : nil
     }
 
     private var secondary: (title: String, symbol: String, action: () -> Void)? {

@@ -28,6 +28,8 @@ final class SteamService: ObservableObject {
     @Published var notice: Notice?
     // Games started from MetalDeck find Steam signed in as the player: off until the player turns it on.
     @Published private(set) var steamForGames = UserDefaults.standard.bool(forKey: SteamService.steamForGamesKey)
+    // The launch entry Play takes without asking, by app id, as launchKey gives it.
+    @Published private(set) var launchChoices = SteamService.readLaunchChoices()
 
     weak var root: RootController?
     var log: ((String) -> Void)?
@@ -41,6 +43,7 @@ final class SteamService: ObservableObject {
     var ask: ((Prompt) -> Void)?
 
     static let steamForGamesKey = "steamForGames"
+    private static let launchChoicesKey = "launchChoices"
     // Where the session finds steamclient.so in the guest, and where games reach MetalDeck's Steam service.
     private static let steamClientGuestDirectory = "/opt/metaldeck/steam/linux64"
     private static let steamServiceGuestPath = "/tmp/metaldeck-steam.sock"
@@ -215,17 +218,12 @@ final class SteamService: ObservableObject {
             notice = .problem("\(steamRuntimeName) is still downloading. \(game.name) can start once it is installed.")
             return
         }
-        if game.launches.count > 1, let ask {
-            let choices = game.launches.map { entry in
-                PromptChoice(title: launchChoiceTitle(entry, game: game.name), role: .normal) { [weak self] in
-                    var chosen = game
-                    chosen.launch = entry
-                    chosen.launches = []
-                    self?.play(chosen)
-                }
+        if game.launches.count > 1 {
+            if let entry = keptLaunch(for: game) {
+                play(game, with: entry)
+            } else {
+                chooseLaunch(game)
             }
-            ask(Prompt(title: "Play \(game.name)", message: "This game can start in more than one way.",
-                       choices: choices + [PromptChoice(title: "Cancel", role: .cancel) {}]))
             return
         }
         notice = nil
@@ -375,13 +373,48 @@ final class SteamService: ObservableObject {
         download(game.id, name: game.name, total: game.details.disk, listedWhenDone: true)
     }
 
+    func keptLaunch(for game: Game) -> LaunchEntry? {
+        rememberedLaunch(launchChoices[game.id], in: game.launches)
+    }
+
+    // Play's question for a game with several launch entries. Its checkbox starts ticked when a choice is kept, so
+    // the game page's Change can also forget it.
+    func chooseLaunch(_ game: Game) {
+        guard game.launches.count > 1, let ask else { return }
+        let flag = PromptFlag("Always start this way", on: keptLaunch(for: game) != nil)
+        ask(launchPrompt(game, flag: flag) { [weak self] entry in
+            self?.rememberLaunch(flag.on ? entry : nil, for: game.id)
+            self?.play(game, with: entry)
+        })
+    }
+
+    private func play(_ game: Game, with entry: LaunchEntry) {
+        var chosen = game
+        chosen.launch = entry
+        chosen.launches = []
+        play(chosen)
+    }
+
+    private func rememberLaunch(_ entry: LaunchEntry?, for appid: UInt32) {
+        launchChoices[appid] = entry.map(launchKey)
+        let stored = Dictionary(uniqueKeysWithValues: launchChoices.map { (String($0.key), $0.value) })
+        UserDefaults.standard.set(stored, forKey: Self.launchChoicesKey)
+    }
+
+    private static func readLaunchChoices() -> [UInt32: String] {
+        let stored = UserDefaults.standard.dictionary(forKey: launchChoicesKey) as? [String: String] ?? [:]
+        return Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in UInt32(key).map { ($0, value) } })
+    }
+
     // The space installing the game takes, with the runtime when it comes too, and the space left for it.
     func installSpace(for game: Game) -> InstallSpace {
         var pending = game
         pending.install = .downloading(done: 0, total: game.details.disk)
         let runtime = SteamLibrary.installState(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
         let withRuntime = storeState.isSignedIn && !steamRuntimeTried && steamRuntimeNeeded(runtime, games: [pending])
-        return InstallSpace(game: game.details.disk, runtime: withRuntime ? steamRuntimeDisk : 0, free: freeSpace())
+        let total = (try? guestRoot.resourceValues(forKeys: [.volumeTotalCapacityKey]))?.volumeTotalCapacity
+        return InstallSpace(game: game.details.disk, runtime: withRuntime ? steamRuntimeDisk : 0, free: freeSpace(),
+                            total: total.flatMap { $0 > 0 ? Int64($0) : nil })
     }
 
     // What iOS would free for an app the user installs, less what the downloads running now still write.

@@ -590,33 +590,40 @@ struct InstallSpace: Equatable {
     let game: Int64
     let runtime: Int64
     let free: Int64?
+    // The device's capacity, for the storage bar; nil when iOS doesn't say.
+    let total: Int64?
 
     var needed: Int64 { game + runtime }
     var fits: Bool { free.map { $0 >= needed } ?? true }
 }
 
-func installPrompt(_ name: String, space: InstallSpace, install: @escaping () -> Void) -> Prompt {
-    let needed = space.needed > 0 ? formatSize(bytes: space.needed) : "Unknown"
-    var details = [PromptDetail(label: "Space needed", value: needed)]
-    if let free = space.free {
-        details.append(PromptDetail(label: "Available", value: formatSize(bytes: free)))
-        details.append(space.fits
-            ? PromptDetail(label: "Left after install", value: formatSize(bytes: free - space.needed))
-            : PromptDetail(label: "Missing", value: formatSize(bytes: space.needed - free), problem: true))
-    }
+// The install's storage bar, as parts of its width: what the device already holds, this game, and past the bar's end
+// what is missing. Without the capacity the bar is the free space alone; without the free space there is no bar.
+func storageBar(_ space: InstallSpace) -> (used: Double, game: Double, missing: Double)? {
+    guard let free = space.free else { return nil }
+    let scale = Double(max(space.total ?? 0, free, 1))
+    let used = space.total.map { Double(max($0 - free, 0)) / scale } ?? 0
+    let game = Double(min(space.needed, free)) / scale
+    let missing = Double(max(space.needed - free, 0)) / scale
+    return (used, game, missing)
+}
+
+// Install stays on screen when the game doesn't fit, greyed, so the answer reads as refused rather than missing.
+func installPrompt(_ game: Game, space: InstallSpace, install: @escaping () -> Void) -> Prompt {
     let runtime = space.runtime > 0
         ? "Includes \(steamRuntimeName) (\(formatSize(bytes: space.runtime))), which Linux games need." : ""
     if let free = space.free, !space.fits {
         let missing = formatSize(bytes: space.needed - free)
-        return Prompt(title: "Not enough space",
-                      message: "Free up \(missing) on this device to install \(name). \(runtime)"
-                          .trimmingCharacters(in: .whitespaces),
-                      choices: [PromptChoice(title: "OK", role: .cancel, run: {})], details: details)
+        let message = "\(missing) missing. Free up space in Settings › General › iPhone Storage. \(runtime)"
+        return Prompt(title: game.name, message: message.trimmingCharacters(in: .whitespaces),
+                      choices: [PromptChoice(title: "OK", role: .cancel, run: {}),
+                                PromptChoice(title: "Install", role: .normal, enabled: false, run: {})],
+                      eyebrow: "Install", layout: .row, game: game, space: space, problem: true)
     }
-    return Prompt(title: "Install \(name)?", message: runtime,
-                  choices: [PromptChoice(title: "Install", role: .normal, run: install),
-                            PromptChoice(title: "Cancel", role: .cancel, run: {})],
-                  details: details)
+    return Prompt(title: game.name, message: runtime,
+                  choices: [PromptChoice(title: "Cancel", role: .cancel, run: {}),
+                            PromptChoice(title: "Install", role: .normal, run: install)],
+                  eyebrow: "Install", layout: .row, game: game, space: space, focus: 1)
 }
 
 // The installer's refusal for lack of space comes as "not_enough_space:<bytes to write>:<bytes free>".
@@ -726,26 +733,95 @@ struct PromptChoice {
     enum Role { case normal, cancel }
     let title: String
     let role: Role
+    // A second line under the title, in a list.
+    var detail: String?
+    var symbol: String?
+    var enabled = true
     let run: () -> Void
 }
 
-struct PromptDetail {
-    let label: String
-    let value: String
-    var problem = false
+// A checkbox under a question's answers. The asker keeps it, so the answer it runs reads it.
+final class PromptFlag {
+    let title: String
+    var on: Bool
+
+    init(_ title: String, on: Bool = false) {
+        self.title = title
+        self.on = on
+    }
 }
+
+enum PromptLayout { case stacked, row, list }
+
+// What the controller can stand on in a question: an answer or the checkbox.
+enum PromptTarget: Equatable { case choice(Int), flag }
 
 struct Prompt: Identifiable {
     let id = UUID()
     let title: String
     let message: String
     let choices: [PromptChoice]
-    var details: [PromptDetail] = []
+    // A short line over the title.
+    var eyebrow: String?
+    var layout = PromptLayout.stacked
+    // The game the question is about, for its art.
+    var game: Game?
+    var space: InstallSpace?
+    var flag: PromptFlag?
+    // The message says why the main answer can't be taken.
+    var problem = false
     // The answer the controller starts on.
     var focus = 0
 
     // B and a tap outside: the cancel answer, if the question has one.
     var cancel: Int? { choices.firstIndex { $0.role == .cancel } }
+
+    // In the order they are drawn: the answers, with the checkbox before the cancel one. A greyed answer is skipped.
+    var targets: [PromptTarget] {
+        var targets = choices.indices.filter { choices[$0].enabled }.map(PromptTarget.choice)
+        if flag != nil {
+            let at = targets.firstIndex { if case .choice(let i) = $0 { return choices[i].role == .cancel }; return false }
+            targets.insert(.flag, at: at ?? targets.endIndex)
+        }
+        return targets
+    }
+
+    var focusIndex: Int { targets.firstIndex(of: .choice(focus)) ?? 0 }
+}
+
+// Play's question when a game starts in more than one way, each way with what it runs.
+func launchPrompt(_ game: Game, flag: PromptFlag, choose: @escaping (LaunchEntry) -> Void) -> Prompt {
+    let entries = game.launches.map { entry in
+        PromptChoice(title: launchChoiceTitle(entry, game: game.name), role: .normal,
+                     detail: launchCommand(entry), symbol: launchSymbol(entry)) { choose(entry) }
+    }
+    return Prompt(title: game.name, message: "", choices: entries + [PromptChoice(title: "Cancel", role: .cancel) {}],
+                  eyebrow: "Play", layout: .list, game: game, flag: flag)
+}
+
+func launchCommand(_ entry: LaunchEntry) -> String {
+    let program = entry.executable.split(separator: "/").last.map(String.init) ?? entry.executable
+    return ([program] + entry.arguments).joined(separator: " ")
+}
+
+// From words Steam's labels share across games, never from one game's names.
+func launchSymbol(_ entry: LaunchEntry) -> String {
+    let text = "\(entry.description) \(entry.executable)".lowercased()
+    if text.contains("debug") { return "ladybug" }
+    if ["setting", "config", "setup", "option"].contains(where: { text.contains($0) }) { return "gearshape" }
+    if text.contains("server") { return "server.rack" }
+    if ["editor", "tool", "sdk"].contains(where: { text.contains($0) }) { return "wrench.and.screwdriver" }
+    return "play.fill"
+}
+
+// The entry Play remembers for a game, kept by what it runs so a relabelled entry is still found.
+func launchKey(_ entry: LaunchEntry) -> String {
+    ([entry.executable] + entry.arguments).joined(separator: "\u{1f}")
+}
+
+func rememberedLaunch(_ key: String?, in entries: [LaunchEntry]) -> LaunchEntry? {
+    guard let key else { return nil }
+    return entries.first { launchKey($0) == key }
 }
 
 // Steam's name for the phone's language (as games read it from Steam), from a preferred language like "pt-BR" or
@@ -827,3 +903,16 @@ func sideMargins(leading: Double, trailing: Double, housing: HousingSide?) -> (l
 
 // Rows along the top or bottom edge run past the housing, so on both sides they only keep clear of the corners.
 func edgeRowMargin(_ safe: Double) -> Double { min(safe, cornerMargin) }
+
+// The battery's colour in the top bar: yellow under half, orange under 30 %, red under 20 %, green while charging.
+enum BatteryLevel: Equatable { case normal, low, lower, critical, charging }
+
+func batteryLevel(_ level: Float, charging: Bool) -> BatteryLevel {
+    if charging { return .charging }
+    switch level {
+    case ..<0.2: return .critical
+    case ..<0.3: return .lower
+    case ..<0.5: return .low
+    default: return .normal
+    }
+}

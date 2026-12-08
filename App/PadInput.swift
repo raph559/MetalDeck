@@ -212,7 +212,7 @@ final class InputRouter: HomeActions {
             if next != powerFocus(state.powerFocus, in: power) { Haptics.light() }
             state.powerFocus = next
         case .prompt:
-            if let prompt = state.prompt { moveFocus(&state.promptFocus, by: step, count: prompt.choices.count) }
+            if let prompt = state.prompt { moveFocus(&state.promptFocus, by: step, count: prompt.targets.count) }
         case .quick:
             let items = quickItems
             if vertical {
@@ -272,7 +272,7 @@ final class InputRouter: HomeActions {
             switch button {
             case .a:
                 Haptics.light()
-                state.answer(state.promptFocus)
+                state.pressPrompt()
             case .b:
                 if state.prompt?.cancel != nil {
                     Haptics.light()
@@ -324,6 +324,11 @@ final class InputRouter: HomeActions {
                     state.viewer = index
                 case .none:
                     break
+                }
+            case .y:
+                if state.pageFocus.zone == .action, game.isInstalled, game.launches.count > 1, service.canPlay {
+                    Haptics.light()
+                    service.chooseLaunch(game)
                 }
             case .b: state.page = nil
             case .menu: openMenu()
@@ -557,7 +562,7 @@ final class InputRouter: HomeActions {
             Haptics.medium()
             if case .notInstalled = game.install {
                 let service = service
-                state.ask(installPrompt(game.name, space: service.installSpace(for: game)) { service.install(game) })
+                state.ask(installPrompt(game, space: service.installSpace(for: game)) { service.install(game) })
             } else {
                 service.install(game)
             }

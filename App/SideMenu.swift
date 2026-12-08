@@ -258,6 +258,25 @@ struct PromptPanel: View {
     @ObservedObject var pad: PadInput
 
     var body: some View {
+        Group {
+            if prompt.layout == .stacked { stacked } else { framed }
+        }
+        .background(Palette.background.opacity(0.95), in: shape)
+        .background(.ultraThinMaterial, in: shape)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(Color.white.opacity(0.08)) }
+        .shadow(color: .black.opacity(0.55), radius: 40, y: 14)
+        .padding(.horizontal, 24)
+    }
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 22, style: .continuous) }
+
+    private var focused: PromptTarget? {
+        guard pad.connected, prompt.targets.indices.contains(state.promptFocus) else { return nil }
+        return prompt.targets[state.promptFocus]
+    }
+
+    private var stacked: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(prompt.title)
                 .font(.system(size: 22, weight: .bold))
@@ -265,54 +284,149 @@ struct PromptPanel: View {
             if !prompt.message.isEmpty {
                 Text(prompt.message)
                     .font(.system(size: 15))
-                    .foregroundStyle(Palette.secondary)
+                    .foregroundStyle(prompt.problem ? Palette.problem : Palette.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
             }
-            if !prompt.details.isEmpty {
-                VStack(spacing: 8) {
-                    ForEach(prompt.details.indices, id: \.self) { index in
-                        let detail = prompt.details[index]
-                        HStack {
-                            Text(detail.label)
-                                .foregroundStyle(Palette.secondary)
-                            Spacer(minLength: 12)
-                            Text(detail.value)
-                                .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(detail.problem ? Palette.problem : Palette.primary)
-                        }
-                        .font(.system(size: 15))
-                    }
-                }
-                .padding(14)
-                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .padding(.top, 16)
-            }
             VStack(spacing: 10) {
                 ForEach(prompt.choices.indices, id: \.self) { index in
-                    PromptButton(title: prompt.choices[index].title,
-                                 look: look(index),
-                                 focused: pad.connected && state.promptFocus == index) {
-                        Haptics.light()
-                        state.answer(index)
-                    }
+                    button(index, wide: true)
                 }
             }
             .padding(.top, 22)
             if pad.connected {
-                HintBar(pad: pad, hints: prompt.cancel == nil ? [(.a, "Select")] : [(.a, "Select"), (.b, "Cancel")])
+                HintBar(pad: pad, hints: hints)
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.top, 14)
             }
         }
         .padding(24)
         .frame(width: 460)
-        .background(Palette.background.opacity(0.92), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color.white.opacity(0.08))
+    }
+
+    // The game's art beside the question: its hero fading into the panel over an install, its cover beside both.
+    private var framed: some View {
+        ZStack(alignment: .top) {
+            if hasHero, let game = prompt.game {
+                ArtView(url: game.art.hero, game: game, side: 640, placeholder: false)
+                    .frame(height: 150)
+                    .frame(maxWidth: .infinity)
+                    .clipped()
+                    .mask(LinearGradient(colors: [.black.opacity(0.85), .black.opacity(0.45), .clear],
+                                         startPoint: .top, endPoint: .bottom))
+                    .allowsHitTesting(false)
+            }
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: prompt.layout == .row ? .bottom : .top, spacing: 20) {
+                    if let game = prompt.game {
+                        ArtView(url: game.art.cover, game: game, side: 150)
+                            .frame(width: 96, height: 144)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(.white.opacity(0.12))
+                            }
+                            .shadow(color: .black.opacity(0.5), radius: 14, y: 6)
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        heading
+                        if prompt.layout == .row { storage } else { entries }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                bottomRow
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, hasHero ? 56 : 24)
+            .padding(.bottom, 20)
         }
-        .shadow(color: .black.opacity(0.55), radius: 40, y: 14)
+        .frame(maxWidth: 620)
+    }
+
+    private var hasHero: Bool { prompt.layout == .row && prompt.game?.art.hero != nil }
+
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let eyebrow = prompt.eyebrow {
+                Text(eyebrow.uppercased())
+                    .font(.system(size: 12, weight: .bold))
+                    .tracking(1.4)
+                    .foregroundStyle(Palette.eyebrow)
+            }
+            Text(prompt.title)
+                .font(.system(size: 24, weight: .bold))
+                .foregroundStyle(Palette.primary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .shadow(color: .black.opacity(0.45), radius: 6)
+        }
+    }
+
+    @ViewBuilder
+    private var storage: some View {
+        if let space = prompt.space {
+            if let bar = storageBar(space) {
+                StorageBar(bar: bar, fits: space.fits)
+                    .padding(.top, 14)
+            }
+            StorageLegend(space: space)
+                .padding(.top, 10)
+        }
+        if !prompt.message.isEmpty {
+            Text(prompt.message)
+                .font(.system(size: 13))
+                .foregroundStyle(prompt.problem ? Palette.problem : Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+        }
+    }
+
+    private var entries: some View {
+        let rows = VStack(spacing: 6) {
+            ForEach(prompt.choices.indices.filter { prompt.choices[$0].role != .cancel }, id: \.self) { index in
+                PromptRow(choice: prompt.choices[index], focused: focused == .choice(index)) {
+                    Haptics.light()
+                    state.answer(index)
+                }
+            }
+        }
+        return ViewThatFits(in: .vertical) {
+            rows
+            ScrollView { rows }
+        }
+        .padding(.top, 14)
+    }
+
+    private var bottomRow: some View {
+        HStack(spacing: 12) {
+            if let flag = prompt.flag {
+                PromptCheckbox(flag: flag, focused: focused == .flag) {
+                    Haptics.light()
+                    state.toggleFlag()
+                }
+            } else if pad.connected {
+                HintBar(pad: pad, hints: hints)
+            }
+            Spacer(minLength: 12)
+            // In a list the entries are the answers; the row under it keeps Cancel.
+            ForEach(prompt.choices.indices.filter { prompt.layout != .list || prompt.choices[$0].role == .cancel },
+                    id: \.self) { index in
+                button(index, wide: false)
+            }
+        }
+    }
+
+    private var hints: [(PadButton, String)] {
+        [(.a, "Select")] + (prompt.cancel.map { [(.b, prompt.choices[$0].title)] } ?? [])
+    }
+
+    private func button(_ index: Int, wide: Bool) -> some View {
+        let choice = prompt.choices[index]
+        return PromptButton(title: choice.title, look: look(index), focused: focused == .choice(index), wide: wide,
+                            enabled: choice.enabled) {
+            Haptics.light()
+            state.answer(index)
+        }
     }
 
     // The first answer that isn't Cancel is the main one, drawn like the game page's Play button.
@@ -322,39 +436,202 @@ struct PromptPanel: View {
     }
 }
 
+// What the device holds, this game and what stays free, with what is missing past the end in red.
+struct StorageBar: View {
+    let bar: (used: Double, game: Double, missing: Double)
+    let fits: Bool
+    @State private var shown = false
+
+    var body: some View {
+        GeometryReader { geometry in
+            let overflow: CGFloat = bar.missing > 0 ? 18 : 0
+            let width = max(geometry.size.width - overflow, 0)
+            let usedWidth = width * bar.used
+            let gameWidth = shown ? max(width * bar.game, bar.game > 0 ? 3 : 0) : 0
+            let tint = fits ? Palette.accent : Palette.problem
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(tint.opacity(0.7))
+                    .frame(width: gameWidth, height: 10)
+                    .blur(radius: 6)
+                    .offset(x: usedWidth)
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color.white.opacity(0.32)).frame(width: usedWidth)
+                    Rectangle().fill(tint).frame(width: gameWidth)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: width, height: 10)
+                .background(Color.white.opacity(0.09))
+                .clipShape(Capsule())
+                if bar.missing > 0 && shown {
+                    Capsule()
+                        .fill(LinearGradient(colors: [Palette.problem, Palette.problem.opacity(0)],
+                                             startPoint: .leading, endPoint: .trailing))
+                        .frame(width: overflow + 8, height: 10)
+                        .offset(x: width - 8)
+                        .transition(.opacity)
+                }
+            }
+        }
+        .frame(height: 10)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.6).delay(0.15)) { shown = true }
+        }
+    }
+}
+
+struct StorageLegend: View {
+    let space: InstallSpace
+
+    var body: some View {
+        HStack(spacing: 14) {
+            item(Circle().fill(space.fits ? Palette.accent : Palette.problem), "This game",
+                 space.needed > 0 ? formatSize(bytes: space.needed) : "Size unknown")
+            if let free = space.free {
+                item(Circle().strokeBorder(Color.white.opacity(0.4)), space.fits ? "Free after" : "Free",
+                     formatSize(bytes: space.fits ? free - space.needed : free))
+            }
+            if let total = space.total {
+                item(Circle().fill(Color.white.opacity(0.32)), UIDevice.current.model, formatSize(bytes: total))
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+
+    private func item(_ dot: some View, _ label: String, _ value: String) -> some View {
+        HStack(spacing: 6) {
+            dot.frame(width: 8, height: 8)
+            Text(label).foregroundStyle(Palette.secondary)
+            Text(value)
+                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(Palette.primary)
+        }
+        .font(.system(size: 12))
+    }
+}
+
+// A launch entry in Play's question: what it is and what it runs.
+struct PromptRow: View {
+    let choice: PromptChoice
+    let focused: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: choice.symbol ?? "play.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(focused ? .white : Palette.primary.opacity(0.85))
+                    .frame(width: 36, height: 36)
+                    .background(focused ? Palette.accent : Color.white.opacity(0.08),
+                                in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(choice.title)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Palette.primary)
+                        .lineLimit(1)
+                    if let detail = choice.detail {
+                        Text(detail)
+                            .font(.system(size: 12, design: .monospaced))
+                            .foregroundStyle(Palette.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.secondary.opacity(focused ? 1 : 0.5))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(focused ? Palette.accent.opacity(0.2) : Color.white.opacity(0.05),
+                        in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(alignment: .leading) {
+                if focused {
+                    Capsule().fill(Palette.accent).frame(width: 3).padding(.vertical, 12)
+                }
+            }
+            .contentShape(Rectangle())
+            .animation(.easeOut(duration: 0.12), value: focused)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct PromptCheckbox: View {
+    let flag: PromptFlag
+    let focused: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: flag.on ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 19))
+                    .foregroundStyle(flag.on ? Palette.accent : Palette.secondary)
+                Text(flag.title)
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Palette.primary.opacity(0.9))
+            }
+            .padding(.horizontal, 10)
+            .frame(minHeight: 42)
+            .background(Color.white.opacity(focused ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(.white.opacity(focused ? 0.6 : 0), lineWidth: 2)
+            }
+            .animation(.easeOut(duration: 0.12), value: focused)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 struct PromptButton: View {
     enum Look { case main, other, quiet }
     let title: String
     let look: Look
     let focused: Bool
+    var wide = true
+    var enabled = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(look == .quiet && !focused ? Palette.secondary : .white)
+                .foregroundStyle(textColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .padding(.horizontal, 18)
-                .frame(maxWidth: .infinity, minHeight: 50)
+                .padding(.horizontal, wide ? 18 : 22)
+                .frame(maxWidth: wide ? .infinity : nil, minHeight: wide ? 50 : 44)
+                .frame(minWidth: wide ? nil : 112)
                 .background(fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
                         .strokeBorder(.white.opacity(focused ? 0.7 : 0), lineWidth: 2)
                 }
-                .shadow(color: look == .main ? Palette.accent.opacity(focused ? 0.55 : 0.35) : .clear, radius: 14, y: 5)
+                .shadow(color: look == .main && enabled ? Palette.accent.opacity(focused ? 0.55 : 0.35) : .clear,
+                        radius: 14, y: 5)
                 .scaleEffect(focused ? 1.02 : 1)
                 .animation(.easeOut(duration: 0.12), value: focused)
         }
         .buttonStyle(.plain)
+        .disabled(!enabled)
+    }
+
+    private var textColor: Color {
+        if !enabled { return Palette.secondary.opacity(0.6) }
+        return look == .quiet && !focused ? Palette.secondary : .white
     }
 
     private var fill: Color {
+        if !enabled { return Color.white.opacity(0.06) }
         switch look {
         case .main: return Palette.accent
         case .other: return Color.white.opacity(focused ? 0.18 : 0.10)
-        case .quiet: return Color.white.opacity(focused ? 0.12 : 0)
+        case .quiet: return Color.white.opacity(focused ? 0.16 : wide ? 0 : 0.08)
         }
     }
 }

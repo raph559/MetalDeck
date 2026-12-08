@@ -96,6 +96,8 @@ struct RemoteArtView: View {
 enum Palette {
     static let background = Color(red: 0x10 / 255, green: 0x12 / 255, blue: 0x16 / 255)
     static let accent = Color(red: 0x1f / 255, green: 0x6f / 255, blue: 0xd1 / 255)
+    // The accent lightened for small text on the dark background.
+    static let eyebrow = Color(red: 0.45, green: 0.67, blue: 1.0)
     static let primary = Color(white: 0.94)
     static let secondary = Color(red: 0.62, green: 0.64, blue: 0.69)
     static let ready = Color(red: 0.30, green: 0.76, blue: 0.54)

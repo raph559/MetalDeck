@@ -125,17 +125,31 @@ final class HomeState: ObservableObject {
     }
 
     func ask(_ question: Prompt) {
-        promptFocus = question.focus
+        promptFocus = question.focusIndex
         prompt = question
     }
 
     // nil: the cancel answer, or none when the question has no cancel.
     func answer(_ index: Int?) {
-        guard let question = prompt else { return }
+        guard let question = prompt, let index = index ?? question.cancel, question.choices.indices.contains(index),
+              question.choices[index].enabled else { return }
         prompt = nil
-        if let index = index ?? question.cancel, question.choices.indices.contains(index) {
-            question.choices[index].run()
+        question.choices[index].run()
+    }
+
+    // A on what the controller stands on: an answer answers, the checkbox ticks.
+    func pressPrompt() {
+        guard let question = prompt, question.targets.indices.contains(promptFocus) else { return }
+        switch question.targets[promptFocus] {
+        case .choice(let index): answer(index)
+        case .flag: toggleFlag()
         }
+    }
+
+    func toggleFlag() {
+        guard let flag = prompt?.flag else { return }
+        objectWillChange.send()
+        flag.on.toggle()
     }
 
     // The game's menus go with it; its page shows what changed.
@@ -485,7 +499,9 @@ struct HomeScreen: View {
             guard game.canRunHere else { return [(.b, "Back")] }
             if service.downloads[game.id] != nil { return [(.b, "Back")] }
             switch game.install {
-            case .installed: return [(.a, "Play"), (.b, "Back")]
+            case .installed:
+                return game.launches.count > 1 ? [(.a, "Play"), (.y, "Launch options"), (.b, "Back")]
+                                               : [(.a, "Play"), (.b, "Back")]
             case .notInstalled, .downloading: return [(.a, "Install"), (.b, "Back")]
             }
         }
@@ -729,6 +745,9 @@ private struct TopBar: View {
     let quick: () -> Void
     @State private var battery = UIDevice.current.batteryLevel
     @State private var charging = false
+    // Plugging in pops the battery and lights it once; the first read after the bar appears doesn't.
+    @State private var plugPulse = false
+    @State private var batteryRead = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -798,12 +817,16 @@ private struct TopBar: View {
                     }
                     if battery >= 0 {
                         Image(systemName: batterySymbol)
-                            .foregroundStyle(charging ? Palette.ready : Palette.primary.opacity(0.9))
+                            .foregroundStyle(batteryTint)
+                            .scaleEffect(plugPulse ? 1.18 : 1)
+                            .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: plugPulse ? 6 : 0)
                         if charging {
                             Image(systemName: "bolt.fill")
                                 .font(.system(size: 10, weight: .bold))
                                 .foregroundStyle(Palette.ready)
+                                .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: 4)
                                 .padding(.leading, -3)
+                                .transition(.scale(scale: 0.1).combined(with: .opacity))
                         }
                         Text("\(Int((battery * 100).rounded()))%")
                     }
@@ -835,7 +858,34 @@ private struct TopBar: View {
 
     private func readBattery() {
         battery = UIDevice.current.batteryLevel
-        charging = [.charging, .full].contains(UIDevice.current.batteryState)
+        let now = [.charging, .full].contains(UIDevice.current.batteryState)
+        guard batteryRead else {
+            charging = now
+            batteryRead = true
+            return
+        }
+        guard now != charging else { return }
+        if now {
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.55)) {
+                charging = true
+                plugPulse = true
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                withAnimation(.easeOut(duration: 0.45)) { plugPulse = false }
+            }
+        } else {
+            withAnimation(.easeInOut(duration: 0.3)) { charging = false }
+        }
+    }
+
+    private var batteryTint: Color {
+        switch batteryLevel(battery, charging: charging) {
+        case .charging: return Palette.ready
+        case .critical: return Palette.problem
+        case .lower: return Color(red: 0.98, green: 0.55, blue: 0.18)
+        case .low: return Color(red: 0.98, green: 0.82, blue: 0.25)
+        case .normal: return Palette.primary.opacity(0.9)
+        }
     }
 
     private var batterySymbol: String {
