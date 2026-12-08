@@ -66,11 +66,14 @@ struct SettingItem: Identifiable {
     }
 }
 
-// The engine's settings as the session menu has them (MetalSessionController), the brightness, the startup, and the
-// interface's sounds and haptics.
+// The engine's settings as the session menu has them (MetalSessionController), the brightness, the startup, the
+// interface's sounds and haptics, and the games' rumble.
 @MainActor
 final class EngineSettings: ObservableObject {
     static let startupKey = "startupAnimation"
+    nonisolated static let rumbleKey = "gameRumble"
+
+    nonisolated static var rumbleOn: Bool { UserDefaults.standard.object(forKey: rumbleKey) as? Bool ?? true }
     private let session = MetalSessionController.shared
     @Published private var revision = 0
     @Published private(set) var brightness = 0.5
@@ -103,6 +106,15 @@ final class EngineSettings: ObservableObject {
         }
     }
 
+    var rumble: Bool {
+        get { Self.rumbleOn }
+        set {
+            UserDefaults.standard.set(newValue, forKey: Self.rumbleKey)
+            pinguin_gamepad_set_rumble(newValue)
+            revision += 1
+        }
+    }
+
     private var display: UIScreen? {
         UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first?.screen
     }
@@ -118,7 +130,7 @@ final class EngineSettings: ObservableObject {
     }
 
     func quickItems(inGame: Bool, keyboard: @escaping () -> Void) -> [SettingItem] {
-        var items = [hud, frameLimit, scaling, fullScreen] + generation
+        var items = [hud, frameLimit, scaling, fullScreen] + generation + [rumbleItem]
         items.append(SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
                                  value: .level(brightness) { [weak self] in self?.setBrightness($0) }))
         if inGame {
@@ -129,11 +141,17 @@ final class EngineSettings: ObservableObject {
     }
 
     // Settings' Games section: what each game starts with.
-    var gameItems: [SettingItem] { generation + [frameLimit, scaling, fullScreen, hud] }
+    var gameItems: [SettingItem] { generation + [frameLimit, scaling, fullScreen, hud, rumbleItem] }
 
     // The multiplier only counts while frames are made.
     private var generation: [SettingItem] {
         session.generationMode == MetalSessionController.generationOff ? [frameGeneration] : [frameGeneration, multiplier]
+    }
+
+    private var rumbleItem: SettingItem {
+        SettingItem(id: "rumble", symbol: "gamecontroller.fill", title: "Rumble",
+                    note: "A game's vibration, on the controller, or on the phone without one",
+                    value: .toggle(rumble) { [weak self] in self?.rumble = $0 })
     }
 
     private var hud: SettingItem {

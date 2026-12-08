@@ -35,6 +35,7 @@ final class PadInput: ObservableObject {
 
     func start() {
         pinguin_gamepad_start()
+        pinguin_gamepad_set_rumble(EngineSettings.rumbleOn)
         pinguin_gamepad_set_listener { [weak self] pad, _ in
             guard let self, let pad else { return }
             self.changed(pad)
