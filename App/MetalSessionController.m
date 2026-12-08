@@ -66,6 +66,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     NSTimer *_stall;
     BOOL _running;
     BOOL _stopping;
+    BOOL _gameOnScreen;
     void (^_shown)(void);
     unsigned _showRequest;
     CFTimeInterval _showAsked;
@@ -245,9 +246,11 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     } else {
         [self endGameScreen];
     }
+    _gameOnScreen = YES;
 }
 
 - (void)endGameScreen {
+    _gameOnScreen = NO;
     if (_screen.generating) [_screen generateFrames:NO screenRate:PinguinShownRate() cycle:NO];
     self.loadingText = nil;
     [self updateMenu];
@@ -334,6 +337,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     __weak MetalSessionController *weak = self;
     void (^line)(NSString *) = ^(NSString *text) { [weak show:text]; };
     void (^attach)(int) = ^(int fd) { [weak attachScreen:fd]; };
+    _gameOnScreen = YES;
     [self setUpFrameGeneration];
     [self updateMenu];
     switch (kind) {
@@ -493,6 +497,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 }
 
 - (void)endScreen {
+    _gameOnScreen = NO;
     [_stall invalidate];
     _stall = nil;
     [_screen generateFrames:NO screenRate:0 cycle:NO];
@@ -559,6 +564,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 
 - (BOOL)generating { return _screen.generating; }
 
+- (BOOL)gameOnScreen { return _gameOnScreen; }
+
 - (NSInteger)generationMode {
     if (_screen.generating) return _screen.shownGeneration;
     return PinguinFrameGeneration() ? PinguinFrameGenerationPreset() : GenerationOff;
@@ -569,6 +576,16 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:mode != GenerationOff forKey:@"frameGeneration"];
     if (mode != GenerationOff) [defaults setInteger:mode forKey:PinguinFrameGenerationPresetKey];
+    if (_gameOnScreen && (mode == GenerationOff) == _screen.generating) {
+        if (mode == GenerationOff) {
+            [_screen generateFrames:NO screenRate:PinguinShownRate() cycle:NO];
+            NSString *text = @"Frame generation off: games draw at the frames shown a second.";
+            [self show:text];
+            [MetalSessionController.engine record:text];
+        } else {
+            [self setUpFrameGeneration];
+        }
+    }
     if (_screen.generating) _screen.shownGeneration = (int)mode;
     [self updateMenu];
 }
@@ -679,7 +696,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
                                  children:multipliers]];
     UIMenu *frames = [UIMenu menuWithTitle:@"Frame generation" image:[UIImage systemImageNamed:@"square.stack"]
                                 identifier:nil options:0 children:made];
-    frames.subtitle = screen.generating ? @"At once"
+    frames.subtitle = screen.generating || _gameOnScreen ? @"At once"
                     : _mode == MetalScreenTest ? @"From the next session started" : @"From the next game started";
 
     NSInteger fastest = self.fastestRate, limit = self.frameLimit;

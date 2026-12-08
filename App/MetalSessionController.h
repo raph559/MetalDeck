@@ -46,10 +46,11 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // The frames a second shown, 0 for the screen's highest: at once while frames are made, else from the next game.
 @property(nonatomic) NSInteger frameLimit;
 // Frame generation: a preset, or GenerationOff, and the multiplier, 2 to 4 or 0 for auto. Both are saved for the next
-// game, and while frames are made they show at once.
+// game, and while a game is on the screen they apply at once, generation starting or stopping included.
 @property(nonatomic) NSInteger generationMode;
 @property(nonatomic) NSInteger multiplier;
 @property(nonatomic, readonly) BOOL generating;
+@property(nonatomic, readonly) BOOL gameOnScreen;
 @property(nonatomic, readonly) NSInteger autoFactor;  // auto's multiplier now, while frames are made
 @property(nonatomic, readonly) NSInteger fastestRate;
 @property(class, nonatomic, readonly) NSArray<NSString *> *upscalerNames;

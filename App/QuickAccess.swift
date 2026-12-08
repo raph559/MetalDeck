@@ -195,7 +195,7 @@ final class EngineSettings: ObservableObject {
         let modes = [off] + (0..<off)
         let index = modes.firstIndex(of: session.generationMode) ?? 0
         return SettingItem(id: "generation", symbol: "square.stack.3d.up.fill", title: "Frame generation",
-                           note: session.generating ? "Makes frames between the game's. At once"
+                           note: session.generating || session.gameOnScreen ? "Makes frames between the game's. At once"
                                                     : "Makes frames between the game's. From the next game started",
                            value: .choice(modes.map { names[$0] }, index, modes.map { _ in true }) {
                                session.generationMode = modes[$0]
@@ -208,7 +208,7 @@ final class EngineSettings: ObservableObject {
         let current = session.multiplier
         let names = choices.map { $0 == 0 ? (current == 0 ? "Auto (x\(session.autoFactor))" : "Auto") : "x\($0)" }
         return SettingItem(id: "multiplier", symbol: "multiply", title: "Multiplier",
-                           note: session.generating ? "Frames shown for each of the game's. At once"
+                           note: session.generating || session.gameOnScreen ? "Frames shown for each of the game's. At once"
                                                     : "Frames shown for each of the game's. From the next game started",
                            value: .choice(names, choices.firstIndex(of: current) ?? 0,
                                           choices.map { session.multiplierFits($0) }) { session.multiplier = choices[$0] })
