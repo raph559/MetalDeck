@@ -70,7 +70,7 @@ struct DownloadsScreen: View {
     private func header(_ entries: [DownloadEntry]) -> some View {
         HStack(spacing: 12) {
             Button {
-                Haptics.light()
+                Feedback.play(.back)
                 state.show(.home)
             } label: {
                 HStack(spacing: 4) {
@@ -137,7 +137,7 @@ struct DownloadsScreen: View {
                                         focused: pad.connected && state.downloadsFocus.id == entry.id,
                                         canAct: entry.canAct(service), pad: pad,
                                         open: {
-                                            Haptics.light()
+                                            Feedback.play(.select)
                                             state.page = entry.id
                                         },
                                         act: { state.actions?.downloadAction(entry.id) })

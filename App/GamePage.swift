@@ -57,6 +57,7 @@ struct GamePage: View {
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
             if state.viewer == nil && value.startLocation.x < insets.leading + 30 && value.translation.width > 80
                 && abs(value.translation.height) < 60 {
+                Feedback.play(.back)
                 state.page = nil
             }
         })
@@ -67,7 +68,7 @@ struct GamePage: View {
 
     private var backButton: some View {
         Button {
-            Haptics.light()
+            Feedback.play(.back)
             state.page = nil
         } label: {
             HStack(spacing: 4) {
@@ -225,7 +226,7 @@ struct PrimaryAction: View {
                 .disabled(!enabled)
                 if let other = secondary {
                     Button {
-                        Haptics.medium()
+                        Feedback.play(.confirm)
                         other.action()
                     } label: {
                         HStack(spacing: 8) {
@@ -254,7 +255,7 @@ struct PrimaryAction: View {
                         .foregroundStyle(Palette.secondary)
                         .lineLimit(1)
                     Button("Change") {
-                        Haptics.light()
+                        Feedback.play(.select)
                         service.chooseLaunch(game)
                     }
                     .foregroundStyle(Palette.eyebrow)

@@ -87,7 +87,7 @@ struct GameSections: View {
                                 .padding(.vertical, 6)
                                 .id(index)
                                 .onTapGesture {
-                                    Haptics.light()
+                                    Feedback.play(.select)
                                     state.showShot(index)
                                 }
                         }
@@ -213,7 +213,7 @@ struct ScreenshotViewer: View {
                         .foregroundStyle(Palette.secondary)
                     Spacer()
                     Button {
-                        Haptics.light()
+                        Feedback.play(.back)
                         close()
                     } label: {
                         Image(systemName: "xmark")
@@ -241,7 +241,7 @@ struct ScreenshotViewer: View {
 
     private func arrow(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button {
-            Haptics.light()
+            Feedback.play(.move)
             action()
         } label: {
             Image(systemName: symbol)

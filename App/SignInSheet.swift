@@ -88,7 +88,7 @@ struct SignInSheet: View {
             }
             Spacer()
             Button {
-                Haptics.light()
+                Feedback.play(.back)
                 stopPolling()
                 onClose()
             } label: {
@@ -119,7 +119,7 @@ struct SignInSheet: View {
                 .frame(maxWidth: 420)
             HStack(spacing: 12) {
                 Button {
-                    Haptics.light()
+                    Feedback.play(.select)
                     service.refreshLibrary()
                     onClose()
                 } label: {
@@ -135,7 +135,7 @@ struct SignInSheet: View {
                 }
                 .buttonStyle(.plain)
                 Button {
-                    Haptics.medium()
+                    Feedback.play(.confirm)
                     error = nil
                     service.signOut()
                 } label: {
@@ -184,7 +184,7 @@ struct SignInSheet: View {
                     .foregroundStyle(Palette.secondary)
                     .frame(maxWidth: 320, alignment: .leading)
                 Button {
-                    Haptics.light()
+                    Feedback.play(.select)
                     startQR()
                 } label: {
                     HStack(spacing: 8) {
@@ -222,7 +222,7 @@ struct SignInSheet: View {
                         .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .foregroundStyle(Palette.primary)
                     Button {
-                        Haptics.medium()
+                        Feedback.play(.confirm)
                         submitCredentials()
                     } label: {
                         HStack(spacing: 8) {
@@ -269,7 +269,7 @@ struct SignInSheet: View {
                         .background(Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .foregroundStyle(Palette.primary)
                     Button {
-                        Haptics.medium()
+                        Feedback.play(.confirm)
                         submitCode(sessionId: session.sessionId, codeType: conf.type)
                     } label: {
                         Text("Verify")

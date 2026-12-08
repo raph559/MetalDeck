@@ -115,6 +115,7 @@ final class HomeState: ObservableObject {
 
     func endBoot() {
         guard booting else { return }
+        StartupFeedback.stop()
         bootFading = true
         withAnimation(.easeOut(duration: BootScreen.fade)) { booting = false }
         DispatchQueue.main.asyncAfter(deadline: .now() + BootScreen.fade) { [weak self] in
@@ -301,7 +302,7 @@ final class HomeState: ObservableObject {
     }
 
     func type(_ key: KeyboardKey) {
-        Haptics.light()
+        Feedback.play(.move)
         query = PadKeyboard.apply(key, to: query)
     }
 
@@ -623,7 +624,7 @@ private struct CoverRow: View {
                                       focused: focusedRow && state.focus.column == column)
                                 .id(game.id)
                                 .onTapGesture {
-                                    Haptics.light()
+                                    Feedback.play(.select)
                                     state.open(row: index, column: column)
                                 }
                         }
@@ -752,7 +753,6 @@ private struct TopBar: View {
     var body: some View {
         HStack(spacing: 10) {
             Button {
-                Haptics.light()
                 menu()
             } label: {
                 Image(systemName: "line.3.horizontal")
@@ -775,7 +775,7 @@ private struct TopBar: View {
             Spacer()
             if let downloads {
                 Button {
-                    Haptics.light()
+                    Feedback.play(.select)
                     openDownloads()
                 } label: {
                     Chip {
@@ -791,7 +791,7 @@ private struct TopBar: View {
             }
             if let tap = statusTap {
                 Button {
-                    Haptics.light()
+                    Feedback.play(.select)
                     tap()
                 } label: {
                     statusChip
@@ -801,7 +801,6 @@ private struct TopBar: View {
                 statusChip
             }
             Button {
-                Haptics.light()
                 quick()
             } label: {
                 Chip {
@@ -953,7 +952,7 @@ private struct BarButton: View {
 
     var body: some View {
         Button {
-            Haptics.light()
+            Feedback.play(.select)
             action()
         } label: {
             HStack(spacing: 6) {
@@ -1032,7 +1031,7 @@ private struct SignInPanel: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
             Button {
-                Haptics.medium()
+                Feedback.play(.confirm)
                 openSignIn()
             } label: {
                 HStack(spacing: 8) {

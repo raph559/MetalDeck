@@ -54,9 +54,20 @@ struct SettingItem: Identifiable {
             break
         }
     }
+
+    // How changing it feels and sounds. An item is a snapshot, so a toggle's cue is where it goes from the value
+    // the item was made with.
+    var cue: Feedback.Cue {
+        switch value {
+        case .toggle(let on, _): return .toggle(on: !on)
+        case .action: return .select
+        case .choice, .level, .info: return .move
+        }
+    }
 }
 
-// The engine's settings as the session menu has them (MetalSessionController), the brightness, and the startup.
+// The engine's settings as the session menu has them (MetalSessionController), the brightness, the startup, and the
+// interface's sounds and haptics.
 @MainActor
 final class EngineSettings: ObservableObject {
     static let startupKey = "startupAnimation"
@@ -72,6 +83,22 @@ final class EngineSettings: ObservableObject {
         get { UserDefaults.standard.object(forKey: Self.startupKey) as? Bool ?? true }
         set {
             UserDefaults.standard.set(newValue, forKey: Self.startupKey)
+            revision += 1
+        }
+    }
+
+    var interfaceSounds: Bool {
+        get { Feedback.soundsOn }
+        set {
+            Feedback.soundsOn = newValue
+            revision += 1
+        }
+    }
+
+    var haptics: Bool {
+        get { Feedback.hapticsOn }
+        set {
+            Feedback.hapticsOn = newValue
             revision += 1
         }
     }
@@ -217,7 +244,7 @@ struct SettingRow: View {
         .contentShape(Rectangle())
         .onTapGesture {
             if case .action = item.value {
-                Haptics.light()
+                Feedback.play(.select)
                 item.activate()
             }
         }
@@ -229,8 +256,8 @@ struct SettingRow: View {
         switch item.value {
         case .toggle(let on, let set):
             Toggle(item.title, isOn: Binding(get: { on }, set: { value in
-                Haptics.light()
                 set(value)
+                Feedback.play(.toggle(on: value))
             }))
             .labelsHidden()
             .tint(Palette.accent)
@@ -244,7 +271,7 @@ struct SettingRow: View {
                     .frame(minWidth: 92)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        Haptics.light()
+                        Feedback.play(.move)
                         item.activate()
                     }
                 arrow("chevron.right", enabled: stepChoice(index, by: 1, enabled: enabled) != index, by: 1)
@@ -280,7 +307,7 @@ struct SettingRow: View {
 
     private func arrow(_ symbol: String, enabled: Bool, by step: Int) -> some View {
         Button {
-            Haptics.light()
+            Feedback.play(.move)
             item.step(by: step)
         } label: {
             Image(systemName: symbol)

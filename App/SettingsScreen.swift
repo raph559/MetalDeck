@@ -32,6 +32,14 @@ func settingsGroups(state: HomeState, service: SteamService) -> [SettingsGroup] 
                         note: "The logo when MetalDeck opens",
                         value: .toggle(settings.startupShown) { settings.startupShown = $0 }),
         ]),
+        SettingsGroup(title: "Sound and haptics", items: [
+            SettingItem(id: "interfaceSounds", symbol: "speaker.wave.2.fill", title: "Interface sounds",
+                        note: "Soft sounds as you move and choose, and at startup. The silent switch mutes them",
+                        value: .toggle(settings.interfaceSounds) { settings.interfaceSounds = $0 }),
+            SettingItem(id: "haptics", symbol: "hand.tap.fill", title: "Haptics",
+                        note: "Taps as you move and choose, and at startup",
+                        value: .toggle(settings.haptics) { settings.haptics = $0 }),
+        ]),
         SettingsGroup(title: "Games", items: settings.gameItems),
         SettingsGroup(title: "System", items: [
             SettingItem(id: "diagnostics", symbol: "stethoscope", title: "Diagnostics",
@@ -120,7 +128,7 @@ struct SettingsScreen: View {
     private var header: some View {
         HStack(spacing: 12) {
             Button {
-                Haptics.light()
+                Feedback.play(.back)
                 state.show(.home)
             } label: {
                 HStack(spacing: 4) {

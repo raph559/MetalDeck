@@ -183,6 +183,7 @@ final class InputRouter: HomeActions {
 
     // A game or a test coming in front takes the place of the home's menus.
     private func screenChanged() {
+        Feedback.sessionShown = screen != .none
         if screen != .none && state.overlay == nil {
             state.menuOpen = false
             state.quickOpen = false
@@ -209,7 +210,7 @@ final class InputRouter: HomeActions {
         case .power:
             guard vertical else { break }
             let next = movePowerFocus(state.powerFocus, by: step, in: power)
-            if next != powerFocus(state.powerFocus, in: power) { Haptics.light() }
+            if next != powerFocus(state.powerFocus, in: power) { Feedback.play(.move) }
             state.powerFocus = next
         case .prompt:
             if let prompt = state.prompt { moveFocus(&state.promptFocus, by: step, count: prompt.targets.count) }
@@ -218,30 +219,30 @@ final class InputRouter: HomeActions {
             if vertical {
                 moveFocus(&state.quickFocus, by: step, count: items.count)
             } else if items.indices.contains(state.quickFocus), items[state.quickFocus].step(by: step) {
-                Haptics.light()
+                Feedback.play(items[state.quickFocus].cue)
             }
         case .settings:
             let items = settingsItems
             if vertical {
                 moveFocus(&state.settingsFocus, by: step, count: items.count)
             } else if items.indices.contains(state.settingsFocus), items[state.settingsFocus].step(by: step) {
-                Haptics.light()
+                Feedback.play(items[state.settingsFocus].cue)
             }
         case .downloads:
-            if vertical && state.downloadsFocus.move(by: step, in: downloadIDs) { Haptics.light() }
+            if vertical && state.downloadsFocus.move(by: step, in: downloadIDs) { Feedback.play(.move) }
         case .home:
-            if state.focus.move(direction) { Haptics.light() }
+            if state.focus.move(direction) { Feedback.play(.move) }
         case .page:
             if let shot = state.viewer {
                 if !vertical { state.showShot(shot + step) }
             } else if state.pageFocus.move(direction) {
-                Haptics.light()
+                Feedback.play(.move)
             }
         case .library:
-            if state.grid.move(direction) { Haptics.light() }
+            if state.grid.move(direction) { Feedback.play(.move) }
         case .keyboard:
             if state.keyboard.move(direction) {
-                Haptics.light()
+                Feedback.play(.move)
             } else if direction == .down {
                 state.keyboardOpen = false
                 pad.blockDirection()
@@ -257,7 +258,7 @@ final class InputRouter: HomeActions {
         let from = min(max(index, 0), count - 1)
         let next = min(max(from + step, 0), count - 1)
         index = next
-        if next != from { Haptics.light() }
+        if next != from { Feedback.play(.move) }
     }
 
     private func press(_ button: PadButton) {
@@ -271,11 +272,11 @@ final class InputRouter: HomeActions {
         case .prompt:
             switch button {
             case .a:
-                Haptics.light()
+                Feedback.play(.select)
                 state.pressPrompt()
             case .b:
                 if state.prompt?.cancel != nil {
-                    Haptics.light()
+                    Feedback.play(.back)
                     state.answer(nil)
                 }
             default: break
@@ -291,8 +292,8 @@ final class InputRouter: HomeActions {
             case .a:
                 let items = quickItems
                 if items.indices.contains(state.quickFocus) {
-                    Haptics.light()
                     items[state.quickFocus].activate()
+                    Feedback.play(items[state.quickFocus].cue)
                 }
             case .b, .menu: closeQuick()
             default: break
@@ -317,20 +318,22 @@ final class InputRouter: HomeActions {
                 case .primary:
                     primary(game)
                 case .signIn:
-                    Haptics.medium()
+                    Feedback.play(.confirm)
                     state.cover = .signIn
                 case .openShot(let index):
-                    Haptics.light()
+                    Feedback.play(.select)
                     state.viewer = index
                 case .none:
                     break
                 }
             case .y:
                 if state.pageFocus.zone == .action, game.isInstalled, game.launches.count > 1, service.canPlay {
-                    Haptics.light()
+                    Feedback.play(.select)
                     service.chooseLaunch(game)
                 }
-            case .b: state.page = nil
+            case .b:
+                Feedback.play(.back)
+                state.page = nil
             case .menu: openMenu()
             default: break
             }
@@ -347,11 +350,13 @@ final class InputRouter: HomeActions {
         case .library:
             switch button {
             case .a:
-                Haptics.light()
+                Feedback.play(.select)
                 state.openShelf(state.grid.index)
-            case .b: state.closeLibrary()
+            case .b:
+                Feedback.play(.back)
+                state.closeLibrary()
             case .x:
-                Haptics.light()
+                Feedback.play(.select)
                 state.cycleSort()
             case .y: state.keyboardOpen = true
             case .leftShoulder, .rightShoulder: switchTab(button)
@@ -362,13 +367,13 @@ final class InputRouter: HomeActions {
             switch button {
             case .a:
                 if let id = focusedDownload() {
-                    Haptics.light()
+                    Feedback.play(.select)
                     state.page = id
                 }
             case .x:
                 if let id = focusedDownload() { downloadAction(id) }
             case .b:
-                Haptics.light()
+                Feedback.play(.back)
                 state.show(.home)
             case .menu: openMenu()
             default: break
@@ -378,11 +383,11 @@ final class InputRouter: HomeActions {
             case .a:
                 let items = settingsItems
                 if items.indices.contains(state.settingsFocus) {
-                    Haptics.light()
                     items[state.settingsFocus].activate()
+                    Feedback.play(items[state.settingsFocus].cue)
                 }
             case .b:
-                Haptics.light()
+                Feedback.play(.back)
                 state.show(.home)
             case .menu: openMenu()
             default: break
@@ -390,7 +395,7 @@ final class InputRouter: HomeActions {
         case .signIn:
             switch button {
             case .a:
-                Haptics.medium()
+                Feedback.play(.confirm)
                 state.cover = .signIn
             case .menu: openMenu()
             default: break
@@ -399,14 +404,14 @@ final class InputRouter: HomeActions {
             switch button {
             case .a:
                 if let game = state.focusedGame {
-                    Haptics.light()
+                    Feedback.play(.select)
                     state.page = game.id
                 }
             case .x:
-                Haptics.light()
+                Feedback.play(.select)
                 state.openLibrary()
             case .y:
-                Haptics.light()
+                Feedback.play(.select)
                 state.openSearch(withPad: true)
             case .menu: openMenu()
             default: break
@@ -421,7 +426,7 @@ final class InputRouter: HomeActions {
     }
 
     private func switchTab(_ button: PadButton) {
-        Haptics.light()
+        Feedback.play(.move)
         state.switchTab(button == .leftShoulder ? state.libraryTab.previous : state.libraryTab.next)
     }
 
@@ -470,7 +475,7 @@ final class InputRouter: HomeActions {
 
     func openMenu() {
         guard showOverlay() else { return }
-        Haptics.light()
+        Feedback.play(.select)
         state.quickOpen = false
         state.powerOpen = false
         state.menuFocus = inGame ? 0 : menuItems.firstIndex(of: sideMenuItem(for: state.section)) ?? 0
@@ -478,7 +483,7 @@ final class InputRouter: HomeActions {
     }
 
     private func closeMenu() {
-        Haptics.light()
+        Feedback.play(.back)
         state.menuOpen = false
         state.powerOpen = false
         if inGame && !state.quickOpen { hideOverlay() }
@@ -486,7 +491,7 @@ final class InputRouter: HomeActions {
 
     func openQuick() {
         guard showOverlay() else { return }
-        Haptics.light()
+        Feedback.play(.panel(open: true))
         state.menuOpen = false
         state.powerOpen = false
         state.quickFocus = 0
@@ -494,7 +499,7 @@ final class InputRouter: HomeActions {
     }
 
     private func closeQuick() {
-        Haptics.light()
+        Feedback.play(.panel(open: false))
         state.quickOpen = false
         if inGame && !state.menuOpen { hideOverlay() }
     }
@@ -503,6 +508,11 @@ final class InputRouter: HomeActions {
         if state.powerOpen {
             choose(.cancel)
             return
+        }
+        if state.quickOpen {
+            Feedback.play(.panel(open: false))
+        } else if state.menuOpen {
+            Feedback.play(.back)
         }
         state.menuOpen = false
         state.quickOpen = false
@@ -516,16 +526,16 @@ final class InputRouter: HomeActions {
         case .quickSettings:
             openQuick()
         case .closeGame:
-            Haptics.medium()
+            Feedback.play(.confirm)
             closeGame()
         case .home, .library, .downloads, .settings:
-            Haptics.light()
+            Feedback.play(.select)
             state.menuOpen = false
             let section: HomeSection = item == .library ? .library : item == .downloads ? .downloads
                 : item == .settings ? .settings : .home
             state.show(section)
         case .power:
-            Haptics.light()
+            Feedback.play(.select)
             state.powerFocus = power.first ?? .cancel
             state.powerOpen = true
         }
@@ -534,18 +544,18 @@ final class InputRouter: HomeActions {
     func choose(_ item: PowerItem) {
         switch item {
         case .restartRuntime:
-            Haptics.medium()
+            Feedback.play(.confirm)
             state.powerOpen = false
             state.menuOpen = false
             service.restartEngine()
         case .quit:
-            Haptics.medium()
+            Feedback.play(.confirm)
             state.powerOpen = false
             state.quitting = true
             updateGuestInput()
             service.quitApp()
         case .cancel:
-            Haptics.light()
+            Feedback.play(.back)
             state.powerOpen = false
         }
     }
@@ -555,11 +565,11 @@ final class InputRouter: HomeActions {
         switch game.install {
         case .installed:
             guard service.canPlay else { return }
-            Haptics.medium()
+            Feedback.play(.launch)
             service.play(game)
         case .notInstalled, .downloading:
             guard service.canInstall else { return }
-            Haptics.medium()
+            Feedback.play(.confirm)
             if case .notInstalled = game.install {
                 let service = service
                 state.ask(installPrompt(game, space: service.installSpace(for: game)) { service.install(game) })
@@ -575,7 +585,7 @@ final class InputRouter: HomeActions {
               entry.canAct(service) else { return }
         switch entry.status {
         case .active:
-            Haptics.medium()
+            Feedback.play(.confirm)
             service.cancelInstall(appid)
         case .paused:
             primary(entry.game)

@@ -86,7 +86,7 @@ struct LibraryScreen: View {
     private var header: some View {
         HStack(spacing: 12) {
             Button {
-                Haptics.light()
+                Feedback.play(.back)
                 state.closeLibrary()
             } label: {
                 HStack(spacing: 4) {
@@ -144,7 +144,7 @@ struct LibraryScreen: View {
                 .foregroundStyle(Palette.primary)
             if !state.query.isEmpty {
                 Button {
-                    Haptics.light()
+                    Feedback.play(.select)
                     state.query = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.secondary)
@@ -172,7 +172,7 @@ struct LibraryScreen: View {
             ForEach(LibraryTab.allCases, id: \.self) { tab in
                 let selected = tab == state.libraryTab
                 Button {
-                    Haptics.light()
+                    Feedback.play(.move)
                     state.switchTab(tab)
                 } label: {
                     HStack(spacing: 6) {

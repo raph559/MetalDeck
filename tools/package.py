@@ -173,7 +173,8 @@ def compile_app(binary):
     command = [*compiler(), "-fobjc-arc", "-framework", "Foundation", "-framework", "UIKit",
                "-framework", "SwiftUI", "-framework", "CoreGraphics", "-framework", "CoreImage",
                "-framework", "Metal", "-framework", "QuartzCore", "-framework", "AVFoundation",
-               "-framework", "GameController", "-weak_framework", "MetalFX",
+               "-framework", "GameController", "-framework", "AudioToolbox", "-framework", "CoreHaptics",
+               "-weak_framework", "MetalFX",
                "-Wl,-rpath,@executable_path/Frameworks", "-Wl,-rpath,/usr/lib/swift",
                *swift_libraries, "-L", sdk / "usr/lib/swift",
                "-larchive", "-lz", "-lresolv", *(output for output, _ in compiled), swift_object, stores_lib,
@@ -266,8 +267,9 @@ def package(version, build, mesa):
         pinguin.BUILD.mkdir(parents=True, exist_ok=True)
         pinguin.guest_root(app, mesa)
         notices(app)
-        for png in sorted((REPO / "App/Icon").glob("AppIcon*.png")):
-            shutil.copyfile(png, app / png.name)
+        resources = [*sorted((REPO / "App/Icon").glob("AppIcon*.png")), *sorted((REPO / "App/Sound").glob("*.caf"))]
+        for resource in resources:
+            shutil.copyfile(resource, app / resource.name)
         write_info(app, version, build, digest)
         partial = output.with_suffix(".part")
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:

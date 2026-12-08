@@ -1,0 +1,182 @@
+import AudioToolbox
+import CoreHaptics
+import UIKit
+
+// The interface's taps and sounds, as Settings allows. A game or a test session in front gets none, but for Quick
+// Access's tap. The sounds are system sounds: the ring/silent switch mutes them and they never touch the audio session,
+// which Pinguin's AudioOut sets up for the game.
+enum Feedback {
+    enum Cue: Equatable {
+        // Focus moved.
+        case move
+        // A choice, or a page or menu opening.
+        case select
+        case back
+        // A weightier choice: install, sign in or out, close a game, quit.
+        case confirm
+        case launch
+        case panel(open: Bool)
+        case toggle(on: Bool)
+    }
+
+    static let soundsKey = "interfaceSounds"
+    static let hapticsKey = "haptics"
+    // The input router sets it as a game or a test session comes in front or goes.
+    static var sessionShown = false
+
+    static var soundsOn: Bool {
+        get { UserDefaults.standard.object(forKey: soundsKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: soundsKey) }
+    }
+
+    static var hapticsOn: Bool {
+        get { UserDefaults.standard.object(forKey: hapticsKey) as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: hapticsKey) }
+    }
+
+    private enum Sound: String, CaseIterable {
+        case tick = "Tick", select = "Select", back = "Back", launch = "Launch", panel = "Panel", toggle = "Toggle"
+    }
+
+    private static var sounds: [Sound: SystemSoundID] = [:]
+    private static let selection = UISelectionFeedbackGenerator()
+    private static var impacts: [UIImpactFeedbackGenerator.FeedbackStyle: UIImpactFeedbackGenerator] = [:]
+    private static var lastMove: TimeInterval = 0
+
+    // Loads the sounds and wakes the Taptic Engine, so the first tick comes on time.
+    static func prepare() {
+        for sound in Sound.allCases where sounds[sound] == nil {
+            guard let url = Bundle.main.url(forResource: sound.rawValue, withExtension: "caf") else { continue }
+            var id: SystemSoundID = 0
+            if AudioServicesCreateSystemSoundID(url as CFURL, &id) == noErr { sounds[sound] = id }
+        }
+        selection.prepare()
+    }
+
+    static func play(_ cue: Cue) {
+        // Holding a direction repeats faster than a tick can be heard apart.
+        if cue == .move {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastMove > 0.04 else { return }
+            lastMove = now
+        }
+        if !sessionShown || cue == .panel(open: true) || cue == .panel(open: false) { tap(cue) }
+        guard soundsOn, !sessionShown, let id = sounds[sound(cue)] else { return }
+        AudioServicesPlaySystemSound(id)
+    }
+
+    static func tap(_ cue: Cue) {
+        guard hapticsOn else { return }
+        switch cue {
+        case .move:
+            selection.selectionChanged()
+            selection.prepare()
+        case .select: impact(.light, 0.9)
+        case .back: impact(.soft, 0.75)
+        case .confirm: impact(.medium, 1)
+        case .launch: impact(.heavy, 1)
+        case .panel(let open): impact(open ? .rigid : .soft, open ? 0.8 : 0.9)
+        case .toggle(let on): impact(.rigid, on ? 0.6 : 0.35)
+        }
+    }
+
+    private static func sound(_ cue: Cue) -> Sound {
+        switch cue {
+        case .move: return .tick
+        case .select, .confirm: return .select
+        case .back, .panel(open: false): return .back
+        case .launch: return .launch
+        case .panel(open: true): return .panel
+        case .toggle: return .toggle
+        }
+    }
+
+    private static func impact(_ style: UIImpactFeedbackGenerator.FeedbackStyle, _ intensity: CGFloat) {
+        let generator = impacts[style] ?? UIImpactFeedbackGenerator(style: style)
+        impacts[style] = generator
+        generator.impactOccurred(intensity: intensity)
+        generator.prepare()
+    }
+}
+
+// The startup's sound and taps on one timeline: the taps land on the sound's hit, and HomeState's end of the startup
+// cuts both, so a skip leaves nothing playing over the home.
+enum StartupFeedback {
+    private static var sound: SystemSoundID = 0
+    private static var engine: CHHapticEngine?
+    private static var player: CHHapticPatternPlayer?
+
+    // Haptics are on but Core Haptics can't play the pattern.
+    static var needsFallbackTap: Bool { Feedback.hapticsOn && player == nil }
+
+    static func prepare() {
+        if Feedback.soundsOn, sound == 0, let url = Bundle.main.url(forResource: "Startup", withExtension: "caf") {
+            AudioServicesCreateSystemSoundID(url as CFURL, &sound)
+        }
+        guard Feedback.hapticsOn, player == nil, CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
+        do {
+            let engine = try CHHapticEngine()
+            engine.playsHapticsOnly = true
+            try engine.start()
+            player = try engine.makePlayer(with: pattern())
+            self.engine = engine
+        } catch {
+            player = nil
+        }
+    }
+
+    // At the sound's start, BootFrame.soundHit before the ignition.
+    static func start() {
+        if sound != 0 {
+            let id = sound
+            AudioServicesPlaySystemSoundWithCompletion(id) {
+                DispatchQueue.main.async { if sound == id { stopSound() } }
+            }
+        }
+        try? player?.start(atTime: CHHapticTimeImmediate)
+    }
+
+    static func stop() {
+        stopSound()
+        try? player?.stop(atTime: CHHapticTimeImmediate)
+        engine?.stop(completionHandler: nil)
+        player = nil
+        engine = nil
+    }
+
+    private static func stopSound() {
+        guard sound != 0 else { return }
+        AudioServicesDisposeSystemSoundID(sound)
+        sound = 0
+    }
+
+    // From the sound's start: a click as the line powers on, a rumble rising while the ball charges, a gap while the
+    // halves snap shut, the hit with a falling rumble, and a tick on the glint.
+    private static func pattern() throws -> CHHapticPattern {
+        let zero = BootFrame.ignition - BootFrame.soundHit
+        let hit = BootFrame.soundHit, charge = 0.32 - zero, snap = 0.93 - zero
+        let events = [
+            event(.hapticTransient, at: 0, intensity: 0.35, sharpness: 0.9),
+            event(.hapticContinuous, at: charge, duration: snap - charge, intensity: 0.55, sharpness: 0.25),
+            event(.hapticTransient, at: hit, intensity: 1, sharpness: 0.7),
+            event(.hapticContinuous, at: hit, duration: 0.4, intensity: 0.8, sharpness: 0.15),
+            event(.hapticTransient, at: 2.12 - zero, intensity: 0.28, sharpness: 1),
+        ]
+        let swell = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints: [
+            CHHapticParameterCurve.ControlPoint(relativeTime: charge, value: 0.2),
+            CHHapticParameterCurve.ControlPoint(relativeTime: snap - 0.05, value: 1),
+            CHHapticParameterCurve.ControlPoint(relativeTime: hit, value: 1),
+            CHHapticParameterCurve.ControlPoint(relativeTime: hit + 0.4, value: 0),
+            CHHapticParameterCurve.ControlPoint(relativeTime: hit + 0.42, value: 1),
+        ], relativeTime: 0)
+        return try CHHapticPattern(events: events, parameterCurves: [swell])
+    }
+
+    private static func event(_ type: CHHapticEvent.EventType, at time: TimeInterval, duration: TimeInterval = 0,
+                              intensity: Float, sharpness: Float) -> CHHapticEvent {
+        CHHapticEvent(eventType: type, parameters: [
+            CHHapticEventParameter(parameterID: .hapticIntensity, value: intensity),
+            CHHapticEventParameter(parameterID: .hapticSharpness, value: sharpness),
+        ], relativeTime: time, duration: duration)
+    }
+}

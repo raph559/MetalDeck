@@ -36,6 +36,7 @@ public final class MDHome: NSObject {
             model?.append("MetalDeck: sensor housing \(side.map { "\($0)" } ?? "unknown") (\(read))")
             if state?.housing != side { state?.housing = side }
         }
+        Feedback.prepare()
         state.startBoot()
         return root
     }

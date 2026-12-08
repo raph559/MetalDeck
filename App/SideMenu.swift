@@ -385,7 +385,7 @@ struct PromptPanel: View {
         let rows = VStack(spacing: 6) {
             ForEach(prompt.choices.indices.filter { prompt.choices[$0].role != .cancel }, id: \.self) { index in
                 PromptRow(choice: prompt.choices[index], focused: focused == .choice(index)) {
-                    Haptics.light()
+                    Feedback.play(.select)
                     state.answer(index)
                 }
             }
@@ -401,7 +401,7 @@ struct PromptPanel: View {
         HStack(spacing: 12) {
             if let flag = prompt.flag {
                 PromptCheckbox(title: flag.title, on: flag.on, focused: focused == .flag) {
-                    Haptics.light()
+                    Feedback.play(.toggle(on: !flag.on))
                     state.toggleFlag()
                 }
             } else if pad.connected {
@@ -424,7 +424,7 @@ struct PromptPanel: View {
         let choice = prompt.choices[index]
         return PromptButton(title: choice.title, look: look(index), focused: focused == .choice(index), wide: wide,
                             enabled: choice.enabled) {
-            Haptics.light()
+            Feedback.play(.select)
             state.answer(index)
         }
     }

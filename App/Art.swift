@@ -142,12 +142,6 @@ enum Palette {
     static let idle = Color(white: 0.5)
 }
 
-enum Haptics {
-    static func light() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-    static func medium() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
-    static func soft() { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
-}
-
 // A full-screen page's column, inside the safe area, starting at the home's margin.
 struct ScreenColumn<Content: View>: View {
     let insets: EdgeInsets
