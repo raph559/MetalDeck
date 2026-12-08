@@ -367,8 +367,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
 }
 
-// Steam's X screen in the landscape shape of what it covers: the whole display, or out of full screen the full height
-// between the safe area's sides.
+// Steam's X screen: the display's own pixels in landscape, all of them, or out of full screen the full height between
+// the safe area's sides. Games choose their resolution from it.
 - (NSString *)steamGeometryForWindow:(UIWindow *)window {
     _geometryWindow = window;
     _geometry = [self geometryForWindow:window];
@@ -376,15 +376,14 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 }
 
 - (NSString *)geometryForWindow:(UIWindow *)window {
-    const unsigned height = 800;
     CGSize size = window.bounds.size;
     UIEdgeInsets insets = window.safeAreaInsets;
     BOOL landscape = size.width >= size.height;
     CGFloat longSide = MAX(size.width, size.height), shortSide = MIN(size.width, size.height);
     if (!self.fullScreen) longSide -= landscape ? insets.left + insets.right : insets.top + insets.bottom;
-    CGFloat aspect = shortSide > 0 ? longSide / shortSide : 1.6;
-    unsigned width = ((unsigned)(height * aspect + 4)) & ~7u;
-    return [NSString stringWithFormat:@"%ux%u", MIN(MAX(width, height * 8 / 5), height * 8 / 3), height];
+    CGFloat scale = window.windowScene.screen.nativeScale ?: 1;
+    unsigned width = ((unsigned)lround(longSide * scale)) & ~7u, height = ((unsigned)lround(shortSide * scale)) & ~1u;
+    return [NSString stringWithFormat:@"%ux%u", width, height];
 }
 
 // Resizes the Steam session's running X screen to the shape full screen asks for, when it has another. Resizes run
