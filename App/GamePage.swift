@@ -115,7 +115,8 @@ struct GamePage: View {
                 .transition(.opacity)
             } else {
                 PrimaryAction(game: game, state: state, service: service,
-                              focused: padConnected && state.pageFocus.zone == .action)
+                              focused: padConnected && state.pageFocus.zone == .action,
+                              onSecondary: state.pageFocus.secondary)
                     .padding(.top, 18)
                     .transition(.opacity)
             }
@@ -192,11 +193,14 @@ struct PrimaryAction: View {
     let game: Game
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
+    // The controller is on the action, and on the button beside the main one.
     var focused = false
-    @State private var confirmUninstall = false
+    var onSecondary = false
 
     private var download: StoreDownload? { service.downloads[game.id] }
     private var uninstalling: Bool { service.uninstalling.contains(game.id) }
+    private var secondary: PageSecondary? { pageSecondary(game, service: service) }
+    private var secondaryFocused: Bool { focused && onSecondary && secondary != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -218,16 +222,15 @@ struct PrimaryAction: View {
                     .overlay(alignment: .bottom) { progressBar }
                     .overlay {
                         RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(.white.opacity(focused ? 0.6 : 0), lineWidth: 2)
+                            .strokeBorder(.white.opacity(focused && !secondaryFocused ? 0.6 : 0), lineWidth: 2)
                     }
-                    .animation(.easeOut(duration: 0.15), value: focused)
+                    .animation(.easeOut(duration: 0.15), value: focused && !secondaryFocused)
                 }
                 .buttonStyle(.plain)
                 .disabled(!enabled)
                 if let other = secondary {
                     Button {
-                        Feedback.play(.confirm)
-                        other.action()
+                        state.actions?.secondary(game)
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: other.symbol)
@@ -237,8 +240,13 @@ struct PrimaryAction: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 20)
                         .frame(minHeight: 52)
-                        .background(Color.white.opacity(0.14),
+                        .background(Color.white.opacity(secondaryFocused ? 0.24 : 0.14),
                                     in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .strokeBorder(.white.opacity(secondaryFocused ? 0.6 : 0), lineWidth: 2)
+                        }
+                        .animation(.easeOut(duration: 0.15), value: secondaryFocused)
                     }
                     .buttonStyle(.plain)
                     .transition(.opacity)
@@ -270,37 +278,10 @@ struct PrimaryAction: View {
         .animation(.easeInOut(duration: 0.25), value: service.storeState)
         .animation(.easeInOut(duration: 0.25), value: service.engineState)
         .animation(.easeInOut(duration: 0.25), value: download != nil)
-        .confirmationDialog("Uninstall \(game.name)?", isPresented: $confirmUninstall, titleVisibility: .visible) {
-            Button("Uninstall", role: .destructive) { service.uninstall(game) }
-        } message: {
-            Text("The game files will be removed from this device.")
-        }
     }
 
     private var keptLaunch: LaunchEntry? {
         game.isInstalled && game.launches.count > 1 ? service.keptLaunch(for: game) : nil
-    }
-
-    private var secondary: (title: String, symbol: String, action: () -> Void)? {
-        if download != nil {
-            return ("Cancel", "xmark", { service.cancelInstall(game.id) })
-        }
-        if game.isInstalled && !uninstalling && service.playing != game.id && service.launching != game.id {
-            return ("Uninstall", "trash", { confirmUninstall = true })
-        }
-        if !game.isInstalled && game.canRunHere {
-            switch service.storeState {
-            case .notSignedIn:
-                return ("Sign in to Steam", "person.crop.circle", { state.cover = .signIn })
-            case .error:
-                return ("Reconnect", "arrow.clockwise", { service.connectStore() })
-            default: break
-            }
-        }
-        if game.isInstalled && service.engineState == .stopped {
-            return ("Start runtime again", "arrow.clockwise", { service.restartEngine() })
-        }
-        return nil
     }
 
     private var enabled: Bool {
@@ -385,4 +366,46 @@ struct PrimaryAction: View {
             .padding(.bottom, 6)
         }
     }
+}
+
+// The button beside Play or Install, which touch and the controller both press through HomeActions.secondary.
+enum PageSecondary: Equatable {
+    case cancel, uninstall, signIn, reconnect, restartRuntime
+
+    var title: String {
+        switch self {
+        case .cancel: return "Cancel"
+        case .uninstall: return "Uninstall"
+        case .signIn: return "Sign in to Steam"
+        case .reconnect: return "Reconnect"
+        case .restartRuntime: return "Start runtime again"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .cancel: return "xmark"
+        case .uninstall: return "trash"
+        case .signIn: return "person.crop.circle"
+        case .reconnect, .restartRuntime: return "arrow.clockwise"
+        }
+    }
+}
+
+@MainActor
+func pageSecondary(_ game: Game, service: SteamService) -> PageSecondary? {
+    if service.downloads[game.id] != nil { return .cancel }
+    if game.isInstalled && !service.uninstalling.contains(game.id) && service.playing != game.id
+        && service.launching != game.id {
+        return .uninstall
+    }
+    if !game.isInstalled && game.canRunHere {
+        switch service.storeState {
+        case .notSignedIn: return .signIn
+        case .error: return .reconnect
+        default: break
+        }
+    }
+    if game.isInstalled && service.engineState == .stopped { return .restartRuntime }
+    return nil
 }

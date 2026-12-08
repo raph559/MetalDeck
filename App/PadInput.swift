@@ -236,7 +236,7 @@ final class InputRouter: HomeActions {
         case .page:
             if let shot = state.viewer {
                 if !vertical { state.showShot(shot + step) }
-            } else if state.pageFocus.move(direction) {
+            } else if state.pageFocus.move(direction, hasSecondary: hasSecondary) {
                 Feedback.play(.move)
             }
         case .library:
@@ -315,9 +315,12 @@ final class InputRouter: HomeActions {
             }
             switch button {
             case .a:
-                switch pageCommand(state.pageFocus, notSignedIn: !game.isInstalled && !service.storeState.isSignedIn) {
+                switch pageCommand(state.pageFocus, notSignedIn: !game.isInstalled && !service.storeState.isSignedIn,
+                                   hasSecondary: hasSecondary) {
                 case .primary:
                     primary(game)
+                case .secondary:
+                    secondary(game)
                 case .signIn:
                     Feedback.play(.confirm)
                     state.cover = .signIn
@@ -578,6 +581,22 @@ final class InputRouter: HomeActions {
             } else {
                 service.install(game)
             }
+        }
+    }
+
+    private var hasSecondary: Bool { state.pageGame.map { pageSecondary($0, service: service) != nil } ?? false }
+
+    func secondary(_ game: Game) {
+        guard let action = pageSecondary(game, service: service) else { return }
+        Feedback.play(.confirm)
+        switch action {
+        case .cancel: service.cancelInstall(game.id)
+        case .uninstall:
+            let service = service
+            state.ask(uninstallPrompt(game) { service.uninstall(game) })
+        case .signIn: state.cover = .signIn
+        case .reconnect: service.connectStore()
+        case .restartRuntime: service.restartEngine()
         }
     }
 

@@ -626,6 +626,14 @@ func installPrompt(_ game: Game, space: InstallSpace, install: @escaping () -> V
                   eyebrow: "Install", layout: .row, game: game, space: space, focus: 1)
 }
 
+// Cancel comes first and is where the controller starts: an uninstall is only one more press away.
+func uninstallPrompt(_ game: Game, uninstall: @escaping () -> Void) -> Prompt {
+    Prompt(title: game.name, message: "The game files will be removed from this device.",
+           choices: [PromptChoice(title: "Cancel", role: .cancel, run: {}),
+                     PromptChoice(title: "Uninstall", role: .normal, run: uninstall)],
+           eyebrow: "Uninstall", layout: .row, game: game)
+}
+
 // The installer's refusal for lack of space comes as "not_enough_space:<bytes to write>:<bytes free>".
 func installErrorText(_ error: String, name: String) -> String {
     let parts = error.split(separator: ":")

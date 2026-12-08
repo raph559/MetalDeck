@@ -27,6 +27,7 @@ protocol HomeActions: AnyObject {
     func choose(_ item: SideMenuItem)
     func choose(_ item: PowerItem)
     func primary(_ game: Game)
+    func secondary(_ game: Game)
     func downloadAction(_ appid: UInt32)
     func showKeyboard()
     func startupEnded()
@@ -554,6 +555,9 @@ struct HomeScreen: View {
             case .details: return [(.b, "Back")]
             case .action: break
             }
+            if state.pageFocus.secondary, let other = pageSecondary(game, service: service) {
+                return [(.a, other.title), (.b, "Back")]
+            }
             if !game.isInstalled && !service.storeState.isSignedIn { return [(.a, "Sign in"), (.b, "Back")] }
             guard game.canRunHere else { return [(.b, "Back")] }
             if service.downloads[game.id] != nil { return [(.b, "Back")] }
@@ -584,13 +588,15 @@ struct HomeScreen: View {
     }
 }
 
-// The focused game's art behind the whole home, blurred and darkened so the text over it stays readable.
+// The focused game's art behind the whole home, blurred and darkened so the text over it stays readable. While a held
+// direction runs through the games it waits for the focus to rest: each change loads and blurs a whole-screen image.
 private struct Backdrop: View {
     let game: Game?
+    @State private var shown: Game?
 
     var body: some View {
         ZStack {
-            if let game {
+            if let game = shown {
                 let blurred = game.art.heroBlur != nil
                 ArtView(url: game.art.heroBlur ?? game.art.hero ?? game.art.cover, game: game, side: 640,
                         placeholder: false)
@@ -606,8 +612,13 @@ private struct Backdrop: View {
                            startPoint: .leading, endPoint: .trailing)
         }
         .clipped()
-        .animation(.easeInOut(duration: 0.45), value: game?.id)
+        .animation(.easeInOut(duration: 0.45), value: shown?.id)
         .allowsHitTesting(false)
+        .task(id: game) {
+            if shown != nil && game != nil && game?.id != shown?.id { try? await Task.sleep(nanoseconds: 250_000_000) }
+            guard !Task.isCancelled else { return }
+            shown = game
+        }
     }
 }
 

@@ -212,13 +212,16 @@ enum PageZone: Equatable {
 }
 
 enum PageCommand: Equatable {
-    case primary, signIn, openShot(Int), none
+    case primary, secondary, signIn, openShot(Int), none
 }
 
-// A on a game's page: Play or Install only from its action, never from a screenshot or the details.
-func pageCommand(_ focus: PageFocus, notSignedIn: Bool) -> PageCommand {
+// A on a game's page: Play or Install only from its action, never from a screenshot or the details. The button beside
+// it (Uninstall, Cancel, Sign in) only while the page shows one.
+func pageCommand(_ focus: PageFocus, notSignedIn: Bool, hasSecondary: Bool = false) -> PageCommand {
     switch focus.zone {
-    case .action: return notSignedIn ? .signIn : .primary
+    case .action:
+        if focus.secondary && hasSecondary { return .secondary }
+        return notSignedIn ? .signIn : .primary
     case .screenshots: return .openShot(focus.shot)
     case .details: return .none
     }
@@ -227,6 +230,8 @@ func pageCommand(_ focus: PageFocus, notSignedIn: Bool) -> PageCommand {
 // The controller's place on a game's page: its action, then its screenshots, then the rest.
 struct PageFocus: Equatable {
     private(set) var zone = PageZone.action
+    // On the button beside the main one.
+    private(set) var secondary = false
     private(set) var shot = 0
     private(set) var shotCount: Int
 
@@ -248,17 +253,29 @@ struct PageFocus: Equatable {
         shot = min(max(index, 0), shotCount - 1)
     }
 
-    mutating func move(_ direction: Direction) -> Bool {
+    // Coming back up to the action lands on the main button.
+    mutating func move(_ direction: Direction, hasSecondary: Bool = false) -> Bool {
         switch direction {
         case .up, .down:
             let zones = zones
             let next = (zones.firstIndex(of: zone) ?? 0) + (direction == .up ? -1 : 1)
             guard zones.indices.contains(next) else { return false }
             zone = zones[next]
+            secondary = false
         case .left:
+            if zone == .action {
+                guard secondary else { return false }
+                secondary = false
+                return true
+            }
             guard zone == .screenshots, shot > 0 else { return false }
             shot -= 1
         case .right:
+            if zone == .action {
+                guard hasSecondary, !secondary else { return false }
+                secondary = true
+                return true
+            }
             guard zone == .screenshots, shot < shotCount - 1 else { return false }
             shot += 1
         }
