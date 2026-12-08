@@ -129,8 +129,7 @@ final class EngineSettings: ObservableObject {
         let limits = frameLimits(fastest: fastest)
         let index = frameLimitIndex(session.frameLimit, in: limits, fastest: fastest)
         return SettingItem(id: "limit", symbol: "gauge.with.dots.needle.67percent", title: "Frame limit",
-                           note: session.generating ? "Frames shown a second, at once"
-                                                    : "Frames shown a second, from the next game started",
+                           note: "Frames shown a second, at once",
                            value: .choice(limits.map { $0 == 0 ? "\(fastest) (max)" : "\($0)" }, index,
                                           limits.map { _ in true }) { session.frameLimit = limits[$0] })
     }

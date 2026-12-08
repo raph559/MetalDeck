@@ -698,7 +698,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
     UIMenu *limitMenu = [UIMenu menuWithTitle:@"Frame limit" image:[UIImage systemImageNamed:@"gauge.with.dots.needle.67percent"]
                                    identifier:nil options:0 children:limits];
-    limitMenu.subtitle = screen.generating ? @"Frames shown a second, at once" : @"Frames shown a second, from the next game started";
+    limitMenu.subtitle = @"Frames shown a second, at once";
 
     NSInteger upscaler = self.upscaler;
     NSMutableArray<UIMenuElement *> *scales = [NSMutableArray array];
