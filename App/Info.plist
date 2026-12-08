@@ -11,7 +11,7 @@
         <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
     </dict></dict>
     <key>CFBundleShortVersionString</key><string>1.0.0</string>
-    <key>CFBundleVersion</key><string>158</string>
+    <key>CFBundleVersion</key><string>159</string>
     <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
     <key>MinimumOSVersion</key><string>16.0</string>
     <key>LSRequiresIPhoneOS</key><true/>
@@ -21,8 +21,6 @@
     <key>UIUserInterfaceStyle</key><string>Dark</string>
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>LSSupportsGameMode</key><true/>
-    <key>GCSupportsControllerUserInteraction</key><true/>
-    <key>GCSupportedGameControllers</key><array><dict><key>ProfileName</key><string>ExtendedGamepad</string></dict></array>
     <key>UISupportedInterfaceOrientations</key><array>
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
