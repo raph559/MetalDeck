@@ -28,6 +28,8 @@ final class SteamService: ObservableObject {
     @Published var notice: Notice?
     // Games started from MetalDeck find Steam signed in as the player: off until the player turns it on.
     @Published private(set) var steamForGames = UserDefaults.standard.bool(forKey: SteamService.steamForGamesKey)
+    // The signed-in account's profile picture; nil until Steam gives it.
+    @Published private(set) var avatar: URL?
     // The launch entry Play takes without asking, by app id, as launchKey gives it.
     @Published private(set) var launchChoices = SteamService.readLaunchChoices()
 
@@ -139,6 +141,27 @@ final class SteamService: ObservableObject {
         storeState = .signedIn(account.account)
         log?("MetalDeck: signed in natively as \(account.account)")
         refreshLibrary()
+        readAvatar(steamId: account.steamId)
+    }
+
+    // From the account's public profile, which gives its pictures without a key.
+    private func readAvatar(steamId: String) {
+        guard let id = UInt64(steamId), id != 0,
+              let url = URL(string: "https://steamcommunity.com/profiles/\(id)?xml=1") else { return }
+        let run = storeRun
+        Task { [weak self] in
+            let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            let answer = try? await URLSession.shared.data(for: request)
+            let found = answer.flatMap { data, response in
+                (response as? HTTPURLResponse)?.statusCode == 200
+                    ? profileAvatar(String(decoding: data, as: UTF8.self)) : nil
+            }
+            await MainActor.run {
+                guard let self, self.storeRun == run else { return }
+                self.avatar = found
+                if found == nil { self.log?("MetalDeck: Steam gave no profile picture") }
+            }
+        }
     }
 
     func refreshLibrary() {
@@ -160,6 +183,7 @@ final class SteamService: ObservableObject {
         ScreenAwake.keep(.downloads, false)
         storeRun += 1
         storeState = .notSignedIn
+        avatar = nil
         Task {
             await StoreBridge.signOut(steamRoot: steamRoot, registryVdf: registry, clearSaved: true)
         }
@@ -383,8 +407,13 @@ final class SteamService: ObservableObject {
         guard game.launches.count > 1, let ask else { return }
         let flag = PromptFlag("Always start this way", on: keptLaunch(for: game) != nil)
         ask(launchPrompt(game, flag: flag) { [weak self] entry in
-            self?.rememberLaunch(flag.on ? entry : nil, for: game.id)
-            self?.play(game, with: entry)
+            guard let self else { return }
+            guard let entry else {
+                if !flag.on { self.rememberLaunch(nil, for: game.id) }
+                return
+            }
+            self.rememberLaunch(flag.on ? entry : nil, for: game.id)
+            self.play(game, with: entry)
         })
     }
 

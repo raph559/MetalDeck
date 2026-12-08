@@ -184,6 +184,40 @@ fn linux_depot_sizes(info: &KVNode) -> (u64, u64) {
     (dl, disk)
 }
 
+/// Each depot of an app as the size count saw it, for the log when a Linux game's size comes out at 0.
+fn depot_summary(info: &KVNode) -> String {
+    let Some(depots) = info.child("depots") else {
+        return "no depots".to_string();
+    };
+    let mut parts = Vec::new();
+    for depot in &depots.children {
+        if depot.name.parse::<u32>().is_err() || !depot.is_object() {
+            continue;
+        }
+        let os = depot.child("config").map(|c| str_at(c, &["oslist"])).unwrap_or_default();
+        let flags: Vec<&str> = ["dlcappid", "sharedinstall", "depotfromapp", "optional"]
+            .into_iter()
+            .filter(|key| depot.child(key).is_some())
+            .collect();
+        let public = match depot.child("manifests").and_then(|m| m.child("public")) {
+            None => "no public manifest".to_string(),
+            Some(p) if p.is_object() => format!("size {:?}", str_at(p, &["size"])),
+            Some(_) => format!("gid only, maxsize {:?}", str_at(depot, &["maxsize"])),
+        };
+        let mut fields = vec![depot.name.clone(), format!("os={}", if os.is_empty() { "-" } else { &os })];
+        if !flags.is_empty() {
+            fields.push(flags.join("+"));
+        }
+        fields.push(public);
+        parts.push(fields.join(" "));
+    }
+    if parts.is_empty() {
+        "no depots".to_string()
+    } else {
+        parts.join("; ")
+    }
+}
+
 fn asset_path(common: &KVNode, key: &str) -> String {
     let Some(asset) = common.child("library_assets_full").and_then(|a| a.child(key)) else {
         return String::new();
@@ -458,6 +492,7 @@ impl Library {
             }
         }
         let mut games = Vec::new();
+        let mut sizeless = Vec::new();
         // An app whose appinfo did not arrive (left out, or its HTTP delivery failed) is asked
         // once more; it is not taken for a non-game while its metadata is missing.
         let mut pending = app_ids;
@@ -488,6 +523,10 @@ impl Library {
                         continue;
                     };
                     if let Some(game) = game_from_appinfo(app.appid, &root) {
+                        if game.linux_launch.is_some() && game.linux_disk == 0 {
+                            let info = crate::steam::plan::appinfo_root(&root);
+                            sizeless.push(format!("{} ({}): {}", game.name, game.app_id, depot_summary(info)));
+                        }
                         games.push(game);
                     }
                 }
@@ -502,6 +541,13 @@ impl Library {
             }
         }
         sort_games(&mut games);
+        if !sizeless.is_empty() {
+            crate::steam::log(&format!(
+                "library: {} Linux games without a size: {}",
+                sizeless.len(),
+                sizeless.iter().take(15).cloned().collect::<Vec<_>>().join(" | ")
+            ));
+        }
         Ok(games)
     }
 
@@ -583,5 +629,22 @@ mod tests {
         assert_eq!(json["games"][0]["launch"]["executable"], "dowser");
         assert_eq!(json["games"][0]["launches"][1]["description"], "Launch game (skip launcher)");
         assert_eq!(json["games"][0]["launches"][1]["executable"], "run_hoi4");
+    }
+
+    #[test]
+    fn the_depot_summary_says_why_no_size_was_counted() {
+        let info = vdf::parse_text(
+            br#""appinfo" { "depots" {
+                "11" { "config" { "oslist" "windows" } "manifests" { "public" { "gid" "5" "size" "100" } } }
+                "12" { "depotfromapp" "10" "sharedinstall" "1" }
+                "13" { "maxsize" "300" "manifests" { "public" "7" } }
+                "branches" { "public" { "buildid" "1" } }
+            } }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            depot_summary(crate::steam::plan::appinfo_root(&info)),
+            r#"11 os=windows size "100"; 12 os=- sharedinstall+depotfromapp no public manifest; 13 os=- gid only, maxsize "300""#
+        );
     }
 }

@@ -93,6 +93,42 @@ struct RemoteArtView: View {
     }
 }
 
+// The account's picture, ringed in the session's colour; a plain dot until it has loaded, or without one.
+struct AccountBadge: View {
+    let avatar: URL?
+    let ring: Color
+    var size: CGFloat = 20
+    @State private var image: CGImage?
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                    .padding(size * 0.1)
+                    .overlay { Circle().strokeBorder(ring, lineWidth: max(1.5, size * 0.06)) }
+                    .padding(.leading, size < 30 ? -6 : 0)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+            } else {
+                let dot: CGFloat = size < 30 ? 7 : 10
+                Circle().fill(ring).frame(width: dot, height: dot)
+            }
+        }
+        .task(id: avatar) {
+            guard let avatar, let file = await RemoteImages.shared.file(for: avatar) else {
+                image = nil
+                return
+            }
+            let loaded = await ArtLoader.shared.image(file, maxPixel: Int(size * scale))
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { image = loaded }
+        }
+    }
+}
+
 enum Palette {
     static let background = Color(red: 0x10 / 255, green: 0x12 / 255, blue: 0x16 / 255)
     static let accent = Color(red: 0x1f / 255, green: 0x6f / 255, blue: 0xd1 / 255)

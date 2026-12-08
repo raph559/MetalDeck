@@ -789,23 +789,16 @@ private struct TopBar: View {
                 .accessibilityLabel("Downloads")
                 .transition(.opacity)
             }
-            if let action = statusAction {
+            if let tap = statusTap {
                 Button {
                     Haptics.light()
-                    action.run()
+                    tap()
                 } label: {
-                    Chip {
-                        Circle().fill(statusColor).frame(width: 7, height: 7)
-                        Text(statusText)
-                        Image(systemName: action.symbol).font(.system(size: 11, weight: .bold))
-                    }
+                    statusChip
                 }
                 .buttonStyle(.plain)
             } else {
-                Chip {
-                    Circle().fill(statusColor).frame(width: 7, height: 7)
-                    Text(statusText)
-                }
+                statusChip
             }
             Button {
                 Haptics.light()
@@ -896,6 +889,21 @@ private struct TopBar: View {
         case ..<0.88: return "battery.75"
         default: return "battery.100"
         }
+    }
+
+    private var statusChip: some View {
+        Chip {
+            AccountBadge(avatar: service.storeState.isSignedIn ? service.avatar : nil, ring: statusColor)
+            Text(statusText)
+            if let action = statusAction {
+                Image(systemName: action.symbol).font(.system(size: 11, weight: .bold))
+            }
+        }
+    }
+
+    // Signed in, the chip opens the account, as Settings' Steam account does.
+    private var statusTap: (() -> Void)? {
+        statusAction?.run ?? (service.storeState.isSignedIn ? openSignIn : nil)
     }
 
     private var statusAction: (symbol: String, run: () -> Void)? {

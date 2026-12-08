@@ -400,7 +400,7 @@ struct PromptPanel: View {
     private var bottomRow: some View {
         HStack(spacing: 12) {
             if let flag = prompt.flag {
-                PromptCheckbox(flag: flag, focused: focused == .flag) {
+                PromptCheckbox(title: flag.title, on: flag.on, focused: focused == .flag) {
                     Haptics.light()
                     state.toggleFlag()
                 }
@@ -561,23 +561,25 @@ struct PromptRow: View {
 }
 
 struct PromptCheckbox: View {
-    let flag: PromptFlag
+    let title: String
+    let on: Bool
     let focused: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: flag.on ? "checkmark.square.fill" : "square")
+                Image(systemName: on ? "checkmark.square.fill" : "square")
                     .font(.system(size: 19))
-                    .foregroundStyle(flag.on ? Palette.accent : Palette.secondary)
-                Text(flag.title)
+                    .foregroundStyle(on ? Palette.accent : Palette.secondary)
+                Text(title)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(Palette.primary.opacity(0.9))
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 42)
-            .background(Color.white.opacity(focused ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(Color.white.opacity(focused ? 0.12 : 0),
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                     .strokeBorder(.white.opacity(focused ? 0.6 : 0), lineWidth: 2)

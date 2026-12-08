@@ -250,7 +250,7 @@ struct PrimaryAction: View {
             }
             if let entry = keptLaunch {
                 HStack(spacing: 6) {
-                    Text("Starts with \(launchChoiceTitle(entry, game: game.name))")
+                    Text(keptLaunchLine(entry))
                         .foregroundStyle(Palette.secondary)
                         .lineLimit(1)
                     Button("Change") {

@@ -106,10 +106,8 @@ struct SignInSheet: View {
     private func signedInBody(account: String) -> some View {
         VStack(spacing: 16) {
             Spacer(minLength: 0)
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(Palette.ready)
-                    .frame(width: 9, height: 9)
+            HStack(spacing: 12) {
+                AccountBadge(avatar: service.avatar, ring: Palette.ready, size: 44)
                 Text(account)
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Palette.primary)

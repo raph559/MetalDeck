@@ -780,7 +780,10 @@ struct Prompt: Identifiable {
     var targets: [PromptTarget] {
         var targets = choices.indices.filter { choices[$0].enabled }.map(PromptTarget.choice)
         if flag != nil {
-            let at = targets.firstIndex { if case .choice(let i) = $0 { return choices[i].role == .cancel }; return false }
+            let at = targets.firstIndex { target in
+                if case .choice(let index) = target { return choices[index].role == .cancel }
+                return false
+            }
             targets.insert(.flag, at: at ?? targets.endIndex)
         }
         return targets
@@ -789,14 +792,20 @@ struct Prompt: Identifiable {
     var focusIndex: Int { targets.firstIndex(of: .choice(focus)) ?? 0 }
 }
 
-// Play's question when a game starts in more than one way, each way with what it runs.
-func launchPrompt(_ game: Game, flag: PromptFlag, choose: @escaping (LaunchEntry) -> Void) -> Prompt {
+// Play's question when a game starts in more than one way, each way with what it runs. Cancel hands back nil, so an
+// unticked box can still forget the kept choice.
+func launchPrompt(_ game: Game, flag: PromptFlag, choose: @escaping (LaunchEntry?) -> Void) -> Prompt {
     let entries = game.launches.map { entry in
         PromptChoice(title: launchChoiceTitle(entry, game: game.name), role: .normal,
                      detail: launchCommand(entry), symbol: launchSymbol(entry)) { choose(entry) }
     }
-    return Prompt(title: game.name, message: "", choices: entries + [PromptChoice(title: "Cancel", role: .cancel) {}],
+    let cancel = PromptChoice(title: "Cancel", role: .cancel) { choose(nil) }
+    return Prompt(title: game.name, message: "", choices: entries + [cancel],
                   eyebrow: "Play", layout: .list, game: game, flag: flag)
+}
+
+func keptLaunchLine(_ entry: LaunchEntry) -> String {
+    entry.description.isEmpty ? "Starts with the default launch" : "Starts with \(entry.description)"
 }
 
 func launchCommand(_ entry: LaunchEntry) -> String {
@@ -915,4 +924,13 @@ func batteryLevel(_ level: Float, charging: Bool) -> BatteryLevel {
     case ..<0.5: return .low
     default: return .normal
     }
+}
+
+// A Steam profile's XML (steamcommunity.com/profiles/<id>?xml=1) gives its pictures; the medium one is 64 pixels.
+func profileAvatar(_ xml: String) -> URL? {
+    guard let open = xml.range(of: "<avatarMedium><![CDATA["),
+          let close = xml.range(of: "]]></avatarMedium>", range: open.upperBound..<xml.endIndex),
+          let url = URL(string: String(xml[open.upperBound..<close.lowerBound])), url.scheme == "https"
+    else { return nil }
+    return url
 }
