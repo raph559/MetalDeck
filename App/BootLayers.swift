@@ -2,10 +2,11 @@ import SwiftUI
 import UIKit
 
 // The startup drawn in Core Animation layers. Every property is BootFrame sampled over the startup and committed at
-// once with absolute times, so the render server has all of it before the debugger stops the whole process to
-// authorise Pinguin's code memory, during the startup.
+// once with absolute times. While held, the settled logo stands still: the debugger stops the whole process to
+// authorise Pinguin's code memory, and StikDebug answers that more reliably while the phone is idle.
 struct BootLayers: UIViewRepresentable {
     let calm: Bool
+    let held: Bool
     // The animation's start in media time, once its layers have gone to the render server.
     let committed: (CFTimeInterval) -> Void
 
@@ -13,13 +14,15 @@ struct BootLayers: UIViewRepresentable {
         BootLayerView(calm: calm, committed: committed)
     }
 
-    func updateUIView(_ view: BootLayerView, context: Context) {}
+    func updateUIView(_ view: BootLayerView, context: Context) {
+        if !held { view.play() }
+    }
 }
 
 final class BootLayerView: UIView {
     private let calm: Bool
     private let committed: (CFTimeInterval) -> Void
-    // In media time.
+    // In media time, once playing.
     private var start: CFTimeInterval?
     private var built = CGSize.zero
 
@@ -37,30 +40,55 @@ final class BootLayerView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard bounds.width > 0, bounds.height > 0, bounds.size != built else { return }
+        let first = built == .zero
         built = bounds.size
-        let first = start == nil
-        // The commit reaches the screen a frame or two later.
-        let start = self.start ?? CACurrentMediaTime() + 0.05
-        self.start = start
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        let scene = addScene(start: start)
+        CATransaction.commit()
+        guard first, calm else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0
+        fade.duration = 0.4
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        scene.add(fade, forKey: "fade")
+    }
+
+    // The still logo fades out over BootScreen.handover, the animation starting under it as it goes.
+    func play() {
+        guard !calm, start == nil else { return }
+        let start = CACurrentMediaTime() + BootScreen.handover
+        self.start = start
+        if built != .zero {
+            let still = layer.sublayers ?? []
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            addScene(start: start)
+            for old in still {
+                let fade = CABasicAnimation(keyPath: "opacity")
+                fade.fromValue = 1
+                fade.duration = BootScreen.handover
+                fade.timingFunction = CAMediaTimingFunction(name: .easeIn)
+                old.opacity = 0
+                old.add(fade, forKey: "fade")
+            }
+            CATransaction.commit()
+            DispatchQueue.main.asyncAfter(deadline: .now() + BootScreen.handover + 0.1) {
+                still.forEach { $0.removeFromSuperlayer() }
+            }
+        }
+        // Once this commit has gone out.
+        DispatchQueue.main.async { [committed] in committed(start) }
+    }
+
+    @discardableResult
+    private func addScene(start: CFTimeInterval?) -> CALayer {
         let scene = CALayer()
         scene.frame = bounds
-        layer.addSublayer(scene)
-        BootLayerBuilder(size: bounds.size, start: calm ? nil : scene.convertTime(start, from: nil)).build(in: scene)
-        CATransaction.commit()
-        guard first else { return }
-        if calm {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = 0
-            fade.duration = 0.4
-            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            scene.add(fade, forKey: "fade")
-        } else {
-            // Once this commit has gone out.
-            DispatchQueue.main.async { [committed] in committed(start) }
-        }
+        layer.insertSublayer(scene, at: 0)
+        BootLayerBuilder(size: bounds.size, start: start.map { scene.convertTime($0, from: nil) }).build(in: scene)
+        return scene
     }
 }
 
