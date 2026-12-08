@@ -18,6 +18,7 @@ impl EMsg {
     pub const CLIENT_SERVER_UNAVAILABLE: Self = Self(5500);
     pub const CLIENT_LICENSE_LIST: Self = Self(780);
     pub const CLIENT_ACCOUNT_INFO: Self = Self(768);
+    pub const CLIENT_CHANGE_STATUS: Self = Self(716);
     pub const CLIENT_GAMES_PLAYED_WITH_DATA_BLOB: Self = Self(5410);
     pub const CLIENT_PLAYING_SESSION_STATE: Self = Self(9600);
     pub const CLIENT_KICK_PLAYING_SESSION: Self = Self(9601);

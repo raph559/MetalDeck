@@ -71,6 +71,21 @@ impl CMsgClientKickPlayingSession {
     }
 }
 
+/// `CMsgClientChangeStatus`: `persona_state = 1`. Friends see a game played only while the account
+/// is online.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CMsgClientChangeStatus {
+    pub persona_state: u32,
+}
+
+impl CMsgClientChangeStatus {
+    pub fn serialize(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        Writer::new(&mut out).uint32_field_force(1, self.persona_state);
+        out
+    }
+}
+
 /// `CMsgClientAccountInfo`: `persona_name = 1`, `ip_country = 2`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CMsgClientAccountInfo {
@@ -156,6 +171,11 @@ mod tests {
             vec![0x08, 1]
         );
         assert_eq!(CMsgClientKickPlayingSession::default().serialize(), vec![0x08, 0]);
+    }
+
+    #[test]
+    fn change_status_writes_the_persona_state() {
+        assert_eq!(CMsgClientChangeStatus { persona_state: 1 }.serialize(), vec![0x08, 1]);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::steam::pb::ccontentserverdirectory::{
 use crate::steam::pb::cmsg_client_get_depot_decryption_key::CMsgClientGetDepotDecryptionKey;
 use crate::steam::pb::cmsg_client_license_list::{CMsgClientLicenseList, License};
 use crate::steam::pb::cmsg_client_playing::{
-    CMsgClientAccountInfo, CMsgClientGamesPlayed, CMsgClientKickPlayingSession,
+    CMsgClientAccountInfo, CMsgClientChangeStatus, CMsgClientGamesPlayed, CMsgClientKickPlayingSession,
     CMsgClientPlayingSessionState,
 };
 use crate::steam::pb::cmsg_client_pics::{
@@ -35,6 +35,7 @@ use std::sync::Mutex;
 pub const MACHINE_ID: &[u8] = b"DroidDeck-Steam";
 const LOGON_PROTOCOL_VERSION: u32 = 65580;
 const LOGON_CLIENT_OS_TYPE: u32 = 16;
+pub const PERSONA_ONLINE: u32 = 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -189,6 +190,11 @@ impl CMClientCore {
     }
 
     /// Stops the game another session of the account plays, so this one can play.
+    pub fn build_change_status(&self, persona_state: u32) -> Option<OutboundProtoMessage> {
+        let body = CMsgClientChangeStatus { persona_state }.serialize();
+        self.build_outbound_proto_message(EMsg::CLIENT_CHANGE_STATUS, body, 0)
+    }
+
     pub fn build_kick_playing_session(&self) -> Option<OutboundProtoMessage> {
         let body = CMsgClientKickPlayingSession {
             only_stop_game: true,
@@ -967,6 +973,9 @@ mod tests {
             EMsg::CLIENT_KICK_PLAYING_SESSION
         );
         assert!(CMClientCore::default().build_games_played(Some(1)).is_none());
+        let online = core.build_change_status(PERSONA_ONLINE).unwrap();
+        assert_eq!(online.emsg, EMsg::CLIENT_CHANGE_STATUS);
+        assert_eq!(online.body, vec![0x08, 1]);
     }
 
     #[test]

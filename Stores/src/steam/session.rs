@@ -261,10 +261,14 @@ impl Session {
         self.runtime.core()
     }
 
-    /// Tells Steam this account plays `app_id` (nothing for 0). With `take_over`, first asks Steam
-    /// to stop the game another device of the account plays and waits a moment for it to stop.
+    /// Tells Steam this account plays `app_id` (nothing for 0), online as a Steam Deck is while it
+    /// runs a game. With `take_over`, first asks Steam to stop the game another device of the
+    /// account plays and waits a moment for it to stop.
     pub fn set_playing(&self, app_id: u32, take_over: bool) -> bool {
         let core = self.runtime.core();
+        if app_id != 0 {
+            core.enqueue_proto_message(core.build_change_status(crate::steam::cm_client::PERSONA_ONLINE));
+        }
         if take_over && core.playing_session().playing_blocked {
             if !core.enqueue_proto_message(core.build_kick_playing_session()) {
                 return false;
