@@ -93,7 +93,7 @@ final class RootController: UIViewController {
         guard interface != housingRead || side != housingSide else { return }
         housingRead = interface
         housingSide = side
-        onHousing?(side, "interface \(interface.rawValue), device \(device.rawValue)")
+        onHousing?(side, "interface \(interface.rawValue), device \(device.rawValue), view \(view.bounds.size)")
     }
 
     func showScreen(_ front: Bool, animated: Bool) {

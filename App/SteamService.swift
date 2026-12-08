@@ -387,8 +387,8 @@ final class SteamService: ObservableObject {
     // What iOS would free for an app the user installs, less what the downloads running now still write.
     private func freeSpace() -> Int64? {
         let key = URLResourceKey.volumeAvailableCapacityForImportantUsageKey
-        guard let free = (try? guestRoot.resourceValues(forKeys: [key]))?.volumeAvailableCapacityForImportantUsage
-        else { return nil }
+        guard let free = (try? guestRoot.resourceValues(forKeys: [key]))?.volumeAvailableCapacityForImportantUsage,
+              free > 0 else { return nil }
         let pending = downloads.reduce(Int64(0)) { sum, entry in
             let (appid, download) = entry
             let total = download.total > 0 ? download.total : appid == steamRuntimeAppID ? steamRuntimeDisk : 0
@@ -420,7 +420,8 @@ final class SteamService: ObservableObject {
         meters[appid] = DownloadMeter()
         ScreenAwake.keep(.downloads, true)
         notice = nil
-        log?("MetalDeck: native install started for \(name) (\(appid))")
+        let freeText = free.map { formatSize(bytes: $0) } ?? "unknown"
+        log?("MetalDeck: native install started for \(name) (\(appid)), \(freeText) free")
         let steamRoot = steamRootPath
         let journal = journalDirURL.path
         let guestLib = "/home/deck/.local/share/Steam"
