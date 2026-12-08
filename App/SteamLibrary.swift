@@ -217,10 +217,12 @@ enum SteamLibrary {
             let launch = entry.launch.map(launchEntry)
             let launches = entry.launches.map(launchEntry)
             // Steam's answer is newer than appinfo.vdf, which a Steam client wrote when it last ran: it says whether
-            // the public branch still has a Linux build, and how big its install is.
+            // the public branch still has a Linux build, and how big its install is. A Linux build on disk still runs.
             if var game = games[entry.appId] {
-                game.launch = launch
-                game.launches = launches
+                if launch != nil || !game.isInstalled {
+                    game.launch = launch
+                    game.launches = launches
+                }
                 game.details.download = entry.linuxDownload
                 game.details.disk = entry.linuxDisk
                 games[entry.appId] = game
