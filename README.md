@@ -1,10 +1,20 @@
-# MetalDeck
+<p align="center">
+  <img src="docs/icon.png" width="128" alt="MetalDeck's icon: a white M around a blue ball, on black">
+</p>
 
-Play the Linux versions of your Steam games on an iPhone or iPad.
+<h1 align="center">MetalDeck</h1>
+
+<p align="center">
+  Play the Linux versions of your Steam games on an iPhone or iPad.
+  <br>
+  <a href="https://github.com/raph559/MetalDeck/releases/latest">Download</a> · <a href="#install">Install</a> · <a href="CHANGELOG.md">Changelog</a>
+</p>
 
 MetalDeck signs in to your Steam account, shows your library, downloads the Linux build of a game and runs it. Valve's Steam client never runs. The games run on [Pinguin](https://github.com/raph559/pinguin), an engine that runs Linux programs inside an iOS app: x86-64 code is translated by FEX, ARM64 code runs as it is, and Vulkan and OpenGL are drawn with Metal.
 
 MetalDeck is not on the App Store. You install it yourself with LiveContainer, and it needs JIT, which StikDebug provides.
+
+![MetalDeck's home screen: recent games in a row, with the side menu, search, the Library, the Steam account, the time and the battery at the top](docs/screenshots/home.jpg)
 
 ## Features
 
@@ -15,12 +25,19 @@ MetalDeck is not on the App Store. You install it yourself with LiveContainer, a
 - Each game has a page with its developer, release date, reviews, controller support, languages and download size, plus Steam's description, genres and screenshots. A page you've opened keeps its description and screenshots offline for three days.
 - Downloads come straight from Steam's servers. You follow them on the home screen and in Downloads, cancel them, or uninstall a game from its page. The Steam Linux Runtime that many games need is installed with the first one.
 
+<p>
+  <img src="docs/screenshots/library.jpg" width="49%" alt="The Library's Installed tab, with four games and the Runs here and All games tabs">
+  <img src="docs/screenshots/game-page.jpg" width="49%" alt="Hearts of Iron IV's page, with Play, Uninstall, the launch option, last played, playtime and size">
+</p>
+
 ### Running games
 
 - Linux games built for x86-64 run through FEX, and ARM64 ones run directly. Vulkan and OpenGL games are drawn with Metal.
 - A game gets a screen at your display's full resolution, either over the whole display or kept clear of its rounded corners.
 - Large games can use more memory than iOS gives an app: when the app runs low, MetalDeck keeps part of a game's memory in files that iOS doesn't count against it.
 - Hearts of Iron IV and RimWorld are the games tested most so far. Games that only exist for Windows don't run yet.
+
+![Hearts of Iron IV running at 60 frames a second, with the performance HUD in the corner](docs/screenshots/in-game.jpg)
 
 ### Quick access in a game
 
