@@ -22,7 +22,11 @@
 @implementation AppDelegate
 @end
 
+static double mainStarted;
+double MDMainStartedTime(void) { return mainStarted; }
+
 int main(int argc, char *argv[]) {
+    mainStarted = CFAbsoluteTimeGetCurrent();
     @autoreleasepool {
         [MetalSessionController redirectHostErrors];
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(AppDelegate.class));

@@ -103,6 +103,8 @@ final class SteamService: ObservableObject {
         engineState = .checkingJIT
         let current = run
         engine.checkJIT { [weak self] available in
+            StartupClock.mark("code memory answered")
+            if let line = StartupClock.line() { self?.log?(line) }
             guard let self, self.run == current else { return }
             if available { self.startEngine() } else { self.engineState = .noJIT }
         }

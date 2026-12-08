@@ -5,6 +5,8 @@ import UIKit
 @objc(MDHome)
 public final class MDHome: NSObject {
     @MainActor @objc public static func makeController() -> UIViewController {
+        StartupClock.mark("main", at: MDMainStartedTime())
+        StartupClock.mark("home")
         let model = HomeModel()
         let service = SteamService()
         let state = HomeState()
@@ -37,8 +39,41 @@ public final class MDHome: NSObject {
             if state?.housing != side { state?.housing = side }
         }
         Feedback.prepare()
+        StartupClock.mark("sounds")
         state.startBoot()
+        StartupClock.mark("built")
         return root
+    }
+}
+
+// The startup's times in MetalDeck.log, in ms since the process started. Under LiveContainer the process starts before
+// the debugger attaches, and the debugger stops the whole process while it authorises Pinguin's code memory.
+@MainActor
+enum StartupClock {
+    private static var marks: [String] = []
+    private static var seen: Set<String> = []
+
+    private static let processStart: CFAbsoluteTime? = {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return nil }
+        let started = info.kp_proc.p_un.__p_starttime
+        return Double(started.tv_sec) + Double(started.tv_usec) / 1e6 - kCFAbsoluteTimeIntervalSince1970
+    }()
+
+    // The first time only.
+    static func mark(_ name: String, at time: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()) {
+        guard seen.insert(name).inserted else { return }
+        let since = processStart.map { String(Int(((time - $0) * 1000).rounded())) } ?? "?"
+        marks.append("\(name) \(since)")
+    }
+
+    // The marks since the last line.
+    static func line() -> String? {
+        guard !marks.isEmpty else { return nil }
+        defer { marks = [] }
+        return "MetalDeck: startup, in ms since the process started: " + marks.joined(separator: ", ")
     }
 }
 
@@ -124,6 +159,8 @@ final class HomeModel: ObservableObject {
     }
 
     func appeared(in window: UIWindow) {
+        StartupClock.mark("shown")
+        append(StartupClock.line())
         self.window = window
         if !runAutorun() { service?.begin(in: window) }
     }

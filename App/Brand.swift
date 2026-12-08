@@ -97,6 +97,7 @@ struct BootScreen: View {
     }
 
     private func run() {
+        StartupClock.mark("animation")
         if calm {
             withAnimation(.easeOut(duration: 0.4)) { shown = true }
             return
