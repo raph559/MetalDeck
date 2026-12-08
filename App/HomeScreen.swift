@@ -222,6 +222,20 @@ final class HomeState: ObservableObject {
         reload()
     }
 
+    private var glideAt: (duration: TimeInterval, time: TimeInterval)?
+
+    // The controller's next move comes from a held direction, due after this long.
+    func glide(_ duration: TimeInterval?) {
+        glideAt = duration.map { ($0, CACurrentMediaTime()) }
+    }
+
+    // A held direction scrolls at an even pace from cover to cover, each move running into the next; a single move
+    // or a tap settles on its cover.
+    var focusAnimation: Animation {
+        if let glideAt, CACurrentMediaTime() - glideAt.time < 0.1 { return .linear(duration: glideAt.duration + 0.02) }
+        return .spring(response: 0.35, dampingFraction: 0.9)
+    }
+
     var focusedGame: Game? {
         let rows = rows
         guard rows.indices.contains(focus.row), rows[focus.row].indices.contains(focus.column) else { return nil }
@@ -708,7 +722,7 @@ private struct CoverRow: View {
                 .padding(.vertical, -Self.glowRoom)
                 .onChange(of: focusedRow ? state.focus.column : nil) { column in
                     guard let column, games.indices.contains(column) else { return }
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+                    withAnimation(state.focusAnimation) {
                         proxy.scrollTo(games[column].id, anchor: UnitPoint(x: 0.3, y: 0.5))
                     }
                 }

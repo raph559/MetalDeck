@@ -27,6 +27,8 @@ final class PadInput: ObservableObject {
     private var guideHeld: Task<Void, Never>?
 
     var buttonsHeld: Bool { !pressed.isEmpty }
+    // While a held direction repeats: the time until its next move, which the focus's scroll glides over.
+    var glide: TimeInterval? { gate.repeating ? gate.nextInterval : nil }
 
     // A direction already held does nothing until it is let go.
     func blockDirection() {
@@ -149,7 +151,11 @@ final class InputRouter: HomeActions {
         self.state = state
         self.service = service
         self.root = root
-        pad.onDirection = { [weak self] direction in self?.move(direction) }
+        pad.onDirection = { [weak self] direction in
+            guard let self else { return }
+            self.state.glide(self.pad.glide)
+            self.move(direction)
+        }
         pad.onButton = { [weak self] button in self?.press(button) }
         pad.onGuide = { [weak self] gesture in self?.guide(gesture) }
         pad.onRelease = { [weak self] in self?.updateGuestInput() }

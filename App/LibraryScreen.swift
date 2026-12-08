@@ -240,7 +240,7 @@ struct LibraryScreen: View {
                 }
                 .onChange(of: state.grid.index) { index in
                     guard shelf.indices.contains(index) else { return }
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+                    withAnimation(state.focusAnimation) {
                         proxy.scrollTo(shelf[index].id, anchor: .center)
                     }
                 }

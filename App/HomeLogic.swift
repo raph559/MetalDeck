@@ -127,17 +127,28 @@ struct FocusGrid {
     }
 }
 
-// A held direction moves once at once, again after initialDelay, then every interval.
+// A held direction moves once at once, again after initialDelay, then every interval, the interval shrinking to
+// fastest over rampTime of repeats.
 struct RepeatGate {
     let initialDelay: TimeInterval
     let interval: TimeInterval
+    let fastest: TimeInterval
+    let rampTime: TimeInterval
     private var held: Direction?
     private var nextAt: TimeInterval = 0
+    private var repeatsFrom: TimeInterval = 0
     private var blocked = false
+    // The last move was a repeat of a held direction, the next one due after nextInterval.
+    private(set) var repeating = false
+    private(set) var nextInterval: TimeInterval
 
-    init(initialDelay: TimeInterval = 0.4, interval: TimeInterval = 0.12) {
+    init(initialDelay: TimeInterval = 0.4, interval: TimeInterval = 0.12, fastest: TimeInterval = 0.06,
+         rampTime: TimeInterval = 1) {
         self.initialDelay = initialDelay
         self.interval = interval
+        self.fastest = fastest
+        self.rampTime = rampTime
+        nextInterval = interval
     }
 
     // A direction held from before (the stick in a game when PS opens its menu) does nothing until it is let go.
@@ -145,22 +156,29 @@ struct RepeatGate {
         guard held != nil else { return }
         blocked = true
         held = nil
+        repeating = false
     }
 
     mutating func update(_ direction: Direction?, at time: TimeInterval) -> Direction? {
         guard let direction else {
             held = nil
             blocked = false
+            repeating = false
             return nil
         }
         guard !blocked else { return nil }
         if direction != held {
             held = direction
             nextAt = time + initialDelay
+            repeatsFrom = nextAt
+            repeating = false
             return direction
         }
         guard time >= nextAt else { return nil }
-        nextAt = time + interval
+        let ramp = min(max((time - repeatsFrom) / rampTime, 0), 1)
+        nextInterval = interval - (interval - fastest) * ramp
+        nextAt = time + nextInterval
+        repeating = true
         return direction
     }
 }
