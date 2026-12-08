@@ -310,6 +310,10 @@ final class SteamService: ObservableObject {
         willPlay?()
         launching = game.id
         let started = Date()
+        let ownPad = game.details.controller != nil
+        pinguin_gamepad_set_guest_pad(ownPad)
+        log?(ownPad ? "MetalDeck: the controller is the game's own (Steam lists controller support)"
+                    : "MetalDeck: the controller stays the keyboard and mouse (Steam lists no controller support)")
         session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
                                               arguments: launch.arguments, directory: launch.workingDir,
@@ -318,6 +322,7 @@ final class SteamService: ObservableObject {
         })
         guard accepted else {
             launching = nil
+            pinguin_gamepad_set_guest_pad(true)
             session.endGameScreen()
             endSteamGame()
             notice = .problem("\(game.name) didn't start. The log has the details.")
@@ -374,6 +379,7 @@ final class SteamService: ObservableObject {
         stopLoadingWatch()
         launching = nil
         playing = nil
+        pinguin_gamepad_set_guest_pad(true)
         endSteamGame()
         session.endGameScreen()
         if root?.screenInFront == true { root?.showScreen(false, animated: true) }

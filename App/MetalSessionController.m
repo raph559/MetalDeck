@@ -70,7 +70,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     unsigned _showRequest;
     CFTimeInterval _showAsked;
     NSArray<NSLayoutConstraint *> *_wholeDisplay;
-    NSArray<NSLayoutConstraint *> *_safeArea;
+    NSArray<NSLayoutConstraint *> *_betweenSides;
+    __weak UIWindow *_geometryWindow;
+    NSString *_geometry;  // the X screen's size, as last asked of the engine or the server
+    BOOL _steamSession;   // the X server is the Steam session's (prepareSteamSession), not a test's
 }
 
 + (MetalSessionController *)shared {
@@ -161,21 +164,21 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     UILayoutGuide *safe = all.safeAreaLayoutGuide;
     NSLayoutConstraint *hudWidth = [_hud.widthAnchor constraintEqualToConstant:206];
     hudWidth.priority = UILayoutPriorityDefaultHigh;
-    // The whole display, past the safe area: the X screen has the display's shape and size. Inside the safe area
-    // the screen fits its picture, smaller, clear of the rounded corners and the sensor housing.
+    // The whole display, past the safe area. Out of full screen, the full height between the safe area's sides, clear
+    // of the rounded corners and the sensor housing; the X screen takes that shape (steamGeometryForWindow:).
     _wholeDisplay = @[
         [_screen.topAnchor constraintEqualToAnchor:all.topAnchor],
         [_screen.leadingAnchor constraintEqualToAnchor:all.leadingAnchor],
         [_screen.trailingAnchor constraintEqualToAnchor:all.trailingAnchor],
         [_screen.bottomAnchor constraintEqualToAnchor:all.bottomAnchor],
     ];
-    _safeArea = @[
-        [_screen.topAnchor constraintEqualToAnchor:safe.topAnchor],
+    _betweenSides = @[
+        [_screen.topAnchor constraintEqualToAnchor:all.topAnchor],
         [_screen.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
         [_screen.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [_screen.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor],
+        [_screen.bottomAnchor constraintEqualToAnchor:all.bottomAnchor],
     ];
-    [NSLayoutConstraint activateConstraints:self.fullScreen ? _wholeDisplay : _safeArea];
+    [NSLayoutConstraint activateConstraints:self.fullScreen ? _wholeDisplay : _betweenSides];
     [NSLayoutConstraint activateConstraints:@[
         [_hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [_hud.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
@@ -218,6 +221,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
     [self loadViewIfNeeded];
     _running = YES;
+    _steamSession = NO;
     self.mode = MetalScreenTest;
     _statusLabel.text = @"Starting...";
     _status.hidden = NO;
@@ -227,6 +231,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 - (void)prepareSteamSession {
     [self loadViewIfNeeded];
     _running = YES;
+    _steamSession = YES;
     _status.hidden = YES;
     [self updateMenu];
 }
@@ -362,14 +367,49 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
 }
 
-// Steam's X screen in the display's landscape shape, over the whole display.
+// Steam's X screen in the landscape shape of what it covers: the whole display, or out of full screen the full height
+// between the safe area's sides.
 - (NSString *)steamGeometryForWindow:(UIWindow *)window {
+    _geometryWindow = window;
+    _geometry = [self geometryForWindow:window];
+    return _geometry;
+}
+
+- (NSString *)geometryForWindow:(UIWindow *)window {
     const unsigned height = 800;
     CGSize size = window.bounds.size;
+    UIEdgeInsets insets = window.safeAreaInsets;
+    BOOL landscape = size.width >= size.height;
     CGFloat longSide = MAX(size.width, size.height), shortSide = MIN(size.width, size.height);
+    if (!self.fullScreen) longSide -= landscape ? insets.left + insets.right : insets.top + insets.bottom;
     CGFloat aspect = shortSide > 0 ? longSide / shortSide : 1.6;
     unsigned width = ((unsigned)(height * aspect + 4)) & ~7u;
     return [NSString stringWithFormat:@"%ux%u", MIN(MAX(width, height * 8 / 5), height * 8 / 3), height];
+}
+
+// Resizes the Steam session's running X screen to the shape full screen asks for, when it has another. Resizes run
+// one after another: each is several requests to the server.
+- (void)fitXScreen {
+    static dispatch_queue_t resizes;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ resizes = dispatch_queue_create("MetalDeck.resize", DISPATCH_QUEUE_SERIAL); });
+    UIWindow *window = _geometryWindow ?: self.view.window;
+    if (!_steamSession || !_screen.rfb || !window) return;
+    NSString *geometry = [self geometryForWindow:window];
+    if ([geometry isEqualToString:_geometry]) return;
+    _geometry = geometry;
+    NSArray<NSString *> *size = [geometry componentsSeparatedByString:@"x"];
+    int width = size[0].intValue, height = size[1].intValue;
+    void (^log)(NSString *) = _screen.log;
+    __weak MetalSessionController *weak = self;
+    dispatch_async(resizes, ^{
+        int status = pinguin_native_x11_resize(width, height);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            MetalSessionController *strong = weak;
+            if (strong && status && [strong->_geometry isEqualToString:geometry]) strong->_geometry = nil;
+            if (log) log([NSString stringWithFormat:@"MetalDeck: X screen %@%@", geometry, status ? @" not set" : @""]);
+        });
+    });
 }
 
 - (void)attachScreen:(int)fd {
@@ -412,6 +452,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
             pinguin_rfb_free(rfb);
         });
     });
+    [self fitXScreen];
 }
 
 // A game redraws all the time: when the screen has not changed for 10 s after drawing for a while, the log gets what
@@ -479,12 +520,13 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     if (fullScreen == self.fullScreen) return;
     [NSUserDefaults.standardUserDefaults setBool:fullScreen forKey:FullScreenKey];
     if (self.isViewLoaded) {
-        [NSLayoutConstraint deactivateConstraints:fullScreen ? _safeArea : _wholeDisplay];
-        [NSLayoutConstraint activateConstraints:fullScreen ? _wholeDisplay : _safeArea];
+        [NSLayoutConstraint deactivateConstraints:fullScreen ? _betweenSides : _wholeDisplay];
+        [NSLayoutConstraint activateConstraints:fullScreen ? _wholeDisplay : _betweenSides];
         [UIView animateWithDuration:0.25 animations:^{ [self.view layoutIfNeeded]; }];
     }
     void (^log)(NSString *) = _screen.log;
-    if (log) log(fullScreen ? @"MetalDeck: full screen on" : @"MetalDeck: full screen off, inside the safe area");
+    if (log) log(fullScreen ? @"MetalDeck: full screen on" : @"MetalDeck: full screen off");
+    [self fitXScreen];
     [self updateMenu];
 }
 
