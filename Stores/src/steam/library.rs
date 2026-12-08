@@ -48,6 +48,10 @@ pub struct Library {
     pub owned_apps: HashSet<u32>,
     /// Every depot id the account's licenses grant; the client installs no other depot of an app.
     pub owned_depots: HashSet<u32>,
+    /// The apps and depots of package 0, the basic Steam license every account has: tools such as
+    /// Steam's Linux runtime, installed as games need them, never listed as the account's games.
+    pub basic_apps: HashSet<u32>,
+    pub basic_depots: HashSet<u32>,
     games: Option<Vec<Game>>,
 }
 
@@ -339,7 +343,7 @@ pub fn games_json(games: &[Game]) -> Value {
 
 impl Library {
     /// Licenses → package PICS → owned app ids. Package 0 (the basic Steam license every account
-    /// has) is skipped.
+    /// has) is kept apart, in `basic_apps`.
     pub fn load(session: &Session) -> Result<Library, String> {
         let licenses = session
             .core()
@@ -347,9 +351,6 @@ impl Library {
             .ok_or_else(|| "no license list from Steam".to_string())?;
         let mut tokens: HashMap<u32, u64> = HashMap::new();
         for license in &licenses {
-            if license.package_id == 0 {
-                continue;
-            }
             let entry = tokens.entry(license.package_id).or_insert(0);
             if license.access_token != 0 {
                 *entry = license.access_token;
@@ -359,6 +360,8 @@ impl Library {
         package_ids.sort_unstable();
         let mut owned_apps = HashSet::new();
         let mut owned_depots = HashSet::new();
+        let mut basic_apps = HashSet::new();
+        let mut basic_depots = HashSet::new();
         // A package the CM left out of its answer (neither info nor unknown) is asked once more;
         // ownership is not published while one is still unanswered.
         let mut pending = package_ids.clone();
@@ -382,8 +385,13 @@ impl Library {
                     .chain(response.unknown_packageids.iter().copied())
                     .collect();
                 for package in &response.packages {
-                    owned_apps.extend(package_app_ids(&package.buffer));
-                    owned_depots.extend(package_depot_ids(&package.buffer));
+                    let (apps, depots) = if package.packageid == 0 {
+                        (&mut basic_apps, &mut basic_depots)
+                    } else {
+                        (&mut owned_apps, &mut owned_depots)
+                    };
+                    apps.extend(package_app_ids(&package.buffer));
+                    depots.extend(package_depot_ids(&package.buffer));
                 }
                 unanswered.extend(batch.iter().copied().filter(|id| !answered.contains(id)));
             }
@@ -404,6 +412,8 @@ impl Library {
         Ok(Library {
             owned_apps,
             owned_depots,
+            basic_apps,
+            basic_depots,
             games: None,
         })
     }
@@ -414,6 +424,18 @@ impl Library {
 
     pub fn owns(&self, app_id: u32) -> bool {
         self.owned_apps.contains(&app_id)
+    }
+
+    /// The depots an install of the app may fetch: the account's, or the basic license's for its
+    /// tools. None when no license grants the app.
+    pub fn install_grant(&self, app_id: u32) -> Option<&HashSet<u32>> {
+        if self.owns(app_id) {
+            Some(&self.owned_depots)
+        } else if self.basic_apps.contains(&app_id) {
+            Some(&self.basic_depots)
+        } else {
+            None
+        }
     }
 
     /// App PICS for every owned app (access tokens first), filtered to games, sorted by name.
@@ -487,6 +509,8 @@ impl Library {
         Library {
             owned_apps: self.owned_apps.clone(),
             owned_depots: self.owned_depots.clone(),
+            basic_apps: self.basic_apps.clone(),
+            basic_depots: self.basic_depots.clone(),
             games: Some(games),
         }
     }
@@ -517,6 +541,21 @@ mod tests {
         assert_eq!(json["games"][1]["appId"], 291550);
         assert_eq!(json["games"][1]["type"], "game");
         assert_eq!(json["games"][0]["free"], false);
+    }
+
+    #[test]
+    fn tools_of_the_basic_license_install_with_its_depots_and_stay_out_of_the_games() {
+        let library = Library {
+            owned_apps: HashSet::from([294100]),
+            owned_depots: HashSet::from([294101]),
+            basic_apps: HashSet::from([4183110]),
+            basic_depots: HashSet::from([4183111]),
+            games: None,
+        };
+        assert_eq!(library.install_grant(294100), Some(&HashSet::from([294101])));
+        assert_eq!(library.install_grant(4183110), Some(&HashSet::from([4183111])));
+        assert_eq!(library.install_grant(570), None);
+        assert!(!library.owns(4183110));
     }
 
     #[test]

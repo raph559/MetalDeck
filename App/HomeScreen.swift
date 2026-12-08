@@ -35,6 +35,7 @@ protocol HomeActions: AnyObject {
 @MainActor
 final class HomeState: ObservableObject {
     @Published private(set) var library = Library()
+    var libraryRead: ((Library) -> Void)?
     @Published var focus = FocusGrid(rowCounts: [0, 0, 0])
     @Published var page: UInt32? { didSet { pageChanged(from: oldValue) } }
     @Published var pageFocus = PageFocus(shotCount: 0)
@@ -178,6 +179,7 @@ final class HomeState: ObservableObject {
     private func apply(_ loaded: Library) {
         replace(with: loaded)
         self.loaded = true
+        libraryRead?(loaded)
         let next = reloads.finished()
         next.done.forEach { $0() }
         if next.again { read() }

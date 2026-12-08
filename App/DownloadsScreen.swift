@@ -2,7 +2,7 @@ import SwiftUI
 
 @MainActor
 func downloadEntries(library: Library, service: SteamService) -> [DownloadEntry] {
-    downloadEntries(games: library.games, downloads: service.downloads, order: service.downloadOrder,
+    downloadEntries(games: withSteamRuntime(library.games), downloads: service.downloads, order: service.downloadOrder,
                     completed: service.completed)
 }
 

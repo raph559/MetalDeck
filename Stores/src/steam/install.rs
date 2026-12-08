@@ -96,7 +96,7 @@ pub fn build_plan_for_os(
         .app_info(app_id)
         .ok_or_else(|| "appinfo unavailable".to_string())?;
     let mut library = session.library()?;
-    if !library.owns(app_id) {
+    if library.install_grant(app_id).is_none() {
         if !crate::steam::plan::is_free(&appinfo) {
             return Err("not_owned".to_string());
         }
@@ -111,7 +111,7 @@ pub fn build_plan_for_os(
         }
     }
     // An app planned without its license (a free one, for sizes) has no granted depots to go by.
-    let owned_depots = library.owns(app_id).then_some(&library.owned_depots);
+    let owned_depots = library.install_grant(app_id);
     let mut plan = crate::steam::plan::plan_app_for_os(
         app_id,
         &appinfo,

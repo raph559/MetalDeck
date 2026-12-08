@@ -63,6 +63,7 @@ final class SteamService: ObservableObject {
     private var loadWatch: Task<Void, Never>?
     // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
     private var steamPlaying: Task<Void, Never>?
+    private var steamRuntimeTried = false
 
     private var guestRoot: URL { engine.supportDirectory().appendingPathComponent("NativeRoot") }
     private var steamRootURL: URL { guestRoot.appendingPathComponent("home/deck/.local/share/Steam") }
@@ -203,6 +204,11 @@ final class SteamService: ObservableObject {
     func play(_ game: Game) {
         guard canPlay, !uninstalling.contains(game.id), case .installed = game.install, game.launch != nil
         else { return }
+        // A session started now would find the runtime half written.
+        if downloads[steamRuntimeAppID] != nil {
+            notice = .problem("\(steamRuntimeName) is still downloading. \(game.name) can start once it is installed.")
+            return
+        }
         if game.launches.count > 1, let ask {
             let choices = game.launches.map { entry in
                 PromptChoice(title: launchChoiceTitle(entry, game: game.name), role: .normal) { [weak self] in
@@ -356,8 +362,28 @@ final class SteamService: ObservableObject {
     func install(_ game: Game) {
         guard storeState.isSignedIn, game.canRunHere, downloads[game.id] == nil, !uninstalling.contains(game.id)
         else { return }
-        let appid = game.id, name = game.name
-        downloads[appid] = StoreDownload(done: 0, total: game.details.disk, phase: "preparing")
+        var pending = game
+        pending.install = .downloading(done: 0, total: game.details.disk)
+        installSteamRuntime(for: [pending])
+        download(game.id, name: game.name, total: game.details.disk, listedWhenDone: true)
+    }
+
+    // The library as the home read it: a Linux game on disk brings the runtime, as with the Steam client.
+    func libraryRead(_ library: Library) {
+        installSteamRuntime(for: Array(library.games.values))
+    }
+
+    // Once each time MetalDeck opens: a failed or cancelled runtime download is not started again behind the player.
+    private func installSteamRuntime(for games: [Game]) {
+        guard storeState.isSignedIn, !steamRuntimeTried else { return }
+        let runtime = SteamLibrary.installState(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
+        guard steamRuntimeNeeded(runtime, games: games) else { return }
+        steamRuntimeTried = true
+        download(steamRuntimeAppID, name: steamRuntimeName, total: 0, listedWhenDone: false)
+    }
+
+    private func download(_ appid: UInt32, name: String, total: Int64, listedWhenDone: Bool) {
+        downloads[appid] = StoreDownload(done: 0, total: total, phase: "preparing")
         downloadOrder.removeAll { $0 == appid }
         downloadOrder.append(appid)
         completed.removeAll { $0 == appid }
@@ -396,7 +422,7 @@ final class SteamService: ObservableObject {
                 ScreenAwake.keep(.downloads, !self.downloads.isEmpty)
                 switch outcome {
                 case .ok:
-                    self.completed.insert(appid, at: 0)
+                    if listedWhenDone { self.completed.insert(appid, at: 0) }
                     if self.notice?.kind != .problem { self.notice = .done("\(name) is installed") }
                 case .cancelled:
                     break

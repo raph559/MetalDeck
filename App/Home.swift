@@ -24,6 +24,7 @@ public final class MDHome: NSObject {
             if let state { state.reload(then: done) } else { done() }
         }
         service.onRemoteLibrary = { [weak state] games in state?.applyRemote(games) }
+        state.libraryRead = { [weak service] library in service?.libraryRead(library) }
         service.ask = { [weak state] prompt in state?.ask(prompt) }
         // Steam writes the playtime a little after the game ends.
         service.onGameEnded = { [weak state] appid in

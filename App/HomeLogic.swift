@@ -567,6 +567,28 @@ struct DownloadEntry: Identifiable {
     }
 }
 
+// Steam's Linux runtime 4, a tool every account owns: the PC libraries Pinguin runs Linux games with. The Steam client
+// installs it with the first game that needs it; MetalDeck installs games itself, so it installs the runtime too.
+let steamRuntimeAppID: UInt32 = 4183110
+let steamRuntimeName = "Steam Linux Runtime 4.0"
+
+func steamRuntimeNeeded(_ runtime: InstallState, games: [Game]) -> Bool {
+    if case .installed = runtime { return false }
+    return games.contains { game in
+        guard game.canRunHere else { return false }
+        if case .notInstalled = game.install { return false }
+        return true
+    }
+}
+
+// The library with the runtime in it, so its download lists like a game's. It is not a game the home shows.
+func withSteamRuntime(_ games: [UInt32: Game]) -> [UInt32: Game] {
+    var games = games
+    games[steamRuntimeAppID] = Game(id: steamRuntimeAppID, name: steamRuntimeName, art: GameArt(),
+                                    lastPlayed: nil, playtimeMinutes: 0, install: .notInstalled, launch: nil)
+    return games
+}
+
 // Downloads in flight in the order they started, then partial ones on disk, then the games installed since MetalDeck
 // opened. A game just installed counts as installed even before the library has read it again; an uninstall takes it
 // out of `completed`.

@@ -366,6 +366,10 @@ enum SteamLibrary {
         return folders.map { $0.count > 1 && $0.hasSuffix("/") ? String($0.dropLast()) : $0 }
     }
 
+    static func installState(appid: UInt32, steamRoot: URL, guestRoot: URL) -> InstallState {
+        install(appid: appid, folders: libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot), guestRoot: guestRoot)
+    }
+
     private static func install(appid: UInt32, folders: [String], guestRoot: URL) -> InstallState {
         for folder in folders {
             let manifest = guestRoot.appendingPathComponent("\(folder)/steamapps/appmanifest_\(appid).acf")
