@@ -6,15 +6,44 @@ MetalDeck signs in to your Steam account, shows your library, downloads the Linu
 
 MetalDeck is not on the App Store. You install it yourself with LiveContainer, and it needs JIT, which StikDebug provides.
 
-## What works
+## Features
 
-- Sign in with a QR code from the Steam mobile app, or with your account name, password and Steam Guard code.
-- Your owned games appear on the home screen, sorted into Recent, Installed and Ready to install. The Library lists everything and can search it.
-- Downloads go straight from Steam's servers, and you can cancel or uninstall a game from its page.
-- Linux games for x86-64 or ARM64 run with Vulkan or OpenGL. Hearts of Iron IV and RimWorld are the games tested most so far.
-- In a game, quick access offers a performance overlay, a frame limit, FSR and MetalFX scaling, and frame generation.
+### Your Steam library
 
-Games that only exist for Windows don't run yet.
+- Sign in with a QR code from the Steam mobile app, or with your account name, password and Steam Guard code. MetalDeck stays signed in.
+- The home screen shows your recent games, the ones installed and the ones ready to install. The Library lists every game you own in three tabs (Installed, Runs here, All games), sorted by name, last played or playtime, with search.
+- Each game has a page with its developer, release date, reviews, controller support, languages and download size, plus Steam's description, genres and screenshots. A page you've opened keeps its description and screenshots offline for three days.
+- Downloads come straight from Steam's servers. You follow them on the home screen and in Downloads, cancel them, or uninstall a game from its page. The Steam Linux Runtime that many games need is installed with the first one.
+
+### Running games
+
+- Linux games built for x86-64 run through FEX, and ARM64 ones run directly. Vulkan and OpenGL games are drawn with Metal.
+- A game gets a screen at your display's full resolution, either over the whole display or kept clear of its rounded corners.
+- Large games can use more memory than iOS gives an app: when the app runs low, MetalDeck keeps part of a game's memory in files that iOS doesn't count against it.
+- Hearts of Iron IV and RimWorld are the games tested most so far. Games that only exist for Windows don't run yet.
+
+### Quick access in a game
+
+The PS button, or the `...` button on screen, opens quick access over the game:
+
+- a performance HUD with the frame rate, frame times, memory, GPU load and thermal state;
+- a frame limit: the screen's highest rate, 80, 60 or 30 frames a second;
+- scaling with MetalFX, FSR 1.0, Sharp or Linear;
+- frame generation (Performance, Balanced or Quality, at x2, x3, x4 or Auto), which you can turn on or off while you play;
+- full screen, rumble, brightness, an on-screen keyboard that types into the game, and Close the game.
+
+### Controls
+
+Touch works like a mouse. A tap clicks, dragging a finger drags, and a long press right-clicks. Two fingers move the map in strategy games and zoom in or out as you pinch.
+
+A controller (Xbox, PlayStation or MFi) works as an Xbox 360 controller in games that support one. In games that don't, it drives the mouse and keyboard: the left stick moves the pointer, A clicks, X right-clicks, the bumpers scroll, and the right stick and the d-pad send the arrow keys. A PlayStation touchpad works as a laptop touchpad.
+
+Outside a game, the controller moves through every screen: X opens the Library, Y opens search, and L1 and R1 switch tabs.
+
+### The rest
+
+- A startup animation with its own sound and haptics, and soft sounds and haptics across the interface. Each has its own switch in Settings.
+- Settings also holds Diagnostics (the engine's self-test, Vulkan and FEX checks, and test sessions) and MetalDeck's logs.
 
 ## What you need
 
@@ -33,14 +62,6 @@ Games that only exist for Windows don't run yet.
 The first launch unpacks MetalDeck's Linux files, and so does the first launch after an update that changes them, so those take longer.
 
 If a game's page asks you to open MetalDeck with Launch with JIT although you did, close MetalDeck and open it again the same way.
-
-## Playing
-
-Touch works like a mouse. A tap clicks, dragging a finger drags, and a long press right-clicks. Two fingers move the map in strategy games and zoom in or out as you pinch.
-
-A controller (Xbox, PlayStation or MFi) works as an Xbox 360 controller in games that support one. In games that don't, it drives the mouse and keyboard: the left stick moves the pointer, A clicks, X right-clicks, the bumpers scroll, and the right stick and the d-pad send the arrow keys. A PlayStation touchpad works as a laptop touchpad.
-
-Outside a game, X opens the Library, Y opens search, and L1 and R1 switch tabs. In a game, the PS button (or the `...` button on screen) opens quick access, where you can also close the game.
 
 ## Steam for games
 
