@@ -64,6 +64,8 @@ final class SteamService: ObservableObject {
     // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
     private var steamPlaying: Task<Void, Never>?
     private var steamRuntimeTried = false
+    // The game session picks its x86 libraries when it starts; one started before the runtime was installed is stale.
+    private var sessionStale = false
 
     private var guestRoot: URL { engine.supportDirectory().appendingPathComponent("NativeRoot") }
     private var steamRootURL: URL { guestRoot.appendingPathComponent("home/deck/.local/share/Steam") }
@@ -87,8 +89,12 @@ final class SteamService: ObservableObject {
 
     func begin(in window: UIWindow) {
         self.window = window
-        run += 1
         connectStore()
+        startSession()
+    }
+
+    private func startSession() {
+        run += 1
         engineState = .checkingJIT
         let current = run
         engine.checkJIT { [weak self] available in
@@ -351,6 +357,7 @@ final class SteamService: ObservableObject {
         if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         let seconds = Date().timeIntervalSince(started)
         log?("MetalDeck: \(game.name) ended with status \(status) after \(Int(seconds)) s")
+        if sessionStale { restartStaleSession() }
         if status == -1 {
             notice = .problem("\(game.name) didn't start. The log has the details.")
         } else if seconds < 5 {
@@ -423,6 +430,7 @@ final class SteamService: ObservableObject {
                 switch outcome {
                 case .ok:
                     if listedWhenDone { self.completed.insert(appid, at: 0) }
+                    if appid == steamRuntimeAppID { self.restartStaleSession() }
                     if self.notice?.kind != .problem { self.notice = .done("\(name) is installed") }
                 case .cancelled:
                     break
@@ -566,6 +574,14 @@ final class SteamService: ObservableObject {
             log?("MetalDeck: steamclient.so could not be placed in the guest: \(error.localizedDescription)")
             return false
         }
+    }
+
+    private func restartStaleSession() {
+        sessionStale = true
+        guard playing == nil, launching == nil, window != nil else { return }
+        sessionStale = false
+        log?("MetalDeck: restarting the game session for \(steamRuntimeName)")
+        suspend { [weak self] in self?.startSession() }
     }
 
     func restartEngine() {
