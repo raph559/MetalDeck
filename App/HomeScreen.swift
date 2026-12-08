@@ -74,7 +74,10 @@ final class HomeState: ObservableObject {
     @Published var promptFocus = 0
     @Published private(set) var booting = false
     private var bootTimeUp = false
-    @Published private(set) var codeMemoryReady = false
+    private var codeMemoryReady = false
+    // The startup's animation's start in media time, once the render server has it.
+    private var bootStart: CFTimeInterval?
+    private var afterBootStart: [() -> Void] = []
     // The startup's fade-out: it still takes every press, so none reaches the home before the home shows.
     private(set) var bootFading = false
     @Published var quitting = false
@@ -108,16 +111,51 @@ final class HomeState: ObservableObject {
     var shelfGame: Game? { shelf.indices.contains(grid.index) ? shelf[grid.index] : nil }
 
     // The startup, unless Settings turned it off. The home ends it on time whatever the animation does, once Pinguin's
-    // code memory is authorised. The animation only starts then (BootScreen), so its time counts from there.
+    // code memory is authorised.
     func startBoot() {
         guard settings.startupShown else { return }
         booting = true
-        if UIAccessibility.isReduceMotionEnabled { bootTimeUpAfter(BootScreen.calmLength) }
+        if UIAccessibility.isReduceMotionEnabled {
+            bootTimeUpAfter(BootScreen.calmLength)
+        } else {
+            StartupFeedback.prepare()
+        }
+    }
+
+    // The render server has the whole animation from here on; the sound and taps are set for their times.
+    func bootCommitted(start: CFTimeInterval) {
+        guard booting, bootStart == nil else { return }
+        bootStart = start
+        let now = CACurrentMediaTime()
+        StartupClock.mark("animation committed")
+        StartupClock.mark("animation starts", at: CFAbsoluteTimeGetCurrent() + start - now)
+        StartupFeedback.start(at: start + BootFrame.ignition - BootFrame.soundHit)
+        if StartupFeedback.needsFallbackTap {
+            DispatchQueue.main.asyncAfter(deadline: .now() + start + BootFrame.ignition - now) { [weak self] in
+                if self?.booting == true { Feedback.tap(.launch) }
+            }
+        }
+        bootTimeUpAfter(start + BootScreen.length - now)
+        runAfterBootStart()
+    }
+
+    // At once, unless the startup's animation has yet to reach the render server: the debugger stops the whole process
+    // while it authorises the code memory, and only what the render server already has plays on meanwhile. Not later
+    // than half a second, as StikDebug keeps a core busy until it is asked.
+    func afterBootStart(_ action: @escaping () -> Void) {
+        guard booting, bootStart == nil, !UIAccessibility.isReduceMotionEnabled else { return action() }
+        afterBootStart.append(action)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.runAfterBootStart() }
+    }
+
+    private func runAfterBootStart() {
+        let actions = afterBootStart
+        afterBootStart = []
+        actions.forEach { $0() }
     }
 
     func codeMemoryAnswered() {
         codeMemoryReady = true
-        if booting && !UIAccessibility.isReduceMotionEnabled { bootTimeUpAfter(BootScreen.handover + BootScreen.length) }
         endBootWhenReady()
     }
 
@@ -134,6 +172,7 @@ final class HomeState: ObservableObject {
 
     func endBoot() {
         guard booting else { return }
+        runAfterBootStart()
         StartupFeedback.stop()
         bootFading = true
         withAnimation(.easeOut(duration: BootScreen.fade)) { booting = false }
@@ -375,7 +414,7 @@ struct HomeScreen: View {
                     home(insets: insets, height: geometry.size.height + insets.top + insets.bottom)
                 }
                 if state.booting {
-                    BootScreen(held: !state.codeMemoryReady, running: { state.booting }) { state.endBoot() }
+                    BootScreen(committed: { state.bootCommitted(start: $0) }) { state.endBoot() }
                         .transition(.opacity)
                         .zIndex(5)
                 }

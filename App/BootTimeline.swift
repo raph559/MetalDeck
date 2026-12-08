@@ -1,6 +1,6 @@
 import Foundation
 
-// The startup's choreography: every value BootScreen draws, as a function of the seconds since it began. Lengths are
+// The startup's choreography: every value BootLayers draws, as a function of the seconds since it began. Lengths are
 // in the M's widths, the screen's half-diagonal ("reach") or the ball's radius, so the view only scales them.
 struct BootFrame {
     // The halves lock, the ball lights and the sound hits.
@@ -10,6 +10,8 @@ struct BootFrame {
     // Where the hit sits in Startup.caf.
     static let soundHit = 1.0
     static let restHalo = 0.22
+    // Where values jump rather than move: the line's flicker and the ignition.
+    static let jumps = [0.05, 0.08, ignition]
 
     let t: Double
 
@@ -112,8 +114,9 @@ struct BootFrame {
     // The ball lights at the screen's centre, then the M rises to leave room for the name.
     var lift: Double { easeInOut(progress(t, 1.30, 2.00)) }
 
-    // The light band's centre across the M, 0 at its left edge.
-    var sweep: Double? { t >= 1.45 && t < 2.05 ? -0.35 + 1.7 * easeInOut(progress(t, 1.45, 2.05)) : nil }
+    // The light band's centre across the M, 0 at its left edge; held at its ends while it does not show.
+    var sweepAt: Double { -0.35 + 1.7 * easeInOut(progress(t, 1.45, 2.05)) }
+    var sweep: Double? { t >= 1.45 && t < 2.05 ? sweepAt : nil }
     var glint: Double { t >= 1.92 && t < 2.32 ? sin(.pi * (t - 1.92) / 0.40) : 0 }
 
     // The edge of the name's reveal from the left; past 1 all of it shows.
@@ -122,55 +125,27 @@ struct BootFrame {
     var nameTracking: Double { 0.32 * (1 - easeOut(progress(t, 1.60, 2.35))) }
     var nameAlpha: Double { smooth(progress(t, 1.60, 1.90)) }
 
+    // A spark's line along its angle from the ball's centre, in points.
     struct Streak {
-        let from: CGPoint
-        let to: CGPoint
+        let near: Double
+        let far: Double
         let width: Double
         let alpha: Double
         // 1 white, 0 the ball's blue.
         let white: Double
     }
 
-    // Sparks drawn in from the dark while the ball charges; points around the ball's centre.
-    func inwardStreaks(reach: Double, ball: Double, _ draw: (Streak) -> Void) {
-        guard !lit else { return }
-        for spark in Self.inward {
-            let p = (t - spark.start) / spark.life
-            guard p > 0, p < 1 else { continue }
-            let far = spark.distance * reach, near = ball * 0.5
-            let r = near + (far - near) * (1 - pow(p, 2.2))
-            let speed = (far - near) * 2.2 * pow(p, 1.2) / spark.life
-            let alpha = smooth(min(p / 0.25, 1)) * (1 - smooth(max((p - 0.85) / 0.15, 0)))
-            draw(Streak(from: Self.point(spark.angle, r), to: Self.point(spark.angle, r + 2 + speed * 0.045),
-                        width: spark.width, alpha: 0.9 * alpha, white: 0.75))
-        }
-    }
-
-    // Sparks thrown out by the ignition.
-    func burstStreaks(reach: Double, ball: Double, _ draw: (Streak) -> Void) {
-        guard lit, since < 1 else { return }
-        let drag = 5.0
-        for spark in Self.burst {
-            let age = since - spark.start
-            guard age > 0, age < spark.life else { continue }
-            let launch = spark.distance * reach * drag
-            let r = ball * 1.05 + launch * (1 - exp(-drag * age)) / drag
-            let speed = launch * exp(-drag * age)
-            let life = age / spark.life
-            draw(Streak(from: Self.point(spark.angle, r), to: Self.point(spark.angle, r - 1.5 - speed * 0.035),
-                        width: spark.width, alpha: pow(1 - life, 1.4), white: 1 - life))
-        }
-    }
-
-    private struct Spark {
+    struct Spark {
         let angle: Double
         let distance: Double
+        // Inward sparks from the start, burst sparks from the ignition.
         let start: Double
         let life: Double
         let width: Double
     }
 
-    private static let inward: [Spark] = {
+    // Drawn in from the dark while the ball charges.
+    static let inward: [Spark] = {
         var random = Scramble(state: 0x4D65_7461_6C44)
         return (0..<46).map { _ in
             let start = 0.36 + 0.48 * random.next()
@@ -180,7 +155,8 @@ struct BootFrame {
         }
     }()
 
-    private static let burst: [Spark] = {
+    // Thrown out by the ignition.
+    static let burst: [Spark] = {
         var random = Scramble(state: 0x4465_636B)
         return (0..<40).map { index in
             let angle = 2 * .pi * (Double(index) + random.next()) / 40
@@ -189,8 +165,43 @@ struct BootFrame {
         }
     }()
 
-    private static func point(_ angle: Double, _ radius: Double) -> CGPoint {
-        CGPoint(x: radius * cos(angle), y: radius * sin(angle))
+    // When a spark shows, in seconds since the startup began.
+    static func span(inward spark: Spark) -> ClosedRange<Double> { spark.start...(spark.start + spark.life) }
+    static func span(burst spark: Spark) -> ClosedRange<Double> {
+        (ignition + spark.start)...(ignition + spark.start + spark.life)
+    }
+
+    // Nil while the spark is not shown.
+    func inward(_ spark: Spark, reach: Double, ball: Double) -> Streak? {
+        let p = (t - spark.start) / spark.life
+        guard !lit, p > 0, p < 1 else { return nil }
+        return Self.inward(spark, at: p, reach: reach, ball: ball)
+    }
+
+    func burst(_ spark: Spark, reach: Double, ball: Double) -> Streak? {
+        let age = since - spark.start
+        guard lit, since < 1, age > 0, age < spark.life else { return nil }
+        return Self.burst(spark, at: age, reach: reach, ball: ball)
+    }
+
+    // Where the spark is at a share of its life, shown or not.
+    static func inward(_ spark: Spark, at p: Double, reach: Double, ball: Double) -> Streak {
+        let far = spark.distance * reach, near = ball * 0.5
+        let r = near + (far - near) * (1 - pow(p, 2.2))
+        let speed = (far - near) * 2.2 * pow(p, 1.2) / spark.life
+        let alpha = smooth(min(p / 0.25, 1)) * (1 - smooth(max((p - 0.85) / 0.15, 0)))
+        return Streak(near: r, far: r + 2 + speed * 0.045, width: spark.width, alpha: 0.9 * alpha, white: 0.75)
+    }
+
+    // Where the spark is at an age in seconds, shown or not.
+    static func burst(_ spark: Spark, at age: Double, reach: Double, ball: Double) -> Streak {
+        let drag = 5.0
+        let launch = spark.distance * reach * drag
+        let r = ball * 1.05 + launch * (1 - exp(-drag * age)) / drag
+        let speed = launch * exp(-drag * age)
+        let life = age / spark.life
+        return Streak(near: r - 1.5 - speed * 0.035, far: r, width: spark.width, alpha: pow(1 - life, 1.4),
+                      white: 1 - life)
     }
 }
 

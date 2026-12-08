@@ -133,10 +133,11 @@ enum StartupFeedback {
         }
     }
 
-    // At the sound's start, BootFrame.soundHit before the ignition.
-    static func start() {
-        sound?.play()
-        try? player?.start(atTime: CHHapticTimeImmediate)
+    // `time` is the sound's start in media time, BootFrame.soundHit before the ignition.
+    static func start(at time: CFTimeInterval) {
+        let delay = max(time - CACurrentMediaTime(), 0)
+        if let sound { sound.play(atTime: sound.deviceCurrentTime + delay) }
+        if let engine { try? player?.start(atTime: engine.currentTime + delay) }
     }
 
     static func stop() {
