@@ -42,8 +42,8 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(nonatomic) NSInteger upscaler;
 // The frames a second shown, 0 for the screen's highest: at once while frames are made, else from the next game.
 @property(nonatomic) NSInteger frameLimit;
-@property(nonatomic) BOOL frameGeneration;  // from the next game
-// While frames are made: the preset shown (a GenerationMode) and the multiplier, 2 to 4 or 0 for auto.
+// Frame generation: a preset, or GenerationOff, and the multiplier, 2 to 4 or 0 for auto. Both are saved for the next
+// game, and while frames are made they show at once.
 @property(nonatomic) NSInteger generationMode;
 @property(nonatomic) NSInteger multiplier;
 @property(nonatomic, readonly) BOOL generating;
@@ -52,6 +52,8 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(class, nonatomic, readonly) NSArray<NSString *> *upscalerNames;
 @property(class, nonatomic, readonly) NSArray<NSString *> *upscalerNotes;
 @property(class, nonatomic, readonly) NSArray<NSString *> *generationNames;
+// generationNames' last: the presets come before it.
+@property(class, nonatomic, readonly) NSInteger generationOff;
 // After a setting changes, and when frames start or stop being made.
 @property(nonatomic, copy, nullable) void (^settingsChanged)(void);
 // x3 and x4 make the game draw fewer than 10 frames a second at a low limit: the engine takes them as less.

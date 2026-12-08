@@ -126,6 +126,16 @@ struct ScreenColumn<Content: View>: View {
 }
 
 extension View {
+    // A list that runs to the bottom of the screen fades out there: a row cut by the edge reads as more to scroll.
+    func fadesAtBottom() -> some View {
+        mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 32)
+            }
+        }
+    }
+
     func headerRow(_ insets: EdgeInsets) -> some View {
         padding(.leading, edgeRowMargin(insets.leading) - insets.leading)
             .padding(.trailing, edgeRowMargin(insets.trailing) - insets.trailing)

@@ -488,23 +488,19 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     [self updateMenu];
 }
 
-- (BOOL)frameGeneration { return PinguinFrameGeneration(); }
-
-- (void)setFrameGeneration:(BOOL)on {
-    [NSUserDefaults.standardUserDefaults setBool:on forKey:@"frameGeneration"];
-    [self updateMenu];
-}
-
 - (BOOL)generating { return _screen.generating; }
 
-- (NSInteger)generationMode { return _screen.generating ? _screen.shownGeneration : PinguinFrameGenerationPreset(); }
+- (NSInteger)generationMode {
+    if (_screen.generating) return _screen.shownGeneration;
+    return PinguinFrameGeneration() ? PinguinFrameGenerationPreset() : GenerationOff;
+}
 
 - (void)setGenerationMode:(NSInteger)mode {
-    if (!_screen.generating || mode < 0 || mode >= GenerationModes) return;
-    _screen.shownGeneration = (int)mode;
-    if (mode != GenerationOff) {
-        [NSUserDefaults.standardUserDefaults setInteger:mode forKey:PinguinFrameGenerationPresetKey];
-    }
+    if (mode < 0 || mode >= GenerationModes) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setBool:mode != GenerationOff forKey:@"frameGeneration"];
+    if (mode != GenerationOff) [defaults setInteger:mode forKey:PinguinFrameGenerationPresetKey];
+    if (_screen.generating) _screen.shownGeneration = (int)mode;
     [self updateMenu];
 }
 
@@ -528,6 +524,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 + (NSArray<NSString *> *)upscalerNotes { return [NSArray arrayWithObjects:ScaleNotes count:Upscalers]; }
 
 + (NSArray<NSString *> *)generationNames { return [NSArray arrayWithObjects:GenerationTitles count:GenerationModes]; }
+
++ (NSInteger)generationOff { return GenerationOff; }
 
 - (void)updateHUDVisibility {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
@@ -583,38 +581,37 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     UIMenu *hud = [UIMenu menuWithTitle:@"Performance HUD" image:[UIImage systemImageNamed:@"speedometer"]
                              identifier:nil options:0 children:metricActions];
 
-    UIAction *generation = [UIAction actionWithTitle:@"Frame generation" image:nil identifier:nil
-                                             handler:^(UIAction *action) {
-        [weak setFrameGeneration:!PinguinFrameGeneration()];
-    }];
-    generation.subtitle = _mode == MetalScreenTest ? @"From the next session started" : @"From the next game started";
-    generation.state = PinguinFrameGeneration() ? UIMenuElementStateOn : UIMenuElementStateOff;
-    NSMutableArray<UIMenuElement *> *made = [NSMutableArray arrayWithObject:generation];
-    for (int mode = 0; mode < GenerationModes; mode++) {
+    NSInteger shownMode = self.generationMode, chosenMultiplier = self.multiplier;
+    static const int ModeOrder[] = {GenerationOff, GenerationPerformance, GenerationBalanced, GenerationQuality};
+    NSMutableArray<UIMenuElement *> *modes = [NSMutableArray array];
+    for (int i = 0; i < GenerationModes; i++) {
+        int mode = ModeOrder[i];
         UIAction *preset = [UIAction actionWithTitle:GenerationTitles[mode] image:nil identifier:nil
                                              handler:^(UIAction *action) { [weak setGenerationMode:mode]; }];
-        preset.state = screen.generating && screen.shownGeneration == mode ? UIMenuElementStateOn : UIMenuElementStateOff;
-        if (!screen.generating) preset.attributes = UIMenuElementAttributesDisabled;
-        [made addObject:preset];
+        preset.state = shownMode == mode ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [modes addObject:preset];
     }
     static const int MultiplierChoices[] = {2, 3, 4, 0};
     NSMutableArray<UIMenuElement *> *multipliers = [NSMutableArray array];
     for (int i = 0; i < 4; i++) {
         int multiplier = MultiplierChoices[i];
         NSString *title = multiplier ? [NSString stringWithFormat:@"x%d", multiplier]
-                        : screen.generating && screen.multiplier == 0 ? [NSString stringWithFormat:@"Auto (now x%d)", screen.factor]
-                                                                      : @"Auto";
+                        : screen.generating && chosenMultiplier == 0 ? [NSString stringWithFormat:@"Auto (now x%d)", screen.factor]
+                                                                     : @"Auto";
         UIAction *choice = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *action) {
             [weak setMultiplier:multiplier];
         }];
-        choice.state = screen.generating && screen.multiplier == multiplier ? UIMenuElementStateOn : UIMenuElementStateOff;
-        if (!screen.generating || ![self multiplierFits:multiplier]) choice.attributes = UIMenuElementAttributesDisabled;
+        choice.state = chosenMultiplier == multiplier ? UIMenuElementStateOn : UIMenuElementStateOff;
+        if (shownMode == GenerationOff || ![self multiplierFits:multiplier]) choice.attributes = UIMenuElementAttributesDisabled;
         [multipliers addObject:choice];
     }
+    NSMutableArray<UIMenuElement *> *made = [NSMutableArray arrayWithArray:modes];
     [made addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline
                                  children:multipliers]];
-    UIMenu *frames = [UIMenu menuWithTitle:@"Made frames" image:[UIImage systemImageNamed:@"square.stack"]
+    UIMenu *frames = [UIMenu menuWithTitle:@"Frame generation" image:[UIImage systemImageNamed:@"square.stack"]
                                 identifier:nil options:0 children:made];
+    frames.subtitle = screen.generating ? @"At once"
+                    : _mode == MetalScreenTest ? @"From the next session started" : @"From the next game started";
 
     NSInteger fastest = self.fastestRate, limit = self.frameLimit;
     NSMutableArray<UIMenuElement *> *limits = [NSMutableArray array];

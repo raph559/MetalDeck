@@ -120,11 +120,12 @@ struct SideMenu: View {
     var body: some View {
         let items = sideMenuItems(inGame: inGame)
         let current = inGame ? nil : sideMenuItem(for: state.section)
+        let bottom = max(insets.bottom, 12) + 8
         VStack(alignment: .leading, spacing: 0) {
             header
                 .padding(.horizontal, 8)
                 .padding(.bottom, 16)
-            // A landscape phone is shorter than the menu: its rows scroll, the hints stay at the bottom.
+            // A landscape phone is shorter than the menu: its rows scroll to the bottom edge, under the hints.
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -137,17 +138,21 @@ struct SideMenu: View {
                             .id(item)
                         }
                     }
+                    .padding(.bottom, bottom + (pad.connected ? 46 : 0))
                 }
+                .fadesAtBottom()
                 .onAppear { show(state.menuFocus, of: items, with: proxy, animated: false) }
                 .onChange(of: state.menuFocus) { focus in show(focus, of: items, with: proxy, animated: true) }
             }
-            HintBar(pad: pad, hints: [(.a, "Select"), (.b, inGame ? "Resume" : "Close")])
-                .padding(.top, 12)
         }
         .padding(.top, insets.top + 20)
-        .padding(.bottom, max(insets.bottom, 12) + 8)
         .padding(.leading, insets.leading + 12)
         .padding(.trailing, 12)
+        .overlay(alignment: .bottomLeading) {
+            HintBar(pad: pad, hints: [(.a, "Select"), (.b, inGame ? "Resume" : "Close")])
+                .padding(.leading, insets.leading + 12)
+                .padding(.bottom, bottom)
+        }
         .frame(width: 310 + insets.leading)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Palette.background.opacity(0.94))

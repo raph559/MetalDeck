@@ -32,7 +32,10 @@ public final class MDHome: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { state?.reload() }
         }
         root.onAppear = { [weak model] window in model?.appeared(in: window) }
-        root.onHousing = { [weak state] side in if state?.housing != side { state?.housing = side } }
+        root.onHousing = { [weak state, weak model] side, read in
+            model?.append("MetalDeck: sensor housing \(side.map { "\($0)" } ?? "unknown") (\(read))")
+            if state?.housing != side { state?.housing = side }
+        }
         state.startBoot()
         return root
     }

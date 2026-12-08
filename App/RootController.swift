@@ -8,8 +8,10 @@ final class RootController: UIViewController {
     private(set) var screenInFront = false
     var onAppear: ((UIWindow) -> Void)?
     var onScreenChange: (() -> Void)?
-    var onHousing: ((HousingSide?) -> Void)?
+    var onHousing: ((HousingSide?, String) -> Void)?
     private var appeared = false
+    private var housingRead: UIInterfaceOrientation?
+    private var housingSide: HousingSide?
 
     init(home: UIViewController) {
         self.home = home
@@ -54,12 +56,29 @@ final class RootController: UIViewController {
         coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.reportHousing() }
     }
 
+    // Every layout reads the side again, so a rotation callback that never comes can't leave it stale.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if appeared { reportHousing() }
+    }
+
     private func reportHousing() {
-        switch view.window?.windowScene?.interfaceOrientation {
-        case .landscapeRight: onHousing?(.leading)
-        case .landscapeLeft: onHousing?(.trailing)
-        default: onHousing?(nil)
+        guard let scene = view.window?.windowScene else { return }
+        let interface = scene.effectiveGeometry.interfaceOrientation
+        let device = UIDevice.current.orientation
+        let side: HousingSide?
+        switch interface {
+        case .landscapeRight: side = .leading
+        case .landscapeLeft: side = .trailing
+        // A landscape view in an interface that says otherwise: the device's side, which is the other way round.
+        case _ where view.bounds.width > view.bounds.height:
+            side = device == .landscapeLeft ? .leading : device == .landscapeRight ? .trailing : nil
+        default: side = nil
         }
+        guard interface != housingRead || side != housingSide else { return }
+        housingRead = interface
+        housingSide = side
+        onHousing?(side, "interface \(interface.rawValue), device \(device.rawValue)")
     }
 
     func showScreen(_ front: Bool, animated: Bool) {

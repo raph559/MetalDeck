@@ -91,8 +91,7 @@ final class EngineSettings: ObservableObject {
     }
 
     func quickItems(inGame: Bool, keyboard: @escaping () -> Void) -> [SettingItem] {
-        var items = [hud, frameLimit, scaling, frameGeneration]
-        if session.generating { items += [generationMode, multiplier] }
+        var items = [hud, frameLimit, scaling] + generation
         items.append(SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
                                  value: .level(brightness) { [weak self] in self?.setBrightness($0) }))
         if inGame {
@@ -103,7 +102,12 @@ final class EngineSettings: ObservableObject {
     }
 
     // Settings' Games section: what each game starts with.
-    var gameItems: [SettingItem] { [frameGeneration, frameLimit, scaling, hud] }
+    var gameItems: [SettingItem] { generation + [frameLimit, scaling, hud] }
+
+    // The multiplier only counts while frames are made.
+    private var generation: [SettingItem] {
+        session.generationMode == MetalSessionController.generationOff ? [frameGeneration] : [frameGeneration, multiplier]
+    }
 
     private var hud: SettingItem {
         let session = self.session
@@ -135,17 +139,16 @@ final class EngineSettings: ObservableObject {
 
     private var frameGeneration: SettingItem {
         let session = self.session
-        return SettingItem(id: "generation", symbol: "square.stack.3d.up.fill", title: "Frame generation",
-                           note: "Makes frames between the game's. From the next game started",
-                           value: .toggle(session.frameGeneration) { session.frameGeneration = $0 })
-    }
-
-    private var generationMode: SettingItem {
-        let session = self.session
         let names = MetalSessionController.generationNames
-        let index = min(max(session.generationMode, 0), names.count - 1)
-        return SettingItem(id: "mode", symbol: "wand.and.stars", title: "Made frames", note: "At once",
-                           value: .choice(names, index, names.map { _ in true }) { session.generationMode = $0 })
+        let off = MetalSessionController.generationOff
+        let modes = [off] + (0..<off)
+        let index = modes.firstIndex(of: session.generationMode) ?? 0
+        return SettingItem(id: "generation", symbol: "square.stack.3d.up.fill", title: "Frame generation",
+                           note: session.generating ? "Makes frames between the game's. At once"
+                                                    : "Makes frames between the game's. From the next game started",
+                           value: .choice(modes.map { names[$0] }, index, modes.map { _ in true }) {
+                               session.generationMode = modes[$0]
+                           })
     }
 
     private var multiplier: SettingItem {
@@ -154,7 +157,8 @@ final class EngineSettings: ObservableObject {
         let current = session.multiplier
         let names = choices.map { $0 == 0 ? (current == 0 ? "Auto (x\(session.autoFactor))" : "Auto") : "x\($0)" }
         return SettingItem(id: "multiplier", symbol: "multiply", title: "Multiplier",
-                           note: "Frames shown for each of the game's, at once",
+                           note: session.generating ? "Frames shown for each of the game's. At once"
+                                                    : "Frames shown for each of the game's. From the next game started",
                            value: .choice(names, choices.firstIndex(of: current) ?? 0,
                                           choices.map { session.multiplierFits($0) }) { session.multiplier = choices[$0] })
     }
@@ -289,6 +293,7 @@ struct QuickAccessPanel: View {
 
     var body: some View {
         let items = settings.quickItems(inGame: inGame) { state.actions?.showKeyboard() }
+        let bottom = max(insets.bottom, 12) + 8
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "slider.horizontal.3")
@@ -313,20 +318,23 @@ struct QuickAccessPanel: View {
                                 .id(item.id)
                         }
                     }
-                    .padding(.bottom, 8)
+                    .padding(.bottom, bottom + (pad.connected ? 46 : 0))
                 }
+                .fadesAtBottom()
                 .onChange(of: state.quickFocus) { focus in
                     guard items.indices.contains(focus) else { return }
                     withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(items[focus].id, anchor: .center) }
                 }
             }
-            HintBar(pad: pad, hints: [(.a, "Change"), (.b, "Close")])
-                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.top, insets.top + 18)
-        .padding(.bottom, max(insets.bottom, 12) + 8)
         .padding(.leading, 12)
         .padding(.trailing, insets.trailing + 12)
+        .overlay(alignment: .bottomTrailing) {
+            HintBar(pad: pad, hints: [(.a, "Change"), (.b, "Close")])
+                .padding(.trailing, insets.trailing + 12)
+                .padding(.bottom, bottom)
+        }
         .frame(width: 400 + insets.trailing)
         .frame(maxHeight: .infinity)
         // Nearly opaque: what is behind, the home's art or the game, made the notes hard to read.
