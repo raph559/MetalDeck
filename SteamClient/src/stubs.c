@@ -50,8 +50,7 @@ static void note_once(const struct md_version *version, uint32_t slot) {
     }
     pthread_mutex_unlock(&noted_lock);
     char what[256];
-    snprintf(what, sizeof(what), "%s::%s answered as unavailable", version->version,
-             slot < version->count ? version->names[slot] : "?");
+    snprintf(what, sizeof(what), "%s slot %u answered as unavailable", version->version, slot);
     md_note(what);
 }
 

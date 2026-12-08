@@ -6,7 +6,8 @@ Usage: gen_interfaces.py PROTON/lsteamclient/unix_private_generated.h SteamClien
 Reads each `struct u_ISteam<Family>_<Version>` (method order and normalized types, as Proton's generator
 writes them) and writes generated.h (the prototypes of the methods MetalDeck serves, from implemented.txt)
 and generated.c (one vtable per interface version: served methods, or a stub per slot that logs and answers
-"unavailable"). Nothing from the header is copied; only method names, their order and their types are used.
+"unavailable"). Nothing from the header is copied: method names only match implemented.txt to slots here,
+and the output keeps the interface version strings, the slot order and the return types.
 """
 import re
 import sys
@@ -152,10 +153,9 @@ def main():
     entries = []
     for family, version, methods in versions:
         ident = re.sub(r"\W", "_", version)
-        names, kinds, table = [], [], []
+        kinds, table = [], []
         for slot, (name, ret, params) in enumerate(methods):
             kind, size = return_kind(ret)
-            names.append(f'"{name}"')
             kinds.append(f"{{{kind}, {size}}}")
             cname = implemented.get((family, name))
             if cname and signature[(family, name)] == (ret, params):
@@ -165,11 +165,10 @@ def main():
                 table.append(f"(void *)md_stub_mem_{slot}")
             else:
                 table.append(f"(void *)md_stub_{slot}")
-        c.append(f"static const char *const names_{ident}[] = {{{', '.join(names)}}};")
         c.append(f"static const struct md_return kinds_{ident}[] = {{{', '.join(kinds)}}};")
         c.append(f"static void *const vtable_{ident}[] = {{{', '.join(table)}}};")
         c.append(f'static const struct md_version info_{ident} = {{"{family}", "{version}", {len(methods)}, '
-                 f"names_{ident}, kinds_{ident}}};")
+                 f"kinds_{ident}}};")
         c.append(f"static const struct md_interface object_{ident} = {{vtable_{ident}, &info_{ident}}};")
         entries.append(f'    {{"{version}", &object_{ident}}},')
     c += ["", "const struct md_interface_entry md_interfaces[] = {"] + entries + ["    {0, 0},", "};", ""]

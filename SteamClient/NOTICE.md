@@ -15,8 +15,12 @@ SDK license.
 The generated files keep only what binary compatibility needs:
 
 - the interface version strings;
-- each interface's method names in vtable order;
+- the number of slots in each interface's vtable, in order;
 - the C type of each argument and return value.
+
+Method names are read only to match `src/implemented.txt` to vtable slots. The generated tables do not contain them:
+`generated.h` names only the C functions that `implemented.txt` lists, and a method MetalDeck does not answer is
+logged by its interface version and slot number.
 
 No SDK header, source file or comment is in this repository, and the generator does not run as part of the build.
 To regenerate the files:

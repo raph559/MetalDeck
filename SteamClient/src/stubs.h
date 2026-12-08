@@ -12,7 +12,6 @@ struct md_version {
     const char *family;
     const char *version;
     uint32_t count;
-    const char *const *names;
     const struct md_return *kinds;
 };
 

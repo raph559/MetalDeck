@@ -387,7 +387,7 @@ mod tests {
         publish(Some(snapshot()));
         let (mut client, server) = UnixStream::pair().unwrap();
         let worker = std::thread::spawn(move || serve(server));
-        assert!(write_frame(&mut client, "note\nwhat=ISteamUser::GetAuthSessionTicket answered as unavailable\n"));
+        assert!(write_frame(&mut client, "note\nwhat=SteamUser023 slot 13 answered as unavailable\n"));
         let answer = ask(&mut client, "hello\napp=1118200\npid=42\n");
         assert!(answer.contains("owned=1"));
         assert_eq!(ask(&mut client, "hello\napp=440\npid=42\n"), "account\nowned=0\n");
