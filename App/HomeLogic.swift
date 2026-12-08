@@ -728,3 +728,8 @@ struct FrameWatch {
         return Double(frames - last.frames) / (time - last.time) >= 20
     }
 }
+
+// How Play names a launch entry when it asks which one: Steam's label, or plain Play for the default one.
+func launchChoiceTitle(_ entry: LaunchEntry, game: String) -> String {
+    entry.description.isEmpty ? "Play \(game)" : entry.description
+}

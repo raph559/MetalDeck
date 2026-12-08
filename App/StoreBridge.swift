@@ -184,6 +184,12 @@ enum StoreBridge {
             return list.compactMap { item in
                 guard let appId = (item["appId"] as? NSNumber)?.uint32Value,
                       let name = item["name"] as? String else { return nil }
+                let launches = (item["launches"] as? [[String: Any]] ?? []).compactMap { l -> StoreLibraryLaunch? in
+                    guard let exe = l["executable"] as? String, !exe.isEmpty else { return nil }
+                    return StoreLibraryLaunch(executable: exe, arguments: l["arguments"] as? String ?? "",
+                                              workingDir: l["workingDir"] as? String ?? "",
+                                              description: l["description"] as? String ?? "")
+                }
                 var launch: StoreLibraryLaunch?
                 if let l = item["launch"] as? [String: Any], let exe = l["executable"] as? String, !exe.isEmpty {
                     launch = StoreLibraryLaunch(executable: exe,
@@ -203,7 +209,8 @@ enum StoreBridge {
                     reviewScore: (item["reviewScore"] as? NSNumber)?.intValue ?? 0,
                     reviewPercent: (item["reviewPercent"] as? NSNumber)?.intValue ?? 0,
                     metacritic: (item["metacritic"] as? NSNumber)?.intValue ?? 0,
-                    controllerSupport: item["controllerSupport"] as? String ?? ""
+                    controllerSupport: item["controllerSupport"] as? String ?? "",
+                    launches: launches
                 )
             }
         }.value

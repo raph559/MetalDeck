@@ -15,6 +15,8 @@ pub struct LaunchEntry {
     pub executable: String,
     pub arguments: String,
     pub working_dir: String,
+    // Steam's label for the entry; empty for the plain Play one.
+    pub description: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -25,6 +27,7 @@ pub struct Game {
     pub app_type: String,
     pub free: bool,
     pub linux_launch: Option<LaunchEntry>,
+    pub linux_launches: Vec<LaunchEntry>,
     pub linux_download: u64,
     pub linux_disk: u64,
     pub developer: String,
@@ -86,12 +89,14 @@ fn str_at(node: &KVNode, path: &[&str]) -> String {
     }
 }
 
-fn linux_launch_entry(info: &KVNode) -> Option<LaunchEntry> {
-    let launch = info.child("config")?.child("launch")?;
-    let mut entries: Vec<&KVNode> = launch.children.iter().filter(|c| c.is_object()).collect();
-    entries.sort_by_key(|c| c.name.parse::<u32>().unwrap_or(u32::MAX));
-    let mut best: Option<(u8, LaunchEntry)> = None;
-    for entry in entries {
+// The Linux entries Steam's Play offers for the public branch, default ones first, in Steam's order. Servers,
+// editors, VR, safe mode and the like are never Play; an entry tied to other branches is left out.
+fn linux_launch_entries(info: &KVNode) -> Vec<LaunchEntry> {
+    let Some(launch) = info.child("config").and_then(|c| c.child("launch")) else {
+        return Vec::new();
+    };
+    let mut ranked: Vec<(u8, u32, LaunchEntry)> = Vec::new();
+    for entry in launch.children.iter().filter(|c| c.is_object()) {
         let kind = str_at(entry, &["type"]).to_ascii_lowercase();
         let rank = match kind.as_str() {
             "" | "default" => 0,
@@ -99,9 +104,6 @@ fn linux_launch_entry(info: &KVNode) -> Option<LaunchEntry> {
             k if k.starts_with("option") => 2,
             _ => continue,
         };
-        if best.as_ref().is_some_and(|(r, _)| rank >= *r) {
-            continue;
-        }
         let executable = str_at(entry, &["executable"]).replace('\\', "/");
         if executable.is_empty() {
             continue;
@@ -118,20 +120,26 @@ fn linux_launch_entry(info: &KVNode) -> Option<LaunchEntry> {
         if !is_linux {
             continue;
         }
-        let working_dir = str_at(entry, &["workingdir"]).replace('\\', "/");
-        best = Some((
-            rank,
-            LaunchEntry {
-                executable,
-                arguments: str_at(entry, &["arguments"]),
-                working_dir,
-            },
-        ));
-        if rank == 0 {
-            break;
+        let branches = str_at(entry, &["config", "BetaKey"]);
+        if !branches.trim().is_empty() && !branches.split_whitespace().any(|b| b == "public") {
+            continue;
         }
+        let candidate = LaunchEntry {
+            executable,
+            arguments: str_at(entry, &["arguments"]),
+            working_dir: str_at(entry, &["workingdir"]).replace('\\', "/"),
+            description: str_at(entry, &["description"]),
+        };
+        if ranked.iter().any(|(_, _, e)| {
+            e.executable == candidate.executable && e.arguments.trim() == candidate.arguments.trim()
+        }) {
+            continue;
+        }
+        let key = entry.name.parse::<u32>().unwrap_or(u32::MAX);
+        ranked.push((rank, key, candidate));
     }
-    best.map(|(_, e)| e)
+    ranked.sort_by_key(|(rank, key, _)| (*rank, *key));
+    ranked.into_iter().map(|(_, _, e)| e).collect()
 }
 
 fn linux_depot_sizes(info: &KVNode) -> (u64, u64) {
@@ -260,13 +268,15 @@ pub fn game_from_appinfo(app_id: u32, appinfo: &KVNode) -> Option<Game> {
             )
         })
         .unwrap_or_default();
+    let linux_launches = linux_launch_entries(info);
     Some(Game {
         app_id,
         name,
         install_dir: crate::steam::plan::app_install_dir(info),
         app_type: app_type.to_ascii_lowercase(),
         free: crate::steam::plan::is_free(info),
-        linux_launch: linux_launch_entry(info),
+        linux_launch: linux_launches.first().cloned(),
+        linux_launches,
         linux_download,
         linux_disk,
         developer,
@@ -305,6 +315,12 @@ pub fn games_json(games: &[Game]) -> Value {
                 "arguments": l.arguments,
                 "workingDir": l.working_dir,
             })),
+            "launches": g.linux_launches.iter().map(|l| json!({
+                "executable": l.executable,
+                "arguments": l.arguments,
+                "workingDir": l.working_dir,
+                "description": l.description,
+            })).collect::<Vec<_>>(),
             "linuxDownload": g.linux_download,
             "linuxDisk": g.linux_disk,
             "developer": g.developer,
@@ -501,5 +517,32 @@ mod tests {
         assert_eq!(json["games"][1]["appId"], 291550);
         assert_eq!(json["games"][1]["type"], "game");
         assert_eq!(json["games"][0]["free"], false);
+    }
+
+    #[test]
+    fn play_offers_every_linux_entry_of_the_public_branch_default_first() {
+        let info = vdf::parse_text(
+            br#""appinfo" { "common" { "name" "Hearts of Iron IV" "type" "game" } "config" { "launch" {
+                "0" { "executable" "dowser.exe" "arguments" "-- " "type" "default" "config" { "oslist" "windows" } }
+                "2" { "executable" "dowser" "arguments" "-- " "type" "default" "config" { "oslist" "linux" } }
+                "8" { "executable" "hoi4" "config" { "oslist" "linux" "BetaKey" "1.0.0 1.7.1" }
+                      "description" "Launch game (1.7.1 and older)" }
+                "11" { "executable" "run_hoi4" "config" { "oslist" "linux" "BetaKey" "public open_beta 1.19.5.0" }
+                       "description" "Launch game (skip launcher)" }
+                "12" { "executable" "tool" "type" "server" "config" { "oslist" "linux" } }
+            } } }"#,
+        )
+        .unwrap();
+        let game = game_from_appinfo(394360, &info).unwrap();
+        let launches: Vec<(&str, &str)> = game
+            .linux_launches
+            .iter()
+            .map(|l| (l.executable.as_str(), l.description.as_str()))
+            .collect();
+        assert_eq!(launches, vec![("dowser", ""), ("run_hoi4", "Launch game (skip launcher)")]);
+        let json = games_json(&[game]);
+        assert_eq!(json["games"][0]["launch"]["executable"], "dowser");
+        assert_eq!(json["games"][0]["launches"][1]["description"], "Launch game (skip launcher)");
+        assert_eq!(json["games"][0]["launches"][1]["executable"], "run_hoi4");
     }
 }

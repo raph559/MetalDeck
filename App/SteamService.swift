@@ -203,6 +203,19 @@ final class SteamService: ObservableObject {
     func play(_ game: Game) {
         guard canPlay, !uninstalling.contains(game.id), case .installed = game.install, game.launch != nil
         else { return }
+        if game.launches.count > 1, let ask {
+            let choices = game.launches.map { entry in
+                PromptChoice(title: launchChoiceTitle(entry, game: game.name), role: .normal) { [weak self] in
+                    var chosen = game
+                    chosen.launch = entry
+                    chosen.launches = []
+                    self?.play(chosen)
+                }
+            }
+            ask(Prompt(title: "Play \(game.name)", message: "This game can start in more than one way.",
+                       choices: choices + [PromptChoice(title: "Cancel", role: .cancel) {}]))
+            return
+        }
         notice = nil
         guard steamForGames else {
             start(game)

@@ -4,6 +4,7 @@ struct StoreLibraryLaunch: Equatable, Sendable {
     let executable: String
     let arguments: String
     let workingDir: String
+    var description = ""
 }
 
 struct StoreLibraryGame: Equatable, Sendable {
@@ -20,6 +21,8 @@ struct StoreLibraryGame: Equatable, Sendable {
     let reviewPercent: Int
     let metacritic: Int
     let controllerSupport: String
+    // Every entry Play offers, the plain one first.
+    var launches: [StoreLibraryLaunch] = []
 }
 
 struct StoreDownload: Equatable, Sendable {
@@ -32,6 +35,8 @@ struct LaunchEntry: Equatable {
     let executable: String
     let arguments: [String]
     let workingDir: String?
+    // Steam's label for the entry; empty for the plain Play one.
+    var description = ""
 }
 
 struct GameArt: Equatable {
@@ -82,8 +87,10 @@ struct Game: Identifiable, Equatable {
     var playtimeMinutes: Int
     var install: InstallState
     // nil when the game has no Linux build: it needs Windows support.
-    let launch: LaunchEntry?
+    var launch: LaunchEntry?
     var details = GameDetails()
+    // Every entry Play offers, the plain one first; Play asks which one when there are several.
+    var launches: [LaunchEntry] = []
 
     var canRunHere: Bool { launch != nil }
 
@@ -167,6 +174,7 @@ enum SteamLibrary {
             guard let common = info["common"], common["type"]?.string?.lowercased() == "game" else { continue }
             let owners = inPackages[appid] ?? []
             let lastPlayed = played[appid]?.lastPlayed
+            let launches = launchEntries(info.at("config", "launch"))
             guard !owners.subtracting([0]).isEmpty || (owners.contains(0) && lastPlayed != nil) else { continue }
             games[appid] = Game(id: appid,
                                 name: common["name"]?.string ?? "App \(appid)",
@@ -174,8 +182,9 @@ enum SteamLibrary {
                                 lastPlayed: lastPlayed,
                                 playtimeMinutes: played[appid]?.playtime ?? 0,
                                 install: install(appid: appid, folders: folders, guestRoot: guestRoot),
-                                launch: launchEntry(info.at("config", "launch")),
-                                details: details(info))
+                                launch: launches.first,
+                                details: details(info),
+                                launches: launches)
         }
         return Library(games: games)
     }
@@ -215,10 +224,14 @@ enum SteamLibrary {
             }
             details.download = entry.linuxDownload
             details.disk = entry.linuxDisk
-            let launch = entry.launch.map {
-                LaunchEntry(executable: $0.executable, arguments: splitArguments($0.arguments),
-                            workingDir: $0.workingDir.isEmpty ? nil : $0.workingDir)
+            func launchEntry(_ launch: StoreLibraryLaunch) -> LaunchEntry {
+                var entry = LaunchEntry(executable: launch.executable, arguments: splitArguments(launch.arguments),
+                                        workingDir: launch.workingDir.isEmpty ? nil : launch.workingDir)
+                entry.description = launch.description
+                return entry
             }
+            let launch = entry.launch.map(launchEntry)
+            let launches = entry.launches.map(launchEntry)
             let folder = cache.appendingPathComponent(String(entry.appId))
             func cached(_ names: [String]) -> URL? {
                 names.lazy.map { folder.appendingPathComponent($0) }
@@ -231,7 +244,7 @@ enum SteamLibrary {
             games[entry.appId] = Game(id: entry.appId, name: entry.name, art: art, lastPlayed: nil,
                                       playtimeMinutes: 0,
                                       install: install(appid: entry.appId, folders: folders, guestRoot: guestRoot),
-                                      launch: launch, details: details)
+                                      launch: launch, details: details, launches: launches)
         }
         return Library(games: games)
     }
@@ -367,13 +380,12 @@ enum SteamLibrary {
         return .notInstalled
     }
 
-    // The Linux entry Steam's Play would start: a default one first, then "none", then the first alternative
-    // (optionN). Servers, editors, VR, safe mode, benchmarks and the like are never Play.
-    private static func launchEntry(_ launch: VDF?) -> LaunchEntry? {
-        guard let entries = launch?.object else { return nil }
-        var best: (rank: Int, entry: LaunchEntry)?
-        for key in entries.keys.sorted(by: { (Int($0) ?? Int.max) < (Int($1) ?? Int.max) }) {
-            guard let entry = entries[key] else { continue }
+    // The Linux entries Steam's Play offers for the public branch, default ones first, in Steam's order. Servers,
+    // editors, VR, safe mode, benchmarks and the like are never Play; an entry tied to other branches is left out.
+    static func launchEntries(_ launch: VDF?) -> [LaunchEntry] {
+        guard let entries = launch?.object else { return [] }
+        var ranked: [(rank: Int, key: Int, entry: LaunchEntry)] = []
+        for (key, entry) in entries {
             let type = entry["type"]?.string?.lowercased() ?? ""
             let rank: Int
             switch type {
@@ -382,7 +394,6 @@ enum SteamLibrary {
             case _ where type.hasPrefix("option"): rank = 2
             default: continue
             }
-            guard best.map({ rank < $0.rank }) ?? true else { continue }
             let executable = (entry["executable"]?.string ?? "").replacingOccurrences(of: "\\", with: "/")
             guard !executable.isEmpty else { continue }
             let systems = (entry.at("config", "oslist")?.string ?? "").lowercased()
@@ -390,12 +401,18 @@ enum SteamLibrary {
             let lowered = executable.lowercased()
             let linux = systems.contains("linux") || (systems.isEmpty && !lowered.hasSuffix(".exe") && !lowered.hasSuffix(".bat"))
             guard linux else { continue }
+            let branches = (entry.at("config", "betakey")?.string ?? "").split(separator: " ")
+            guard branches.isEmpty || branches.contains("public") else { continue }
             let directory = (entry["workingdir"]?.string ?? "").replacingOccurrences(of: "\\", with: "/")
-            best = (rank, LaunchEntry(executable: executable, arguments: splitArguments(entry["arguments"]?.string ?? ""),
-                                      workingDir: directory.isEmpty ? nil : directory))
-            if rank == 0 { break }
+            var candidate = LaunchEntry(executable: executable,
+                                        arguments: splitArguments(entry["arguments"]?.string ?? ""),
+                                        workingDir: directory.isEmpty ? nil : directory)
+            candidate.description = entry["description"]?.string ?? ""
+            guard !ranked.contains(where: { $0.entry.executable == executable && $0.entry.arguments == candidate.arguments })
+            else { continue }
+            ranked.append((rank, Int(key) ?? Int.max, candidate))
         }
-        return best?.entry
+        return ranked.sorted { ($0.rank, $0.key) < ($1.rank, $1.key) }.map(\.entry)
     }
 
     static let languageNames: [String: String] = [
