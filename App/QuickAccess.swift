@@ -164,7 +164,8 @@ final class EngineSettings: ObservableObject {
     private var fullScreen: SettingItem {
         let session = self.session
         return SettingItem(id: "fullscreen", symbol: "aspectratio", title: "Full screen",
-                           note: "The whole display, rounded corners included. Off, the game is narrower, clear of the corners",
+                           note: session.gameOnScreen ? "The whole display, rounded corners included. From the next game started"
+                               : "The whole display, rounded corners included. Off, the game is narrower, clear of the corners",
                            value: .toggle(session.fullScreen) { session.fullScreen = $0 })
     }
 

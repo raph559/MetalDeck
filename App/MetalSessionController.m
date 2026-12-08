@@ -67,6 +67,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     BOOL _running;
     BOOL _stopping;
     BOOL _gameOnScreen;
+    BOOL _wholeDisplayShown;
     void (^_shown)(void);
     unsigned _showRequest;
     CFTimeInterval _showAsked;
@@ -179,7 +180,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [_screen.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
         [_screen.bottomAnchor constraintEqualToAnchor:all.bottomAnchor],
     ];
-    [NSLayoutConstraint activateConstraints:self.fullScreen ? _wholeDisplay : _betweenSides];
+    _wholeDisplayShown = self.fullScreen;
+    [NSLayoutConstraint activateConstraints:_wholeDisplayShown ? _wholeDisplay : _betweenSides];
     [NSLayoutConstraint activateConstraints:@[
         [_hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [_hud.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
@@ -240,17 +242,15 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 // A game that draws from the GPU leaves its last image in the screen's layer; the next game may not draw for a while.
 - (void)prepareGameScreen {
     [_screen clear];
-    if (PinguinFrameGeneration()) {
-        [self setUpFrameGeneration];
-        [self updateMenu];
-    } else {
-        [self endGameScreen];
-    }
+    if (PinguinFrameGeneration()) [self setUpFrameGeneration];
+    else [self endGameScreen];
     _gameOnScreen = YES;
+    [self updateMenu];
 }
 
 - (void)endGameScreen {
     _gameOnScreen = NO;
+    [self showFullScreen];
     if (_screen.generating) [_screen generateFrames:NO screenRate:PinguinShownRate() cycle:NO];
     self.loadingText = nil;
     [self updateMenu];
@@ -498,6 +498,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 
 - (void)endScreen {
     _gameOnScreen = NO;
+    [self showFullScreen];
     [_stall invalidate];
     _stall = nil;
     [_screen generateFrames:NO screenRate:0 cycle:NO];
@@ -523,15 +524,23 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 - (void)setFullScreen:(BOOL)fullScreen {
     if (fullScreen == self.fullScreen) return;
     [NSUserDefaults.standardUserDefaults setBool:fullScreen forKey:FullScreenKey];
-    if (self.isViewLoaded) {
-        [NSLayoutConstraint deactivateConstraints:fullScreen ? _betweenSides : _wholeDisplay];
-        [NSLayoutConstraint activateConstraints:fullScreen ? _wholeDisplay : _betweenSides];
+    void (^log)(NSString *) = _screen.log;
+    if (log) log([NSString stringWithFormat:@"MetalDeck: full screen %@%@", fullScreen ? @"on" : @"off",
+                                            _gameOnScreen ? @", from the next game started" : @""]);
+    if (!_gameOnScreen) [self showFullScreen];
+    [self updateMenu];
+}
+
+// Games take their size from the X screen when they start and keep it: one resized under them draws cut or shifted.
+- (void)showFullScreen {
+    BOOL whole = self.fullScreen;
+    if (self.isViewLoaded && whole != _wholeDisplayShown) {
+        _wholeDisplayShown = whole;
+        [NSLayoutConstraint deactivateConstraints:whole ? _betweenSides : _wholeDisplay];
+        [NSLayoutConstraint activateConstraints:whole ? _wholeDisplay : _betweenSides];
         [UIView animateWithDuration:0.25 animations:^{ [self.view layoutIfNeeded]; }];
     }
-    void (^log)(NSString *) = _screen.log;
-    if (log) log(fullScreen ? @"MetalDeck: full screen on" : @"MetalDeck: full screen off");
     [self fitXScreen];
-    [self updateMenu];
 }
 
 - (NSInteger)upscaler {
@@ -734,7 +743,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
                                      identifier:nil handler:^(UIAction *action) {
         [weak setFullScreen:!weak.fullScreen];
     }];
-    whole.subtitle = @"The whole display, rounded corners included";
+    whole.subtitle = _gameOnScreen ? @"The whole display, rounded corners included. From the next game started"
+                                   : @"The whole display, rounded corners included";
     whole.state = self.fullScreen ? UIMenuElementStateOn : UIMenuElementStateOff;
 
     UIAction *dump = [UIAction actionWithTitle:@"Log guest state" image:[UIImage systemImageNamed:@"doc.text.magnifyingglass"]
