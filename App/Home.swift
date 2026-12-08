@@ -24,6 +24,7 @@ public final class MDHome: NSObject {
             if let state { state.reload(then: done) } else { done() }
         }
         service.onRemoteLibrary = { [weak state] games in state?.applyRemote(games) }
+        service.ask = { [weak state] prompt in state?.ask(prompt) }
         // Steam writes the playtime a little after the game ends.
         service.onGameEnded = { [weak state] appid in
             state?.gameEnded(appid)
@@ -68,8 +69,27 @@ final class HomeModel: ObservableObject {
 
     func append(_ line: String?) {
         guard let line else { return }
-        lines.append(line.replacingOccurrences(of: "PINGUIN ", with: ""))
+        let shown = line.replacingOccurrences(of: "PINGUIN ", with: "")
+        lines.append(shown)
         if lines.count > 5000 { lines.removeFirst(lines.count - 4000) }
+        keep(shown)
+    }
+
+    // MetalDeck's own lines in MetalDeck.log beside the engine's logs; the launch before stays as MetalDeck.previous.log.
+    private var logFile: FileHandle?
+
+    private func keep(_ line: String) {
+        if logFile == nil {
+            let current = support.appendingPathComponent("MetalDeck.log")
+            let previous = support.appendingPathComponent("MetalDeck.previous.log")
+            try? FileManager.default.removeItem(at: previous)
+            try? FileManager.default.moveItem(at: current, to: previous)
+            guard FileManager.default.createFile(atPath: current.path, contents: nil) else { return }
+            logFile = FileHandle(forWritingAtPath: current.path)
+        }
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current,
+                                                formatOptions: [.withTime, .withColonSeparatorInTime])
+        try? logFile?.write(contentsOf: Data("\(stamp) \(line)\n".utf8))
     }
 
     // The engine's log files in Application Support/Pinguin, newest first.

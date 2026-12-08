@@ -172,7 +172,7 @@ final class InputRouter: HomeActions {
                      modalOpen: state.modalOpen, powerOpen: state.powerOpen, quickOpen: state.quickOpen,
                      menuOpen: state.menuOpen, pageOpen: state.page != nil, section: state.section,
                      keyboardOpen: state.keyboardOpen, signInShown: state.showsSignIn(service),
-                     quitting: state.quitting)
+                     quitting: state.quitting, promptOpen: state.prompt != nil)
     }
 
     private var menuItems: [SideMenuItem] { sideMenuItems(inGame: inGame) }
@@ -211,6 +211,8 @@ final class InputRouter: HomeActions {
             let next = movePowerFocus(state.powerFocus, by: step, in: power)
             if next != powerFocus(state.powerFocus, in: power) { Haptics.light() }
             state.powerFocus = next
+        case .prompt:
+            if let prompt = state.prompt { moveFocus(&state.promptFocus, by: step, count: prompt.choices.count) }
         case .quick:
             let items = quickItems
             if vertical {
@@ -266,6 +268,18 @@ final class InputRouter: HomeActions {
             state.endBoot()
         case .modal:
             if button == .b { state.cover = nil }
+        case .prompt:
+            switch button {
+            case .a:
+                Haptics.light()
+                state.answer(state.promptFocus)
+            case .b:
+                if state.prompt?.cancel != nil {
+                    Haptics.light()
+                    state.answer(nil)
+                }
+            default: break
+            }
         case .power:
             switch button {
             case .a: choose(powerFocus(state.powerFocus, in: power))

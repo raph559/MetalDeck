@@ -12,6 +12,10 @@ use crate::steam::pb::ccontentserverdirectory::{
 };
 use crate::steam::pb::cmsg_client_get_depot_decryption_key::CMsgClientGetDepotDecryptionKey;
 use crate::steam::pb::cmsg_client_license_list::{CMsgClientLicenseList, License};
+use crate::steam::pb::cmsg_client_playing::{
+    CMsgClientAccountInfo, CMsgClientGamesPlayed, CMsgClientKickPlayingSession,
+    CMsgClientPlayingSessionState,
+};
 use crate::steam::pb::cmsg_client_pics::{
     CMsgClientPICSAccessTokenRequest, CMsgClientPICSProductInfoRequest, PicsAppInfoReq,
     PicsPackageInfoReq,
@@ -24,7 +28,7 @@ use crate::steam::pb::cmsg_clientserver_login::{
 use crate::steam::proto_envelope::encode_proto_envelope;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use std::io::Read;
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Mutex;
 
 /// Sent as `machine_id` in the logon.
@@ -86,6 +90,10 @@ pub struct CMClientCore {
     last_logon_eresult: AtomicI32,
     license_list: Mutex<Option<Vec<License>>>,
     outbound_wires: Mutex<Vec<Vec<u8>>>,
+    account_info: Mutex<CMsgClientAccountInfo>,
+    playing_session: Mutex<CMsgClientPlayingSessionState>,
+    /// Steam's clock minus this device's, from the logon response.
+    server_time_offset: AtomicI64,
 }
 
 impl Default for CMClientCore {
@@ -98,6 +106,9 @@ impl Default for CMClientCore {
             last_logon_eresult: AtomicI32::new(0),
             license_list: Mutex::new(None),
             outbound_wires: Mutex::new(Vec::new()),
+            account_info: Mutex::new(CMsgClientAccountInfo::default()),
+            playing_session: Mutex::new(CMsgClientPlayingSessionState::default()),
+            server_time_offset: AtomicI64::new(0),
         }
     }
 }
@@ -148,6 +159,44 @@ impl CMClientCore {
     }
 
     /// The license list Steam pushed after logon; `None` until it arrived.
+    /// The persona name and country Steam sent after logon (empty until then).
+    pub fn account_info(&self) -> CMsgClientAccountInfo {
+        self.account_info.lock().expect("account info poisoned").clone()
+    }
+
+    /// Whether another session of the account plays a game, and which.
+    pub fn playing_session(&self) -> CMsgClientPlayingSessionState {
+        *self.playing_session.lock().expect("playing session poisoned")
+    }
+
+    /// Steam's time now, in Unix seconds.
+    pub fn server_time(&self) -> u64 {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        (now + self.server_time_offset.load(Ordering::Relaxed)).max(0) as u64
+    }
+
+    /// Tells Steam which game the account plays here; `None` for none.
+    pub fn build_games_played(&self, app_id: Option<u32>) -> Option<OutboundProtoMessage> {
+        let body = CMsgClientGamesPlayed {
+            game_ids: app_id.map(u64::from).into_iter().collect(),
+            client_os_type: LOGON_CLIENT_OS_TYPE,
+        }
+        .serialize();
+        self.build_outbound_proto_message(EMsg::CLIENT_GAMES_PLAYED_WITH_DATA_BLOB, body, 0)
+    }
+
+    /// Stops the game another session of the account plays, so this one can play.
+    pub fn build_kick_playing_session(&self) -> Option<OutboundProtoMessage> {
+        let body = CMsgClientKickPlayingSession {
+            only_stop_game: true,
+        }
+        .serialize();
+        self.build_outbound_proto_message(EMsg::CLIENT_KICK_PLAYING_SESSION, body, 0)
+    }
+
     pub fn license_list(&self) -> Option<Vec<License>> {
         self.license_list
             .lock()
@@ -532,6 +581,14 @@ impl CMClientCore {
                     self.session_id
                         .store(header.client_sessionid, Ordering::Relaxed);
                     self.cell_id.store(resp.cell_id, Ordering::Relaxed);
+                    if resp.rtime32_server_time != 0 {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs() as i64)
+                            .unwrap_or(0);
+                        self.server_time_offset
+                            .store(i64::from(resp.rtime32_server_time) - now, Ordering::Relaxed);
+                    }
                     InboundAction::LogonOk
                 } else {
                     InboundAction::LoggedOff
@@ -566,6 +623,20 @@ impl CMClientCore {
                 }
                 *self.license_list.lock().expect("license list poisoned") = Some(msg.licenses);
                 InboundAction::LicenseList(count)
+            }
+            EMsg::CLIENT_ACCOUNT_INFO => {
+                let Some(info) = CMsgClientAccountInfo::deserialize(body) else {
+                    return InboundAction::ParseFailed("ClientAccountInfo");
+                };
+                *self.account_info.lock().expect("account info poisoned") = info;
+                InboundAction::ClientMessage
+            }
+            EMsg::CLIENT_PLAYING_SESSION_STATE => {
+                let Some(state) = CMsgClientPlayingSessionState::deserialize(body) else {
+                    return InboundAction::ParseFailed("ClientPlayingSessionState");
+                };
+                *self.playing_session.lock().expect("playing session poisoned") = state;
+                InboundAction::ClientMessage
             }
             _ => InboundAction::ClientMessage,
         }
@@ -860,6 +931,59 @@ mod tests {
         let offline = CMClientCore::default();
         assert!(offline.build_get_depot_decryption_key(1, 2, 3).is_none());
         assert!(offline.build_get_cdn_servers_call(0, 1).is_none());
+    }
+
+    #[test]
+    fn account_info_playing_state_and_games_played() {
+        let core = logged_on_core();
+        let mut info = Vec::new();
+        let mut w = crate::steam::proto_wire::Writer::new(&mut info);
+        w.string_field(1, "Ada");
+        w.string_field(2, "FR");
+        let header = CMsgProtoBufHeader::default();
+        assert_eq!(
+            core.route_inbound(EMsg::CLIENT_ACCOUNT_INFO, &header, &info),
+            InboundAction::ClientMessage
+        );
+        assert_eq!(core.account_info().persona_name, "Ada");
+        assert_eq!(core.account_info().ip_country, "FR");
+
+        assert!(!core.playing_session().playing_blocked);
+        let mut state = Vec::new();
+        let mut w = crate::steam::proto_wire::Writer::new(&mut state);
+        w.bool_field(2, true);
+        w.uint32_field(3, 570);
+        core.route_inbound(EMsg::CLIENT_PLAYING_SESSION_STATE, &header, &state);
+        assert!(core.playing_session().playing_blocked);
+        assert_eq!(core.playing_session().playing_app, 570);
+
+        let played = core.build_games_played(Some(1118200)).unwrap();
+        assert_eq!(played.emsg, EMsg::CLIENT_GAMES_PLAYED_WITH_DATA_BLOB);
+        assert_eq!(&played.body[..3], &[0x0a, 0x09, 0x11]);
+        let none = core.build_games_played(None).unwrap();
+        assert_eq!(none.body, vec![0x10, 16]);
+        assert_eq!(
+            core.build_kick_playing_session().unwrap().emsg,
+            EMsg::CLIENT_KICK_PLAYING_SESSION
+        );
+        assert!(CMClientCore::default().build_games_played(Some(1)).is_none());
+    }
+
+    #[test]
+    fn logon_response_sets_the_server_clock() {
+        let core = CMClientCore::default();
+        let mut body = Vec::new();
+        let mut w = crate::steam::proto_wire::Writer::new(&mut body);
+        w.int32_field(1, 1);
+        let ahead = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs() as u32
+            + 3600;
+        w.fixed32_field(5, ahead);
+        core.route_inbound(EMsg::CLIENT_LOGON_RESPONSE, &CMsgProtoBufHeader::default(), &body);
+        let drift = core.server_time() as i64 - i64::from(ahead);
+        assert!(drift.abs() <= 2, "{drift}");
     }
 
     fn logged_on_core() -> CMClientCore {

@@ -212,10 +212,11 @@ struct InputContext {
     var keyboardOpen = false
     var signInShown = false
     var quitting = false
+    var promptOpen = false
 }
 
 enum InputTarget: Equatable {
-    case guest, ignore, boot, modal, power, quick, menu, page, keyboard, library, downloads, settings, signIn, home
+    case guest, ignore, boot, modal, prompt, power, quick, menu, page, keyboard, library, downloads, settings, signIn, home
 }
 
 // Where the controller's moves and presses go. Over a game, the menus drawn over it, and nothing while they fade out;
@@ -229,6 +230,7 @@ func inputTarget(_ context: InputContext) -> InputTarget {
         return context.menuOpen ? .menu : .ignore
     }
     if context.bootShown { return .boot }
+    if context.promptOpen { return .prompt }
     if context.modalOpen { return .modal }
     if context.powerOpen { return .power }
     if context.quickOpen { return .quick }
@@ -647,4 +649,56 @@ struct ReloadQueue {
         reading = waiting
         waiting = []
     }
+}
+
+// A question over the home with a few answers, for the controller as for touch.
+struct PromptChoice {
+    enum Role { case normal, cancel }
+    let title: String
+    let role: Role
+    let run: () -> Void
+}
+
+struct Prompt: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
+    let choices: [PromptChoice]
+    // The answer the controller starts on.
+    var focus = 0
+
+    // B and a tap outside: the cancel answer, if the question has one.
+    var cancel: Int? { choices.firstIndex { $0.role == .cancel } }
+}
+
+// Steam's name for the phone's language (as games read it from Steam), from a preferred language like "pt-BR" or
+// "zh-Hant-TW".
+func steamLanguage(preferred: String) -> String {
+    let parts = preferred.split(separator: "-").map(String.init)
+    let code = parts.first?.lowercased() ?? ""
+    let rest = Set(parts.dropFirst().map { $0.uppercased() })
+    switch code {
+    case "es": return rest.isEmpty || rest.contains("ES") ? "spanish" : "latam"
+    case "pt": return rest.contains("BR") ? "brazilian" : "portuguese"
+    case "zh": return rest.contains("HANT") || !rest.isDisjoint(with: ["TW", "HK", "MO"]) ? "tchinese" : "schinese"
+    case "nb", "nn", "no": return "norwegian"
+    default:
+        let names = ["en": "english", "fr": "french", "de": "german", "it": "italian", "ru": "russian",
+                     "pl": "polish", "ja": "japanese", "ko": "koreana", "tr": "turkish", "uk": "ukrainian",
+                     "nl": "dutch", "cs": "czech", "hu": "hungarian", "sv": "swedish", "da": "danish",
+                     "fi": "finnish", "el": "greek", "ro": "romanian", "bg": "bulgarian", "th": "thai",
+                     "vi": "vietnamese", "ar": "arabic", "id": "indonesian"]
+        return names[code] ?? "english"
+    }
+}
+
+enum SteamLaunchStep: Equatable {
+    case play, notOwned, askTakeOver
+}
+
+// With Steam for games on: a game the account doesn't own doesn't start, and one already playing on another device of
+// the account is asked about first.
+func steamLaunchStep(owned: Bool, playingBlocked: Bool) -> SteamLaunchStep {
+    if !owned { return .notOwned }
+    return playingBlocked ? .askTakeOver : .play
 }

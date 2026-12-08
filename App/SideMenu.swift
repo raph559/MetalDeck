@@ -245,6 +245,47 @@ struct PowerPanel: View {
     }
 }
 
+// A question over the home, answered with the controller or by touch.
+struct PromptPanel: View {
+    let prompt: Prompt
+    @ObservedObject var state: HomeState
+    @ObservedObject var pad: PadInput
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(prompt.title)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(Palette.primary)
+                .padding(.horizontal, 14)
+            Text(prompt.message)
+                .font(.system(size: 14))
+                .foregroundStyle(Palette.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
+            ForEach(prompt.choices.indices, id: \.self) { index in
+                let choice = prompt.choices[index]
+                MenuRow(title: choice.title, symbol: choice.role == .cancel ? "xmark" : "checkmark",
+                        focused: pad.connected && state.promptFocus == index,
+                        tint: choice.role == .cancel ? Palette.secondary : Palette.accent) {
+                    Haptics.light()
+                    state.answer(index)
+                }
+            }
+            HintBar(pad: pad, hints: prompt.cancel == nil ? [(.a, "Select")] : [(.a, "Select"), (.b, "Cancel")])
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.top, 10)
+        }
+        .padding(16)
+        .frame(width: 440)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.08))
+        }
+        .shadow(color: .black.opacity(0.5), radius: 30, y: 10)
+    }
+}
+
 // The side menu, quick access and Power over what is under them: the home, dimmed, or the game, blurred.
 struct MenusOver: View {
     @ObservedObject var state: HomeState

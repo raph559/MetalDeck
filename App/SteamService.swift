@@ -24,6 +24,8 @@ final class SteamService: ObservableObject {
     @Published private(set) var completed: [UInt32] = []
     @Published private(set) var uninstalling: Set<UInt32> = []
     @Published var notice: Notice?
+    // Games started from MetalDeck find Steam signed in as the player: off until the player turns it on.
+    @Published private(set) var steamForGames = UserDefaults.standard.bool(forKey: SteamService.steamForGamesKey)
 
     weak var root: RootController?
     var log: ((String) -> Void)?
@@ -33,6 +35,13 @@ final class SteamService: ObservableObject {
     // Re-reads the library, then calls back once the home shows what is on disk.
     var onLibraryChanged: ((@escaping () -> Void) -> Void)?
     var onRemoteLibrary: (([StoreLibraryGame]) -> Void)?
+    // Puts a question over the home.
+    var ask: ((Prompt) -> Void)?
+
+    static let steamForGamesKey = "steamForGames"
+    // Where the session finds steamclient.so in the guest, and where games reach MetalDeck's Steam service.
+    private static let steamClientGuestDirectory = "/opt/metaldeck/steam/linux64"
+    private static let steamServiceGuestPath = "/tmp/metaldeck-steam.sock"
 
     private let engine = MetalSessionController.engine
     private let session = MetalSessionController.shared
@@ -46,6 +55,11 @@ final class SteamService: ObservableObject {
     private var stopAsked = false
     private var sessionAttached = false
     private var meters: [UInt32: DownloadMeter] = [:]
+    private var steamServing = false
+    // The game the Steam service was prepared for, until it ends.
+    private var steamGame: UInt32?
+    // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
+    private var steamPlaying: Task<Void, Never>?
 
     private var guestRoot: URL { engine.supportDirectory().appendingPathComponent("NativeRoot") }
     private var steamRootURL: URL { guestRoot.appendingPathComponent("home/deck/.local/share/Steam") }
@@ -148,6 +162,7 @@ final class SteamService: ObservableObject {
         session.prepareSteamSession()
         engine.steamGeometry = session.steamGeometry(for: window)
         engineState = .starting
+        configureSteamService()
         let current = run
         engine.startSteamGameSession(line: { [weak self] line in self?.log?(line ?? "") },
                                      attach: { [weak self] fd in
@@ -183,10 +198,66 @@ final class SteamService: ObservableObject {
     }
 
     func play(_ game: Game) {
-        guard canPlay, !uninstalling.contains(game.id), case .installed(let directory, _) = game.install,
-              let launch = game.launch else { return }
-        willPlay?()
+        guard canPlay, !uninstalling.contains(game.id), case .installed = game.install, game.launch != nil
+        else { return }
         notice = nil
+        guard steamForGames else {
+            start(game)
+            return
+        }
+        launching = game.id
+        // A new build's root unpack, after the session started, can take the copy the session start made.
+        _ = stageSteamClient()
+        let (steamRoot, registry) = (steamRootPath, registryVdfPath)
+        let language = steamLanguage(preferred: Locale.preferredLanguages.first ?? "en")
+        Task { [weak self] in
+            let prepared = await StoreBridge.steamPrepare(appId: game.id, steamRoot: steamRoot, registryVdf: registry,
+                                                          libraryGuest: "/home/deck/.local/share/Steam",
+                                                          language: language)
+            guard let self, self.launching == game.id else { return }
+            self.launching = nil
+            if self.stopAsked {
+                Task { await StoreBridge.steamEnd() }
+                return
+            }
+            switch prepared {
+            case .failure(let error):
+                self.log?("MetalDeck: Steam for games has no account for \(game.name) (\(error.localizedDescription))")
+                self.start(game)
+            case .success(let state):
+                switch steamLaunchStep(owned: state.owned, playingBlocked: state.playingBlocked) {
+                case .notOwned:
+                    Task { await StoreBridge.steamEnd() }
+                    self.notice = .problem("\(game.name) isn't owned by this Steam account.")
+                case .askTakeOver:
+                    self.ask?(Prompt(title: "Steam",
+                                     message: "Another device is already playing on your Steam account.",
+                                     choices: [PromptChoice(title: "Play here", role: .normal) { [weak self] in
+                                                   self?.startWithSteam(game, takeOver: true)
+                                               },
+                                               PromptChoice(title: "Cancel", role: .cancel) {
+                                                   Task { await StoreBridge.steamEnd() }
+                                               }]))
+                case .play:
+                    self.startWithSteam(game, takeOver: false)
+                }
+            }
+        }
+    }
+
+    private func startWithSteam(_ game: Game, takeOver: Bool) {
+        guard canPlay else {
+            Task { await StoreBridge.steamEnd() }
+            return
+        }
+        steamGame = game.id
+        steamPlaying = Task { await StoreBridge.steamSetPlaying(appId: game.id, takeOver: takeOver) }
+        start(game)
+    }
+
+    private func start(_ game: Game) {
+        guard canPlay, case .installed(let directory, _) = game.install, let launch = game.launch else { return }
+        willPlay?()
         launching = game.id
         let started = Date()
         session.prepareGameScreen()
@@ -198,6 +269,7 @@ final class SteamService: ObservableObject {
         guard accepted else {
             launching = nil
             session.endGameScreen()
+            endSteamGame()
             notice = .problem("\(game.name) didn't start. The log has the details.")
             return
         }
@@ -217,6 +289,7 @@ final class SteamService: ObservableObject {
     private func gameExited(_ game: Game, status: Int32, started: Date) {
         launching = nil
         playing = nil
+        endSteamGame()
         session.endGameScreen()
         if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         let seconds = Date().timeIntervalSince(started)
@@ -346,6 +419,76 @@ final class SteamService: ObservableObject {
         }
         if engine.steamGameRunning, engine.stopSteamGame(done: { _ in stopEngine() }) { return }
         stopEngine()
+    }
+
+    // Turning it on or off restarts the game session, which takes the Steam client folder when it starts.
+    func setSteamForGames(_ on: Bool) {
+        guard on != steamForGames else { return }
+        steamForGames = on
+        UserDefaults.standard.set(on, forKey: Self.steamForGamesKey)
+        log?("MetalDeck: Steam for games \(on ? "on" : "off")")
+        if playing == nil && launching == nil && window != nil { restartEngine() }
+    }
+
+    private func endSteamGame() {
+        guard steamGame != nil else { return }
+        steamGame = nil
+        let playing = steamPlaying
+        steamPlaying = nil
+        Task {
+            await playing?.value
+            await StoreBridge.steamEnd()
+        }
+    }
+
+    private func configureSteamService() {
+        if steamForGames && stageSteamClient() {
+            engine.steamClientDirectory = Self.steamClientGuestDirectory
+            if !steamServing {
+                steamServing = engine.listenGuestUnixPath(Self.steamServiceGuestPath, accept: Self.steamAcceptor())
+                log?(steamServing ? "MetalDeck: Steam for games on: steamclient.so in \(Self.steamClientGuestDirectory), "
+                                    + "service at \(Self.steamServiceGuestPath)"
+                                  : "MetalDeck: the Steam service could not listen in the guest")
+            }
+        } else {
+            engine.steamClientDirectory = nil
+            if steamServing {
+                engine.stopGuestUnixPath(Self.steamServiceGuestPath)
+                steamServing = false
+            }
+        }
+    }
+
+    // Runs on the connecting guest's thread.
+    private nonisolated static func steamAcceptor() -> (Int32) -> Void {
+        { fd in
+            if !StoreBridge.steamServe(fd: fd) { close(fd) }
+        }
+    }
+
+    // The bundle's steamclient.so in the guest root, rewritten only when it changed.
+    private func stageSteamClient() -> Bool {
+        guard let source = Bundle.main.url(forResource: "steamclient", withExtension: "so"),
+              let bytes = try? Data(contentsOf: source) else {
+            log?("MetalDeck: steamclient.so is missing from the app")
+            return false
+        }
+        let folder = guestRoot.appendingPathComponent(String(Self.steamClientGuestDirectory.dropFirst()))
+        let target = folder.appendingPathComponent("steamclient.so")
+        if (try? Data(contentsOf: target)) == bytes { return true }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let partial = folder.appendingPathComponent("steamclient.so.part")
+            try bytes.write(to: partial)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: partial.path)
+            guard rename(partial.path, target.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            return true
+        } catch {
+            log?("MetalDeck: steamclient.so could not be placed in the guest: \(error.localizedDescription)")
+            return false
+        }
     }
 
     func restartEngine() {

@@ -39,6 +39,15 @@ char *md_stores_uninstall_app(uint32_t app_id,
                               const char *library_host,
                               const char *library_guest);
 
+char *md_stores_steam_prepare(uint32_t app_id,
+                              const char *steam_root,
+                              const char *registry_vdf,
+                              const char *library_guest,
+                              const char *language);
+bool md_stores_steam_serve(int fd);
+bool md_stores_steam_set_playing(uint32_t app_id, bool take_over);
+void md_stores_steam_end(void);
+
 #ifdef __cplusplus
 }
 #endif

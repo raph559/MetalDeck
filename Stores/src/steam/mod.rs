@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod base64;
+pub mod bridge;
 pub mod cdn;
 pub mod cm_client;
 pub mod cm_runtime;
@@ -26,6 +27,7 @@ pub mod job_manager;
 pub mod key_dictionary;
 pub mod kv;
 pub mod library;
+pub mod offline;
 pub mod pb;
 pub mod plan;
 pub mod proto_envelope;

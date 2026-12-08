@@ -2,6 +2,8 @@
 //! installs and uninstalls without `steamwebhelper`.
 
 use crate::steam::auth::{self, PollOutcome};
+use crate::steam::bridge;
+use crate::steam::offline;
 use crate::steam::install::{self, Events, StartRequest};
 use crate::steam::library;
 use crate::steam::plan::TargetOs;
@@ -253,6 +255,7 @@ pub extern "C" fn md_stores_sign_out(
         if let Some(root_str) = c_str_opt(steam_root) {
             let reg = c_str_opt(registry_vdf).map(PathBuf::from);
             let _ = signin::clear_saved_login(Path::new(&root_str), reg.as_deref());
+            offline::clear(Path::new(&root_str));
         }
     }
 }
@@ -373,4 +376,50 @@ pub extern "C" fn md_stores_uninstall_app(
         })),
         Err(err) => to_c_json(json!({"ok": false, "error": err})),
     }
+}
+
+#[no_mangle]
+pub extern "C" fn md_stores_steam_prepare(
+    app_id: u32,
+    steam_root: *const c_char,
+    registry_vdf: *const c_char,
+    library_guest: *const c_char,
+    language: *const c_char,
+) -> *mut c_char {
+    let (Some(steam_root), Some(library_guest)) = (c_str_opt(steam_root), c_str_opt(library_guest)) else {
+        return to_c_json(json!({"ok": false, "error": "missing_paths"}));
+    };
+    let reg = c_str_opt(registry_vdf).map(PathBuf::from);
+    let language = c_str_opt(language).unwrap_or_else(|| "english".to_string());
+    match bridge::prepare(app_id, Path::new(&steam_root), reg.as_deref(), &library_guest, &language) {
+        Ok(prepared) => to_c_json(json!({
+            "ok": true,
+            "owned": prepared.owned,
+            "online": prepared.online,
+            "playingBlocked": prepared.playing_blocked,
+            "playingApp": prepared.playing_app,
+        })),
+        Err(err) => to_c_json(json!({"ok": false, "error": err})),
+    }
+}
+
+/// Takes ownership of `fd`, one connection from a game, and answers it on its own thread.
+#[no_mangle]
+pub extern "C" fn md_stores_steam_serve(fd: i32) -> bool {
+    use std::os::fd::FromRawFd;
+    if fd < 0 {
+        return false;
+    }
+    let stream = unsafe { std::os::unix::net::UnixStream::from_raw_fd(fd) };
+    bridge::spawn_serve(stream)
+}
+
+#[no_mangle]
+pub extern "C" fn md_stores_steam_set_playing(app_id: u32, take_over: bool) -> bool {
+    bridge::set_playing(app_id, take_over)
+}
+
+#[no_mangle]
+pub extern "C" fn md_stores_steam_end() {
+    bridge::end();
 }

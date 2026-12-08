@@ -261,6 +261,22 @@ impl Session {
         self.runtime.core()
     }
 
+    /// Tells Steam this account plays `app_id` (nothing for 0). With `take_over`, first asks Steam
+    /// to stop the game another device of the account plays and waits a moment for it to stop.
+    pub fn set_playing(&self, app_id: u32, take_over: bool) -> bool {
+        let core = self.runtime.core();
+        if take_over && core.playing_session().playing_blocked {
+            if !core.enqueue_proto_message(core.build_kick_playing_session()) {
+                return false;
+            }
+            self.runtime.flush_outbound();
+            wait_until(Duration::from_secs(5), || !core.playing_session().playing_blocked);
+        }
+        let sent = core.enqueue_proto_message(core.build_games_played((app_id != 0).then_some(app_id)));
+        self.runtime.flush_outbound();
+        sent
+    }
+
     fn proto_response<F>(&self, timeout: Duration, build: F) -> Option<(i32, Vec<u8>)>
     where
         F: FnOnce(&CMClientCore, u64) -> Option<OutboundProtoMessage>,

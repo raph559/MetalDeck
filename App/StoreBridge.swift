@@ -35,6 +35,12 @@ enum StoreInstallResult: Equatable, Sendable {
     case failed(String)
 }
 
+struct SteamServicePrepared: Equatable, Sendable {
+    let owned: Bool
+    let online: Bool
+    let playingBlocked: Bool
+}
+
 enum StoreError: LocalizedError, Equatable {
     case noSavedLogin
     case rememberMeOff
@@ -231,6 +237,37 @@ enum StoreBridge {
             let obj = takeJSON(md_stores_uninstall_app(appId, steamRoot, libraryHost, libraryGuest))
             if obj["ok"] as? Bool == true { return .success(()) }
             return .failure(.message(obj["error"] as? String ?? "Uninstall failed"))
+        }.value
+    }
+
+    // What a game may ask Steam about, before it starts; an error when no account or licenses are known.
+    static func steamPrepare(appId: UInt32, steamRoot: String, registryVdf: String, libraryGuest: String,
+                             language: String) async -> Result<SteamServicePrepared, StoreError> {
+        await Task.detached(priority: .userInitiated) {
+            let obj = takeJSON(md_stores_steam_prepare(appId, steamRoot, registryVdf, libraryGuest, language))
+            guard obj["ok"] as? Bool == true else {
+                return .failure(.message(obj["error"] as? String ?? "steam_prepare_failed"))
+            }
+            return .success(SteamServicePrepared(owned: obj["owned"] as? Bool ?? false,
+                                                 online: obj["online"] as? Bool ?? false,
+                                                 playingBlocked: obj["playingBlocked"] as? Bool ?? false))
+        }.value
+    }
+
+    // One connection from a game; the store answers it on its own thread and closes it.
+    static func steamServe(fd: Int32) -> Bool {
+        md_stores_steam_serve(fd)
+    }
+
+    static func steamSetPlaying(appId: UInt32, takeOver: Bool) async {
+        await Task.detached(priority: .userInitiated) {
+            _ = md_stores_steam_set_playing(appId, takeOver)
+        }.value
+    }
+
+    static func steamEnd() async {
+        await Task.detached(priority: .utility) {
+            md_stores_steam_end()
         }.value
     }
 }

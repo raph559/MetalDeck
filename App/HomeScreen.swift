@@ -66,6 +66,9 @@ final class HomeState: ObservableObject {
     // Sign-in, Diagnostics or Logs over the home: the controller leaves the home alone meanwhile.
     @Published var cover: HomeCover?
     var modalOpen: Bool { cover != nil }
+    // A question over everything on the home, and the answer the controller is on.
+    @Published private(set) var prompt: Prompt?
+    @Published var promptFocus = 0
     @Published private(set) var booting = false
     // The startup's fade-out: it still takes every press, so none reaches the home before the home shows.
     private(set) var bootFading = false
@@ -115,6 +118,20 @@ final class HomeState: ObservableObject {
             guard let self else { return }
             self.bootFading = false
             self.actions?.startupEnded()
+        }
+    }
+
+    func ask(_ question: Prompt) {
+        promptFocus = question.focus
+        prompt = question
+    }
+
+    // nil: the cancel answer, or none when the question has no cancel.
+    func answer(_ index: Int?) {
+        guard let question = prompt else { return }
+        prompt = nil
+        if let index = index ?? question.cancel, question.choices.indices.contains(index) {
+            question.choices[index].run()
         }
     }
 
@@ -334,6 +351,7 @@ struct HomeScreen: View {
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.menuOpen)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.quickOpen)
             .animation(.easeOut(duration: 0.2), value: state.powerOpen)
+            .animation(.easeOut(duration: 0.2), value: state.prompt?.id)
             .animation(.easeInOut(duration: 0.3), value: service.notice)
         }
         .preferredColorScheme(.dark)
@@ -433,12 +451,21 @@ struct HomeScreen: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(3)
             }
+            if let prompt = state.prompt {
+                Color.black.opacity(0.45)
+                    .onTapGesture { state.answer(nil) }
+                    .transition(.opacity)
+                    .zIndex(4)
+                PromptPanel(prompt: prompt, state: state, pad: pad)
+                    .transition(.scale(scale: 0.95).combined(with: .opacity))
+                    .zIndex(4.1)
+            }
         }
     }
 
     // The panels carry their own hints; the pad's keyboard covers the bar.
     private var showsHints: Bool {
-        !(state.menuOpen || state.quickOpen || state.powerOpen)
+        !(state.menuOpen || state.quickOpen || state.powerOpen || state.prompt != nil)
             && !(state.keyboardOpen && state.libraryOpen && state.page == nil)
     }
 

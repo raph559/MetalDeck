@@ -21,6 +21,11 @@ func settingsGroups(state: HomeState, service: SteamService) -> [SettingsGroup] 
             SettingItem(id: "account", symbol: "person.crop.circle.fill", title: "Steam account",
                         note: "Sign in, refresh the library or sign out",
                         value: .action(account) { state.cover = .signIn }),
+            SettingItem(id: "steamForGames", symbol: "link", title: "Steam for games",
+                        note: "Let games talk to Steam using your account (no web helper)",
+                        value: .toggle(service.steamForGames) { on in
+                            if on { state.ask(steamForGamesNotice(service)) } else { service.setSteamForGames(false) }
+                        }),
         ]),
         SettingsGroup(title: "Startup", items: [
             SettingItem(id: "startup", symbol: "sparkles", title: "Startup animation",
@@ -38,6 +43,18 @@ func settingsGroups(state: HomeState, service: SteamService) -> [SettingsGroup] 
             SettingItem(id: "version", symbol: "info.circle.fill", title: "MetalDeck", value: .info(appVersion())),
         ]),
     ]
+}
+
+@MainActor
+func steamForGamesNotice(_ service: SteamService) -> Prompt {
+    Prompt(title: "Steam for games",
+           message: "MetalDeck will act as Steam for the games you start, signed in with your real account. This is "
+               + "MetalDeck's own Steam service, not Valve's Steam client, and Valve has not approved it: using it "
+               + "may put your Steam account at risk. It never bypasses DRM or fakes ownership: games only see what "
+               + "your account owns. You can turn it off at any time.",
+           choices: [PromptChoice(title: "Enable", role: .normal) { service.setSteamForGames(true) },
+                     PromptChoice(title: "Cancel", role: .cancel) {}],
+           focus: 1)
 }
 
 struct SettingsScreen: View {

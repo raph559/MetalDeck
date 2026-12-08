@@ -189,6 +189,42 @@ def compile_app(binary):
         print(f"ld64.lld printed its iOS platform notice {len(output)} times and nothing else.", flush=True)
 
 
+STEAMCLIENT = REPO / "SteamClient/src"
+# The oldest glibc the library may need: games ship for old Steam runtimes.
+STEAMCLIENT_GLIBC = (2, 17)
+
+
+def compile_steamclient():
+    """Builds build/steamclient.so, MetalDeck's x86-64 Linux library that games load as Steam's, unless current.
+    Fails on any compiler output, on a library beyond libc, or on a glibc symbol newer than STEAMCLIENT_GLIBC."""
+    output, stamp = BUILD / "steamclient.so", BUILD / "steamclient.cmd"
+    sources = sorted(STEAMCLIENT.glob("*.c"))
+    command = ["gcc", "-std=gnu11", "-O2", "-fPIC", "-shared", "-fvisibility=hidden", "-D_FORTIFY_SOURCE=0",
+               "-Wall", "-Wextra", "-Werror", "-Wl,--no-undefined", "-Wl,-z,relro,-z,now", "-Wl,--hash-style=both",
+               "-Wl,-soname,steamclient.so", "-o", str(output), *map(str, sources), "-lpthread"]
+    key = shlex.join(command)
+    if unchanged(output, stamp, key, [*sources, *STEAMCLIENT.glob("*.h")]):
+        return output
+    BUILD.mkdir(parents=True, exist_ok=True)
+    stamp.unlink(missing_ok=True)
+    result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+    if result.returncode or result.stderr.strip():
+        output.unlink(missing_ok=True)
+        print(result.stderr, file=sys.stderr)
+        raise SystemExit("steamclient.so failed to build or printed warnings.")
+    dynamic = subprocess.run(["readelf", "-dW", str(output)], capture_output=True, text=True, check=True).stdout
+    needed = re.findall(r"\(NEEDED\)\s+Shared library: \[(.+?)\]", dynamic)
+    symbols = subprocess.run(["readelf", "-VW", str(output)], capture_output=True, text=True, check=True).stdout
+    versions = {tuple(int(part) for part in found.split(".")) for found in re.findall(r"GLIBC_([0-9.]+)", symbols)}
+    too_new = sorted(version for version in versions if version > STEAMCLIENT_GLIBC)
+    if set(needed) - {"libc.so.6", "libpthread.so.0"} or too_new:
+        output.unlink(missing_ok=True)
+        raise SystemExit(f"steamclient.so needs {needed} and glibc {too_new}; only libc up to "
+                         f"{'.'.join(map(str, STEAMCLIENT_GLIBC))} is allowed.")
+    stamp.write_text(key)
+    return output
+
+
 def write_info(app, version, build, digest):
     with (REPO / "App/Info.plist").open("rb") as source:
         info = plistlib.load(source)
@@ -209,6 +245,7 @@ def notices(app):
 
 
 def check():
+    compile_steamclient()
     compile_app(BUILD / "MetalDeck")
     print(BUILD / "MetalDeck")
 
@@ -223,6 +260,8 @@ def package(version, build, mesa):
         app = work / "Payload/MetalDeck.app"
         app.mkdir(parents=True)
         compile_app(app / "MetalDeck")
+        # Staged into the guest root by the app before a session starts, so the root archive stays as it is.
+        shutil.copyfile(compile_steamclient(), app / "steamclient.so")
         pinguin.embed_graphics(app)
         pinguin.BUILD.mkdir(parents=True, exist_ok=True)
         pinguin.guest_root(app, mesa)
