@@ -76,6 +76,10 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // as it launches it. After it ends, no frames are made over Steam's own window.
 - (void)prepareGameScreen;
 - (void)endGameScreen;
+// A line over the bottom of the game while it loads; nil hides it.
+@property(nonatomic, copy, nullable) NSString *loadingText;
+// Frames the game presented from the GPU so far.
+@property(nonatomic, readonly) uint64_t gameFrames;
 // Steam's X screen: the whole display at 800 lines, in the display's landscape shape.
 - (NSString *)steamGeometryForWindow:(UIWindow *)window;
 

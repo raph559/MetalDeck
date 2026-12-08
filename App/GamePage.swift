@@ -104,9 +104,10 @@ struct GamePage: View {
             if service.launching == game.id {
                 HStack(spacing: 12) {
                     ProgressView().tint(Palette.primary)
-                    Text("Starting \(game.name)…")
+                    Text(service.loading ?? "Starting \(game.name)…")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Palette.primary)
+                        .lineLimit(2)
                 }
                 .frame(height: 52)
                 .padding(.top, 18)

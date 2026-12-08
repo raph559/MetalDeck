@@ -61,6 +61,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     UIButton *_menuButton;
     UIView *_status;
     UILabel *_statusLabel;
+    UILabel *_loading;
     NSTimer *_stall;
     BOOL _running;
     BOOL _stopping;
@@ -136,7 +137,17 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     statusStack.translatesAutoresizingMaskIntoConstraints = NO;
     [_status addSubview:statusStack];
 
-    for (UIView *view in @[_screen, _hud, _status, _menuButton]) {
+    _loading = [UILabel new];
+    _loading.textColor = [UIColor colorWithWhite:1 alpha:0.85];
+    _loading.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    _loading.textAlignment = NSTextAlignmentCenter;
+    _loading.numberOfLines = 2;
+    _loading.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+    _loading.layer.cornerRadius = 12;
+    _loading.layer.masksToBounds = YES;
+    _loading.hidden = YES;
+
+    for (UIView *view in @[_screen, _hud, _loading, _status, _menuButton]) {
         view.translatesAutoresizingMaskIntoConstraints = NO;
         [self.view addSubview:view];
     }
@@ -166,6 +177,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [statusStack.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor constant:24],
         [statusStack.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor constant:-24],
         [_statusLabel.widthAnchor constraintLessThanOrEqualToConstant:520],
+        [_loading.centerXAnchor constraintEqualToAnchor:all.centerXAnchor],
+        [_loading.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16],
+        [_loading.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor multiplier:0.9],
+        [_loading.heightAnchor constraintGreaterThanOrEqualToConstant:36],
     ]];
     _status.hidden = YES;
     [self updateMenu];
@@ -213,7 +228,18 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 
 - (void)endGameScreen {
     if (_screen.generating) [_screen generateFrames:NO screenRate:PinguinShownRate() cycle:NO];
+    self.loadingText = nil;
     [self updateMenu];
+}
+
+- (void)setLoadingText:(NSString *)loadingText {
+    _loadingText = [loadingText copy];
+    _loading.text = _loadingText ? [NSString stringWithFormat:@"   %@   ", _loadingText] : nil;
+    _loading.hidden = _loadingText == nil;
+}
+
+- (uint64_t)gameFrames {
+    return _screen.gpuFrames;
 }
 
 - (void)steamSessionEnded {

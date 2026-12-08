@@ -18,6 +18,8 @@ final class SteamService: ObservableObject {
     @Published private(set) var engineState = EngineState.checkingJIT
     @Published private(set) var launching: UInt32?
     @Published private(set) var playing: UInt32?
+    // What the launched game does until it draws steadily.
+    @Published private(set) var loading: String?
     @Published private(set) var downloads: [UInt32: StoreDownload] = [:]
     // The downloads in the order they started, and the games installed since MetalDeck opened, newest first.
     @Published private(set) var downloadOrder: [UInt32] = []
@@ -58,6 +60,7 @@ final class SteamService: ObservableObject {
     private var steamServing = false
     // The game the Steam service was prepared for, until it ends.
     private var steamGame: UInt32?
+    private var loadWatch: Task<Void, Never>?
     // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
     private var steamPlaying: Task<Void, Never>?
 
@@ -275,6 +278,40 @@ final class SteamService: ObservableObject {
         }
         log?("MetalDeck: starting \(game.name)")
         session.whenGameShows(within: 300) { [weak self] in self?.reveal(game) }
+        watchLoading(game)
+    }
+
+    // Until the game draws steadily, the game page and then the screen say what it does, and the log gets the
+    // engine's line every 5 s.
+    private func watchLoading(_ game: Game) {
+        loadWatch?.cancel()
+        loadWatch = Task { @MainActor [weak self] in
+            var frames = FrameWatch()
+            var logged = -5.0
+            while !Task.isCancelled {
+                guard let self, let load = self.engine.steamGameLoad() else { break }
+                if self.playing == game.id,
+                   frames.steady(frames: self.session.gameFrames, at: load.seconds) { break }
+                let line = loadingLine(seconds: load.seconds, megabytesPerSecond: load.megabytesPerSecond,
+                                       blocksPerSecond: load.blocksPerSecond, busiestThread: load.busiestThread,
+                                       busiestCores: load.busiestCores)
+                self.loading = line
+                self.session.loadingText = line
+                if load.seconds - logged >= 5 {
+                    logged = load.seconds
+                    self.log?("MetalDeck: loading: \(load.summary ?? "")")
+                }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            self?.stopLoadingWatch()
+        }
+    }
+
+    private func stopLoadingWatch() {
+        loadWatch?.cancel()
+        loadWatch = nil
+        loading = nil
+        session.loadingText = nil
     }
 
     private func reveal(_ game: Game) {
@@ -287,6 +324,7 @@ final class SteamService: ObservableObject {
     }
 
     private func gameExited(_ game: Game, status: Int32, started: Date) {
+        stopLoadingWatch()
         launching = nil
         playing = nil
         endSteamGame()

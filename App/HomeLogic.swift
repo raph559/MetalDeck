@@ -702,3 +702,29 @@ func steamLaunchStep(owned: Bool, playingBlocked: Bool) -> SteamLaunchStep {
     if !owned { return .notOwned }
     return playingBlocked ? .askTakeOver : .play
 }
+
+// What a launched game does while it has drawn nothing yet, from the engine's figures: no percentage, only what is
+// happening now.
+func loadingLine(seconds: Double, megabytesPerSecond: Double, blocksPerSecond: Double, busiestThread: String?,
+                 busiestCores: Double) -> String {
+    var parts = ["Loading… \(Int(seconds)) s"]
+    if megabytesPerSecond >= 1 { parts.append("reading files \(Int(megabytesPerSecond.rounded())) MB/s") }
+    if blocksPerSecond >= 200 {
+        let blocks = Int((blocksPerSecond / 100).rounded()) * 100
+        let grouped = blocks >= 1000 ? "\(blocks / 1000),\(String(format: "%03d", blocks % 1000))" : "\(blocks)"
+        parts.append("translating x86 code (\(grouped) blocks/s)")
+    }
+    if let thread = busiestThread, !thread.isEmpty, busiestCores >= 0.5 { parts.append("\(thread) busy") }
+    return parts.joined(separator: " · ")
+}
+
+// The game draws steadily once its frames come at 20 a second or more between two looks.
+struct FrameWatch {
+    private var last: (frames: UInt64, time: Double)?
+
+    mutating func steady(frames: UInt64, at time: Double) -> Bool {
+        defer { last = (frames, time) }
+        guard let last, time > last.time, frames >= last.frames else { return false }
+        return Double(frames - last.frames) / (time - last.time) >= 20
+    }
+}
