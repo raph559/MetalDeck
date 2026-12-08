@@ -162,9 +162,14 @@ final class HomeModel: ObservableObject {
         StartupClock.mark("shown")
         append(StartupClock.line())
         self.window = window
-        // As soon as the startup's still logo is on screen: the debugger stops the whole process while it authorises the
-        // code memory, and StikDebug authorises it less often the later and the busier the phone when asked.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.askCodeMemory(window) }
+        // As soon as a frame is on screen and the startup's animation is with the render server: the debugger stops the
+        // whole process while it authorises the code memory, and StikDebug leaves without authorising it when asked
+        // after about 4 s.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self else { return }
+            guard let state else { return askCodeMemory(window) }
+            state.afterBootStart { [weak self] in self?.askCodeMemory(window) }
+        }
     }
 
     private func askCodeMemory(_ window: UIWindow) {

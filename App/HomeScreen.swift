@@ -74,10 +74,10 @@ final class HomeState: ObservableObject {
     @Published var promptFocus = 0
     @Published private(set) var booting = false
     private var bootTimeUp = false
-    // The startup's logo stands still until then (BootScreen.held).
-    @Published private(set) var codeMemoryReady = false
+    private var codeMemoryReady = false
     // The startup's animation's start in media time, once the render server has it.
     private var bootStart: CFTimeInterval?
+    private var afterBootStart: [() -> Void] = []
     // The startup's fade-out: it still takes every press, so none reaches the home before the home shows.
     private(set) var bootFading = false
     @Published var quitting = false
@@ -115,7 +115,11 @@ final class HomeState: ObservableObject {
     func startBoot() {
         guard settings.startupShown else { return }
         booting = true
-        if UIAccessibility.isReduceMotionEnabled { bootTimeUpAfter(BootScreen.calmLength) }
+        if UIAccessibility.isReduceMotionEnabled {
+            bootTimeUpAfter(BootScreen.calmLength)
+        } else {
+            StartupFeedback.prepare()
+        }
     }
 
     // The render server has the whole animation from here on; the sound and taps are set for their times.
@@ -132,11 +136,25 @@ final class HomeState: ObservableObject {
             }
         }
         bootTimeUpAfter(start + BootScreen.length - now)
+        runAfterBootStart()
     }
 
-    // The sound and taps are made ready only now, so nothing plays while StikDebug answers.
+    // At once, unless the startup's animation has yet to reach the render server: the debugger stops the whole process
+    // while it authorises the code memory, and only what the render server already has plays on meanwhile. Not later
+    // than half a second, as StikDebug keeps a core busy until it is asked.
+    func afterBootStart(_ action: @escaping () -> Void) {
+        guard booting, bootStart == nil, !UIAccessibility.isReduceMotionEnabled else { return action() }
+        afterBootStart.append(action)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.runAfterBootStart() }
+    }
+
+    private func runAfterBootStart() {
+        let actions = afterBootStart
+        afterBootStart = []
+        actions.forEach { $0() }
+    }
+
     func codeMemoryAnswered() {
-        if booting && !UIAccessibility.isReduceMotionEnabled { StartupFeedback.prepare() }
         codeMemoryReady = true
         endBootWhenReady()
     }
@@ -154,6 +172,7 @@ final class HomeState: ObservableObject {
 
     func endBoot() {
         guard booting else { return }
+        runAfterBootStart()
         StartupFeedback.stop()
         bootFading = true
         withAnimation(.easeOut(duration: BootScreen.fade)) { booting = false }
@@ -395,9 +414,7 @@ struct HomeScreen: View {
                     home(insets: insets, height: geometry.size.height + insets.top + insets.bottom)
                 }
                 if state.booting {
-                    BootScreen(held: !state.codeMemoryReady, committed: { state.bootCommitted(start: $0) }) {
-                        state.endBoot()
-                    }
+                    BootScreen(committed: { state.bootCommitted(start: $0) }) { state.endBoot() }
                         .transition(.opacity)
                         .zIndex(5)
                 }

@@ -60,15 +60,12 @@ struct BrandMark: View {
 
 // MetalDeck's opening: a line of light powers on and draws into a point, the point charges into the ball while the
 // halves of the M come out of the dark around it, they snap shut and the ball lights with a shockwave and the startup
-// sound's hit, light runs over the metal and the name comes up (BootFrame times it, BootLayers draws it). While held,
-// the settled logo stands still instead. HomeState owns the deadline, the sound and the fade to the home.
+// sound's hit, light runs over the metal and the name comes up (BootFrame times it, BootLayers draws it). HomeState
+// owns the deadline, the sound and the fade to the home.
 struct BootScreen: View {
     static let length: TimeInterval = 3.0
     static let calmLength: TimeInterval = 1.1
     static let fade: TimeInterval = 0.3
-    // From the still logo to the animation's dark first frame.
-    static let handover: TimeInterval = 0.25
-    let held: Bool
     // The animation's start in media time, once the render server has it.
     let committed: (CFTimeInterval) -> Void
     let skip: () -> Void
@@ -76,7 +73,7 @@ struct BootScreen: View {
 
     var body: some View {
         ZStack {
-            BootLayers(calm: calm, held: held, committed: committed)
+            BootLayers(calm: calm, committed: committed)
             Color.clear
                 .contentShape(Rectangle())
                 .onTapGesture(perform: skip)
