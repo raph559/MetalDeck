@@ -27,6 +27,9 @@ struct LibraryLayout {
 
     func line(_ pixels: CGFloat) -> CGFloat { max(pixels * scale, 0.67) }
 
+    // SF sets small text wider than the mockup draws it: letters close up by this share of the font's size.
+    func closing(_ font: CGFloat, by share: CGFloat = 0.025) -> CGFloat { -font * share * scale }
+
     var sidebarWidth: CGFloat { Self.sidebar * scale + shift }
 }
 
@@ -79,6 +82,7 @@ struct LibrarySidebar: View {
             // A gradient for the name's light: a shadow here would be composited again on every frame the games scroll.
             Text("MetalDeck")
                 .font(.system(size: m(60), weight: .bold))
+                .tracking(m.closing(60, by: 0.02))
                 .foregroundStyle(.white)
                 .fixedSize()
                 .background {
@@ -120,6 +124,7 @@ struct LibrarySidebar: View {
                     .frame(width: m(20), height: m(36))
                 Text("Home")
                     .font(.system(size: m(39), weight: .semibold))
+                    .tracking(m.closing(39))
                     .fixedSize()
             }
             .foregroundStyle(.white)
@@ -165,6 +170,7 @@ struct LibrarySidebar: View {
                     .padding(.leading, m(34))
                 Text(title(item))
                     .font(.system(size: m(49), weight: .medium))
+                    .tracking(m.closing(49))
                     .lineLimit(1)
                 Spacer(minLength: m(10))
                 if let count {
@@ -207,6 +213,7 @@ struct LibrarySidebar: View {
             rule.place(x: left, y: bottom - m(188), width: m(559), height: m.line(3))
             Text(storageLine(storage, installed: installed))
                 .font(.system(size: m(37)).monospacedDigit())
+                .tracking(m.closing(37, by: 0.04))
                 .foregroundStyle(Color(hex: 0x9aa3b5))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -358,6 +365,7 @@ private struct LibraryName: View {
     var body: some View {
         Text(name)
             .font(.system(size: max(layout(39) * fit, 9)))
+            .tracking(layout.closing(39, by: 0.04) * fit)
             .foregroundStyle(Color(hex: 0xdfe4ee))
             .lineLimit(1)
             .frame(width: width, alignment: .leading)
@@ -382,6 +390,7 @@ private struct WindowsBadge: View {
             }
             Text("Windows")
                 .font(.system(size: m(31), weight: .medium))
+                .tracking(m.closing(31, by: 0.04))
                 .fixedSize()
         }
         .foregroundStyle(.white)
@@ -406,6 +415,7 @@ private struct PlayPill: View {
                     .frame(width: m(24), height: m(24))
                 Text(play.title)
                     .font(.system(size: m(32), weight: .bold))
+                    .tracking(m.closing(32, by: 0.035))
                     .fixedSize()
             }
             .foregroundStyle(Color(hex: 0x0b1830))
@@ -442,6 +452,7 @@ struct LibraryHints: View {
                         .foregroundStyle(Color(hex: 0xcfd5e0))
                     Text(label)
                         .font(.system(size: m(42), weight: .medium))
+                        .tracking(m.closing(42))
                         .foregroundStyle(Color(hex: 0xd5dae5))
                 }
             }

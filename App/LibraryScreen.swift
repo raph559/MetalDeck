@@ -118,6 +118,7 @@ struct LibraryScreen: View {
         ZStack(alignment: .topLeading) {
             Text(state.libraryTab == .collections ? state.extras.opened?.name ?? "Library" : "Library")
                 .font(.system(size: m(73), weight: .bold))
+                .tracking(m.closing(73, by: 0.01))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
@@ -146,7 +147,8 @@ struct LibraryScreen: View {
                 .foregroundStyle(grey)
                 .padding(.leading, m(38))
                 .padding(.trailing, m(25))
-            TextField("", text: $state.query, prompt: Text("Search games…").foregroundColor(grey))
+            TextField("", text: $state.query,
+                      prompt: Text("Search games…").tracking(m.closing(40, by: 0.035)).foregroundColor(grey))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -191,6 +193,7 @@ struct LibraryScreen: View {
                     .frame(width: m(43), height: m(40))
                 Text(state.librarySort.title)
                     .font(.system(size: m(40), weight: .semibold))
+                    .tracking(m.closing(40))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, m(38))
