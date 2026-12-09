@@ -414,7 +414,7 @@ struct QuickAccessPanel: View {
         .padding(.trailing, u.trailingMargin)
         .frame(maxHeight: .infinity, alignment: .top)
         // Nearly opaque: what is behind, the home's art or the game, made the notes hard to read.
-        .background(Color(hex: 0x0c111a, opacity: 0.95))
+        .background(Color(hex: 0x0b0f18, opacity: 0.95))
         .overlay(alignment: .leading) {
             Color.white.opacity(0.09).frame(width: u.line(3))
         }
@@ -454,7 +454,7 @@ struct QuickAccessPanel: View {
             Color.clear
             Image(systemName: "slider.horizontal.3")
                 .font(.system(size: u(65), weight: .bold))
-                .foregroundStyle(Color(hex: 0x4f6ea2))
+                .foregroundStyle(Color(hex: 0x4b6a9e))
                 .frame(width: u(167), height: u(80))
                 .offset(y: u(63))
             Text("Quick settings")
@@ -462,12 +462,12 @@ struct QuickAccessPanel: View {
                 .foregroundStyle(.white)
                 .fixedSize()
                 .frame(height: u(80))
-                .offset(x: u(160), y: u(59))
+                .offset(x: u(160), y: u(61))
             TimelineView(.everyMinute) { context in
                 Text(context.date, format: .dateTime.hour().minute())
             }
             .font(.system(size: u(47), weight: .medium).monospacedDigit())
-            .foregroundStyle(Color(hex: 0xa8adb8))
+            .foregroundStyle(Color(hex: 0x9fa4af))
             .frame(width: u(QuickRow.width - 46), height: u(80), alignment: .trailing)
             .offset(y: u(61))
         }
@@ -491,11 +491,11 @@ private struct QuickRow: View {
 
     var body: some View {
         let u = layout
-        VStack(alignment: .leading, spacing: u(14)) {
+        VStack(alignment: .leading, spacing: u(12.25)) {
             HStack(spacing: 0) {
                 Image(systemName: item.symbol)
                     .font(.system(size: u(51), weight: .semibold))
-                    .foregroundStyle(Color(hex: focused ? 0x5270aa : 0x868fa4))
+                    .foregroundStyle(Color(hex: focused ? 0x4f6da7 : 0x818a9f))
                     .frame(width: u(157))
                 Text(item.title)
                     .font(.system(size: u(51), weight: .semibold))
@@ -506,12 +506,16 @@ private struct QuickRow: View {
             }
             .frame(height: u(96))
             if let note = item.note {
-                Text(note)
+                let text = Text(note)
                     .font(.system(size: u(41)))
-                    .foregroundStyle(Color(hex: focused ? 0xa5b0c5 : 0xa6aab5))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: u(1088), alignment: .leading)
-                    .padding(.leading, u(157))
+                    .foregroundStyle(Color(hex: focused ? 0xa0abc0 : 0xa0a4af))
+                // A note that wraps takes a little more under it than the mockup's single line does.
+                ViewThatFits(in: .horizontal) {
+                    text.fixedSize()
+                    text.fixedSize(horizontal: false, vertical: true).padding(.bottom, u(2.5))
+                }
+                .frame(width: u(1088), alignment: .leading)
+                .padding(.leading, u(157))
                     .id(note)
                     .transition(.opacity)
             }
@@ -558,12 +562,12 @@ private struct QuickRow: View {
                 }
                 Image(systemName: "chevron.right").font(.system(size: u(44), weight: .bold))
             }
-            .foregroundStyle(Color(hex: 0x8f94a0))
+            .foregroundStyle(Color(hex: 0x898e9a))
             .padding(.trailing, u(68))
         case .info(let text):
             Text(text)
                 .font(.system(size: u(45)).monospacedDigit())
-                .foregroundStyle(Color(hex: 0x8f94a0))
+                .foregroundStyle(Color(hex: 0x898e9a))
                 .padding(.trailing, u(40))
         }
     }
@@ -607,10 +611,10 @@ private struct QuickSelector: View {
     var body: some View {
         let u = layout
         HStack(spacing: 0) {
-            chevron("chevron.left", enabled: back, by: -1)
+            chevron("chevron.left", enabled: back, by: -1).offset(x: u(3.5))
             ZStack {
                 Text(value)
-                    .font(.system(size: u(49), weight: .semibold).monospacedDigit())
+                    .font(.system(size: u(48), weight: .semibold).monospacedDigit())
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -625,7 +629,7 @@ private struct QuickSelector: View {
                 Feedback.play(.move)
                 item.activate()
             }
-            chevron("chevron.right", enabled: forward, by: 1)
+            chevron("chevron.right", enabled: forward, by: 1).offset(x: -u(2))
         }
         .frame(width: u(549), height: u(96))
         .background(RoundedRectangle(cornerRadius: u(27), style: .continuous).fill(.white.opacity(0.07)))
@@ -640,7 +644,7 @@ private struct QuickSelector: View {
         } label: {
             Image(systemName: symbol)
                 .font(.system(size: u(44), weight: .bold))
-                .foregroundStyle(Color(hex: 0x8f94a0))
+                .foregroundStyle(Color(hex: 0x898e9a))
                 .opacity(enabled ? 1 : 0.35)
                 .frame(width: u(90), height: u(96))
                 .contentShape(Rectangle())
@@ -679,7 +683,7 @@ private struct QuickLevel: View {
             Image(systemName: "sun.max").frame(width: u(90))
         }
         .font(.system(size: u(44), weight: .semibold))
-        .foregroundStyle(Color(hex: 0x8f94a0))
+        .foregroundStyle(Color(hex: 0x898e9a))
         .frame(width: u(549), height: u(96))
         .background(RoundedRectangle(cornerRadius: u(27), style: .continuous).fill(.white.opacity(0.07)))
         .accessibilityElement()
