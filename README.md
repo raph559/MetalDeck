@@ -18,54 +18,75 @@ MetalDeck is not on the App Store. You install it through LiveContainer and enab
 
 ## Features
 
-### Steam library and downloads
+### Steam library and game pages
 
-Sign in with a QR code from the Steam mobile app, or enter your account name, password, and Steam Guard code. MetalDeck stays signed in.
+Sign in with a QR code from the Steam mobile app, or with your account name, password, and Steam Guard code. MetalDeck stays signed in. The home screen has three rows: Recent (the ten games played last), Installed (including games still downloading), and Ready to install (Linux games not installed yet).
 
-The home screen groups your recent, installed, and ready-to-install games. Open the Library to browse everything you own across three tabs (Installed, Runs here, All games), with search and sorting by name, last played, or playtime.
+The Library has five tabs: All Games, Installed, Runs Here, Favorites (kept on the device), and Collections (your Steam collections). You can sort A to Z, by Recently played, or by Most played, filter to games with full controller support, and search with an on-screen keyboard. Long-press a game or press the menu button for its Options menu (Play, Game page, Favorites, Pause download, or Uninstall).
 
-Each game page shows the developer, release date, reviews, controller support, languages, download size, genres, Steam description, and screenshots. Descriptions and screenshots stay cached offline for three days after you open a page.
+A game page puts Play (or Install, Update, or Resume) beside buttons for controller support, Options (launch options and Favorites), and Pause or Uninstall. It also shows last played date, play time, and size, and explains under the main button when a game cannot start.
 
-Downloads come straight from Steam's servers. Track or cancel them from the home screen or the Downloads view, and uninstall games from their page. The Steam Linux Runtime that many games need is installed with your first game.
+Three tabs cover Game Info (how the game starts, description, game details, and screenshots), Media (a full-screen screenshot viewer), and Launch Options (each way the game can start, with "Always start this way"). Descriptions and screenshots stay cached offline for three days. If a game has several launch entries and none is kept, MetalDeck opens a launch options screen showing each command.
 
 <p>
   <img src="docs/screenshots/library.jpg" width="49%" alt="Library screen on the Installed tab showing four games alongside the Runs here and All games tabs">
   <img src="docs/screenshots/game-page.jpg" width="49%" alt="Hearts of Iron IV game page with Play and Uninstall buttons, the launch option, last played date, playtime, and size">
 </p>
 
+### Downloads and updates
+
+Downloads come straight from Steam's servers, and the Steam Linux Runtime is installed with your first game. The Downloads screen filters by All Downloads, Downloading, Paused, and Completed, and shows progress, speed, and time left. Keep MetalDeck on screen while a download is running.
+
+You can pause a download in Downloads, on its game page, or from Library Options. A paused download stays on disk and you can resume it later, even after MetalDeck restarts; it doesn't resume by itself. Cancel download (in Downloads) asks first and removes what the download wrote.
+
+One shared speed limit applies to every download at once. Choose No limit, 1, 2, 5, or 10 MB/s, or type a value in MB/s to a tenth on a keypad (from 500 KB/s to 999.9 MB/s). You can change it in Settings, beside the running download's speed, or in a download's Options.
+
+MetalDeck checks Steam for updates once signed in and every 30 minutes while no game runs. Games with an update show Update in place of Play; updates run one at a time in Downloads, and a game being played waits for its update. Updates can be paused, not cancelled, and Update games automatically is on by default in Settings.
+
 ### Running games
 
 Games render at your display's full resolution, either filling the whole screen or inset clear of the rounded corners.
+
+When a game starts, its cover expands to fill the screen with its logo and what is loading. The `...` button opens the menu so you can stop the launch with Close game. Closing a game ends every process left in its session, including programs started by a launcher script, and returns to the screen it was started from.
 
 Large games can need more memory than iOS gives a single app. When memory runs low, MetalDeck moves part of a game's memory into files that iOS doesn't count against the app's limit.
 
 ![Hearts of Iron IV running at 60 frames per second with the performance HUD in the top-left corner](docs/screenshots/in-game.jpg)
 
-### In-game menu and quick access
+### PS menu and Quick settings
 
-During play, a short press on the PS button opens MetalDeck's menu over the game (Resume, Quick settings, Close game, Power). Hold the PS button to open quick access directly:
+A short press on the PS button opens MetalDeck's menu, and a long press opens Quick settings, both in a game and outside one. On touch, the `...` button in the corner opens the same menu in a game and on the launch screen.
 
-- Performance HUD showing frame rate, frame times, memory, GPU load, and thermal state
-- Frame limit set to the screen's highest rate, 80, 60, or 30 fps
-- Scaling with MetalFX, FSR 1.0, Sharp, or Linear
-- Frame generation (Performance, Balanced, or Quality at x2, x3, x4, or Auto), which can be turned on or off during play
-- Full screen, rumble, brightness, and an on-screen keyboard that types into the game
+In a game, the menu has Resume, Quick settings, Close game, and Power. Outside a game, it has Home, Library, Downloads, Settings, and Power. Power offers Restart the runtime (outside a game, when nothing runs) and Quit MetalDeck.
+
+Quick settings holds:
+
+- Performance HUD showing frame rate, frame times, and memory
+- Frame limit set to the screen's highest rate, or 80, 60, or 30 fps when under that rate
+- Scaling with MetalFX, Linear, Sharp, or FSR 1.0
+- Full screen
+- Frame generation (on or off during play; when on, Performance, Balanced, or Quality preset with x2, x3, x4, or Auto multiplier)
+- Rumble, brightness, and an on-screen keyboard while in a game
 
 Switching full screen resizes the game's screen at once. A game that keeps the size it started with stays cropped until you change its resolution in its own options or restart it.
 
-On touch, the `...` button at the top right of a game opens the game settings and Close the game.
+iOS sends the PS button to Apple's Games app unless LiveContainer is added to Home Button Overrides in iOS Settings, under **General > Game Controller** (no app can add itself there). MetalDeck explains this the first time a controller is used on the home screen, and **Settings > Controller > PS button** opens iOS's settings.
 
 ### Controls
 
-Touch works like a mouse: tap to click, slide a finger to drag, and long-press to right-click. In strategy games, use two fingers to pan the map and pinch to zoom in or out.
+On the home screen, tap a cover to focus it and tap the focused cover to open its page. In a game, touch works like a mouse: tap to click, slide a finger to drag, and long-press to right-click. In strategy games, use two fingers to pan the map and pinch to zoom in or out.
 
 Xbox, PlayStation, and MFi controllers work as an Xbox 360 controller in games that support one. In games that don't, the controller drives the mouse and keyboard: the left stick moves the pointer, A clicks, X right-clicks, the bumpers scroll, and the right stick and d-pad send the arrow keys. A PlayStation touchpad works like a laptop touchpad.
 
-Outside a game, the controller navigates every screen: X opens the Library, Y opens search, and L1 and R1 switch tabs.
+Outside a game, the controller navigates every screen. On the home screen, A plays, installs, updates, or resumes (and opens the game's page if it cannot start), X opens the game's page, Y opens search, and the menu button opens MetalDeck's menu.
 
-### Settings and diagnostics
+In the Library, X opens Sort & filter, Y opens search, B goes back, and the menu button opens a game's Options. L1 and R1 switch tabs in the Library and on game pages, filters in Downloads, and categories in Settings.
 
-MetalDeck includes a startup animation with its own sound and haptics, along with soft sounds and haptics across the interface. Each has its own switch in Settings, which also holds Diagnostics (the engine self-test, Vulkan and FEX checks, and test sessions) and MetalDeck's logs.
+### Settings
+
+Settings has five categories: General, Performance, Controller, System, and About. General holds your Steam account, Steam for games, automatic updates, the download speed limit, and switches for Startup animation, Interface sounds, and Haptics.
+
+Performance sets the defaults for Quick settings, and Controller shows the connected controller, its battery, and the PS button row for iOS's settings. System holds engine diagnostics and logs (with a share button), and About shows the version, source code, Pinguin, and device details.
 
 ## Install
 
@@ -81,7 +102,7 @@ Steps:
 2. Install the IPA in LiveContainer.
 3. Open MetalDeck's settings in LiveContainer, turn on JIT, and choose StikDebug's `legacy.js` as its JIT script.
 4. Open MetalDeck with **Launch with JIT**.
-5. Sign in to Steam, open a game's page, tap **Install**, then **Play**.
+5. Sign in to Steam, open a game's page, tap **Install** (MetalDeck asks first and shows the space the game takes on a storage bar), then **Play**.
 
 The first launch takes longer while MetalDeck unpacks its Linux files. The same happens on the first launch after an update that changes them.
 
@@ -89,9 +110,9 @@ If a game page still asks you to open MetalDeck with Launch with JIT even though
 
 ## Steam for games
 
-Some games need Steam to be running and signed in. For those, turn on **Settings > Steam > Steam for games**. A game can then see your account, language, and owned games, and Steam shows it as played. Achievements, stats, cloud saves, friends, and multiplayer don't work yet.
+Some games need Steam to be running and signed in. For those, turn on **Settings > General > Steam for games**. A game can then see your account, language, and owned games, and Steam shows it as played. Achievements, stats, cloud saves, friends, and multiplayer don't work yet.
 
-This option is off by default. MetalDeck answers games itself instead of running Valve's client, which Valve doesn't support, and an unofficial client may put your Steam account at risk. MetalDeck never lets you play games you don't own.
+This option is off by default and shows a warning before it turns on. MetalDeck answers games itself instead of running Valve's client, which Valve doesn't support, and an unofficial client may put your Steam account at risk. MetalDeck never lets you play games you don't own.
 
 ## Reporting a problem
 
@@ -120,8 +141,8 @@ python3 tools/package.py             # build/MetalDeck-<version>.ipa
 
 | Folder | Contents |
 | --- | --- |
-| `App/` | The iOS app: home screen, library, sign-in, downloads, game screen, and in-game menu (Swift and Objective-C) |
-| `Stores/` | Rust Steam client for sign-in, library, downloads, and uninstalls |
+| `App/` | The iOS app: home screen, library, game pages, sign-in, downloads, game updates, launch screen, game screen, menu, quick settings, and settings (Swift and Objective-C) |
+| `Stores/` | Rust Steam client for sign-in, library, Steam collections, downloads, speed limit, update checks, and uninstalls |
 | `SteamClient/` | `steamclient.so`, loaded by games when Steam for games is on (C, see `SteamClient/NOTICE.md`) |
 | `external/pinguin` | Pinguin engine git submodule |
 | `tools/` | `package.py`, which builds the app and packages the IPA |
