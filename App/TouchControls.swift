@@ -29,7 +29,7 @@ final class TouchControls: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
     // The layout editor, over everything while it is open.
     @Published private(set) var editing = false
-    private var editor: TouchEditorView?
+    private var editor: TouchEditorController?
     weak var root: UIViewController?
     // After the editor opens or closes, for the controller's way and the controls over the game.
     var editorChanged: (() -> Void)?
@@ -75,6 +75,7 @@ final class TouchControls: ObservableObject {
     func attach(to session: MetalSessionController, pad: PadInput) {
         overlay.frame = session.view.bounds
         session.addControlsView(overlay)
+        overlay.insetsChanged = { [weak self] in self?.update() }
         pad.$connected
             .sink { [weak self] connected in
                 guard let self, connected != self.controllerConnected else { return }
@@ -110,7 +111,9 @@ final class TouchControls: ObservableObject {
             if shown { disappear() }
             return
         }
-        let (layout, scope) = layouts.inUse(game: game, family: family)
+        let insets = TouchInsets(overlay.safeAreaInsets)
+        if overlay.window != nil { measureOutside(insets) }
+        let (layout, scope) = layouts.inUse(game: game, family: family, insets: insets)
         if layout != overlay.layout { overlay.apply(layout) }
         if !shown || scope != shownScope {
             log?("MetalDeck: on-screen controls shown (\(mode.title)\(controllerConnected ? ", a controller is connected" : "")), "
@@ -118,6 +121,15 @@ final class TouchControls: ObservableObject {
         }
         shownScope = scope
         if !shown { appear() }
+    }
+
+    // Builds 209 and 210 kept places measured from the safe area: the first time this screen's insets are known, they
+    // are measured from the screen's edges instead, each control staying where it was.
+    private func measureOutside(_ insets: TouchInsets) {
+        guard layouts.measuredInside else { return }
+        layouts = layouts.measuredOutside(insets)
+        log?("MetalDeck: on-screen controls' layouts now measured from the screen's edges")
+        write()
     }
 
     private func layoutName(_ scope: TouchLayoutScope) -> String {
@@ -173,42 +185,39 @@ final class TouchControls: ObservableObject {
 
     private func openEditor(game: UInt32?, family: TouchFamily) {
         guard editor == nil, let root, let host = root.view else { return }
-        let layout = game.map { layouts.inUse(game: $0, family: family).layout } ?? layouts.layout(for: family)
-        let model = TouchEditorModel(layout: layout, family: family, familyLayout: layouts.layout(for: family),
-                                     gameID: game, gameName: game.flatMap { gameName?($0) })
+        let insets = TouchInsets(host.safeAreaInsets)
+        if host.window != nil { measureOutside(insets) }
+        let familyLayout = layouts.layout(for: family, insets: insets)
+        let layout = game.map { layouts.inUse(game: $0, family: family, insets: insets).layout } ?? familyLayout
+        let model = TouchEditorModel(layout: layout, family: family, familyLayout: familyLayout,
+                                     builtIn: .builtIn(family, insets: insets), gameID: game,
+                                     gameName: game.flatMap { gameName?($0) })
         model.finish = { [weak self] keep in self?.closeEditor(keeping: keep) }
-        let view = TouchEditorView(model: model)
-        view.frame = host.bounds
-        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        root.addChild(view.host)
-        host.addSubview(view)
-        view.host.didMove(toParent: root)
-        editor = view
+        model.note = { [weak self] line in self?.log?("MetalDeck: on-screen controls editor: \(line)") }
+        let editor = TouchEditorController(model: model)
+        root.addChild(editor)
+        editor.view.frame = host.bounds
+        editor.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(editor.view)
+        editor.didMove(toParent: root)
+        self.editor = editor
         editing = true
         log?("MetalDeck: on-screen controls editor opened for \(game.map { "game \($0)" } ?? family.title.lowercased())")
         editorChanged?()
-        view.alpha = 0
-        if !UIAccessibility.isReduceMotionEnabled { view.canvas.transform = CGAffineTransform(scaleX: 0.97, y: 0.97) }
-        UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
-            view.alpha = 1
-            view.canvas.transform = .identity
-        }
+        editor.animateIn()
     }
 
     private func closeEditor(keeping keep: Bool) {
-        guard let view = editor else { return }
-        if keep { keepEdited(view.model) }
-        editor = nil
-        view.isUserInteractionEnabled = false
-        view.endEditing(true)
-        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn]) {
-            view.alpha = 0
-        } completion: { _ in
-            view.host.willMove(toParent: nil)
-            view.removeFromSuperview()
-            view.host.removeFromParent()
+        guard let editor else { return }
+        if keep { keepEdited(editor.model) }
+        self.editor = nil
+        editor.animateOut {
+            editor.willMove(toParent: nil)
+            editor.view.removeFromSuperview()
+            editor.removeFromParent()
         }
         editing = false
+        log?("MetalDeck: on-screen controls editor closed")
         editorChanged?()
         update()
     }
@@ -219,13 +228,9 @@ final class TouchControls: ObservableObject {
     private func keepEdited(_ model: TouchEditorModel) {
         let layout = model.layout
         if model.forGame, let game = model.gameID {
-            if layout == layouts.layout(for: model.family) { layouts.reset(.game(game)) } else { layouts.save(layout, for: .game(game)) }
+            if layout == model.familyLayout { layouts.reset(.game(game)) } else { layouts.save(layout, for: .game(game)) }
         } else {
-            if layout == .builtIn(model.family) {
-                layouts.reset(.family(model.family))
-            } else {
-                layouts.save(layout, for: .family(model.family))
-            }
+            if layout == model.builtIn { layouts.reset(.family(model.family)) } else { layouts.save(layout, for: .family(model.family)) }
             if let game = model.gameID { layouts.reset(.game(game)) }
         }
         log?("MetalDeck: on-screen controls kept for \(model.forGame ? "the game" : model.family.title.lowercased()), "
@@ -249,12 +254,23 @@ final class TouchControls: ObservableObject {
     }
 
     private func store() {
+        write()
+        changed?()
+        update()
+    }
+
+    private func write() {
         do {
             try layouts.write(Self.layoutsURL)
         } catch {
             log?("MetalDeck: the on-screen controls' layouts weren't saved: \(error.localizedDescription)")
         }
-        changed?()
-        update()
+    }
+}
+
+extension TouchInsets {
+    init(_ insets: UIEdgeInsets) {
+        self.init(top: Double(insets.top), left: Double(insets.left), bottom: Double(insets.bottom),
+                  right: Double(insets.right))
     }
 }

@@ -4,6 +4,8 @@ import UIKit
 // to the game's screen, where touch is the mouse. What the controls hold goes to the guest as soon as it changes.
 final class TouchControlsView: UIView {
     var haptics = true
+    // The safe area changed: MetalDeck's own layouts follow it.
+    var insetsChanged: (() -> Void)?
     private(set) var layout = TouchLayout(controls: [])
     private var views: [Int: TouchControlView] = [:]
     private var holds: [ObjectIdentifier: Hold] = [:]
@@ -38,8 +40,6 @@ final class TouchControlsView: UIView {
 
     required init?(coder: NSCoder) { nil }
 
-    private var area: CGRect { bounds.inset(by: safeAreaInsets) }
-
     func apply(_ layout: TouchLayout) {
         releaseAll()
         self.layout = layout
@@ -57,7 +57,7 @@ final class TouchControlsView: UIView {
         super.layoutSubviews()
         for control in layout.controls {
             guard let view = views[control.id] else { continue }
-            let frame = control.frame(in: area)
+            let frame = control.frame(in: bounds)
             let center = keptOnScreen(CGPoint(x: frame.midX, y: frame.midY), size: frame.size, bounds: bounds)
             view.bounds = CGRect(origin: .zero, size: frame.size)
             view.center = center
@@ -66,7 +66,7 @@ final class TouchControlsView: UIView {
 
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        setNeedsLayout()
+        insetsChanged?()
     }
 
     func prepareHaptics() {
