@@ -374,7 +374,6 @@ final class SteamService: ObservableObject {
         launching = nil
         playing = game.id
         session.mode = .game
-        session.leaveHandler = { [weak self] in self?.closeGame() }
         root?.showScreen(true, animated: true)
     }
 

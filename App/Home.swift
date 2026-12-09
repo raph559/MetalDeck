@@ -13,7 +13,10 @@ public final class MDHome: NSObject {
         let pad = PadInput()
         let host = UIHostingController(rootView: HomeScreen(model: model, state: state, service: service, pad: pad))
         let root = RootController(home: host)
-        model.router = InputRouter(pad: pad, state: state, service: service, root: root)
+        let router = InputRouter(pad: pad, state: state, service: service, root: root)
+        model.router = router
+        // A touch on the session screen's menu button opens the menu over the game as the PS button does.
+        MetalSessionController.shared.menuHandler = { [weak router] in router?.openMenu() }
         pad.start()
         model.root = root
         model.service = service
@@ -107,6 +110,12 @@ final class HomeModel: ObservableObject {
     }
 
     var version: String { appVersion() }
+
+    // Every guest process and thread with the syscall it is in, to the log: for a game that loads for too long.
+    func logGuestState() {
+        append("MetalDeck: dumping the guest's processes")
+        engine.dumpState()
+    }
 
     func append(_ line: String?) {
         guard let line else { return }
@@ -321,6 +330,16 @@ struct DiagnosticsView: View {
                 Text("Test sessions")
             }
             .disabled(model.busy)
+            Section {
+                PlayRow(title: "Log guest state",
+                        detail: "Every guest process and thread with the syscall it is in, to the log",
+                        symbol: "doc.text.magnifyingglass") {
+                    model.logGuestState()
+                    showLog = true
+                }
+            } header: {
+                Text("Guest")
+            }
         }
         .navigationTitle("Diagnostics")
         .toolbar {

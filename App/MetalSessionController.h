@@ -12,8 +12,8 @@ typedef NS_ENUM(NSInteger, MetalSessionKind) {
     MetalSessionDesktop,
 };
 
-// What the screen shows, which sets the menu's last item: a test session (Stop session) or a Steam game (Close the
-// game).
+// What the screen shows, which sets what the menu button does: a test session has a UIKit menu with Stop session; a
+// Steam game opens the app's own menu over it.
 typedef NS_ENUM(NSInteger, MetalScreenMode) {
     MetalScreenTest,
     MetalScreenGame,
@@ -29,8 +29,8 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(nonatomic, copy, nullable) void (^lineHandler)(NSString *line);
 // After a test session has stopped.
 @property(nonatomic, copy, nullable) void (^endHandler)(void);
-// The menu's "Close the game" or "Back to MetalDeck".
-@property(nonatomic, copy, nullable) void (^leaveHandler)(void);
+// A touch on the menu button over a game: the app opens its menu, as the PS button does.
+@property(nonatomic, copy, nullable) void (^menuHandler)(void);
 @property(nonatomic) MetalScreenMode mode;
 // Whether the screen is in front of the home: the HUD and the keyboard follow it.
 @property(nonatomic) BOOL screenShown;
