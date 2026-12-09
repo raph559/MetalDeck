@@ -2,6 +2,10 @@
 
 - Comments should be rare, factual, and explain only non-obvious external constraints or business invariants.
 - Commit messages and PR bodies carry no `Co-Authored-By` or other bot trailers.
+- Commit messages follow Conventional Commits: a subject line `type(scope): summary`, in lowercase imperative, at most 72 characters, with no final period. Details, if any, go in the body after a blank line.
+  - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `chore`.
+  - Scopes name the area: `home`, `library`, `game-page`, `menus`, `settings`, `downloads`, `updates`, `prompt`, `launch`, `stores`, `steamclient`, `touch-controls`, `readme`, `release`, `engine` (a submodule move), `build`.
+  - A build commit is `build(release): build N`, with the Pinguin pin it moves in its body.
 - Engine work (guest crashes, syscalls, JIT, FEX, X11, GL and Vulkan in the guest) belongs to the Pinguin project, not here. Change `external/pinguin` only by moving the submodule to a published Pinguin commit.
 - The iOS runtime (screen, frame generation, sound, controller, HUD, Steam installer) is compiled from `external/pinguin/ios/Engine`. Fixes to it go to Pinguin; MetalDeck never keeps a copy. Its own code is in `App/`.
 - Files use LF line endings (`.gitattributes`). Shell scripts from the submodule go into the guest root, where CRLF breaks them.
