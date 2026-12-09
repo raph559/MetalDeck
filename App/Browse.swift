@@ -213,77 +213,217 @@ struct PadKeyboard: Equatable {
     }
 }
 
+// The game page's options, behind its gear: how it starts, when it starts in more than one way, and the favorites.
+enum ManageItem: Equatable {
+    case launchOptions, favorite
+}
+
+func manageItems(_ game: Game) -> [ManageItem] {
+    (game.isInstalled && game.launches.count > 1 ? [.launchOptions] : []) + [.favorite]
+}
+
+// The buttons right of Play on a game's page, in their order: Steam's word on controllers, the game's options, and
+// Uninstall or whatever stands in its place (PageSecondary).
+enum PageTool: Equatable {
+    case controller, manage, secondary
+}
+
+enum PageTab: CaseIterable, Equatable {
+    case info, media, launch
+
+    var title: String {
+        switch self {
+        case .info: return "Game Info"
+        case .media: return "Media"
+        case .launch: return "Launch Options"
+        }
+    }
+}
+
+// What a game's page holds for the controller to stand on.
+struct PageItems: Equatable {
+    var tools: [PageTool] = [.controller, .manage]
+    var tabs: [PageTab] = [.info, .media]
+    // Game Info's way to change how the game starts, before its screenshots.
+    var change = false
+    var shots = 0
+    // Launch Options' entries; the switch that keeps the choice comes after them.
+    var launches = 0
+}
+
 enum PageZone: Equatable {
-    case action, screenshots, details
+    case actions, tabs, content
 }
 
-enum PageCommand: Equatable {
-    case primary, secondary, signIn, openShot(Int), none
+// What A presses on a game's page.
+enum PageTarget: Equatable {
+    case play, tool(PageTool), tab(PageTab), change, shot(Int), launch(Int), keep
 }
 
-// A on a game's page: Play or Install only from its action, never from a screenshot or the details. The button beside
-// it (Uninstall, Cancel, Sign in) only while the page shows one.
-func pageCommand(_ focus: PageFocus, notSignedIn: Bool, hasSecondary: Bool = false) -> PageCommand {
-    switch focus.zone {
-    case .action:
-        if focus.secondary && hasSecondary { return .secondary }
-        return notSignedIn ? .signIn : .primary
-    case .screenshots: return .openShot(focus.shot)
-    case .details: return .none
-    }
-}
-
-// The controller's place on a game's page: its action, then its screenshots, then the rest.
+// The controller's place on a game's page: Play and the buttons beside it, then the tabs, then what the tab shows.
+// Game Info lays its screenshots out two to a row and Media four, Launch Options its entries in a column.
 struct PageFocus: Equatable {
-    private(set) var zone = PageZone.action
-    // On the button beside the main one.
-    private(set) var secondary = false
-    private(set) var shot = 0
-    private(set) var shotCount: Int
+    static func columns(_ tab: PageTab) -> Int { tab == .media ? 4 : 2 }
 
-    init(shotCount: Int) {
-        self.shotCount = max(shotCount, 0)
+    private(set) var zone = PageZone.actions
+    // 0 for Play, then the tools.
+    private(set) var action = 0
+    private(set) var tab = PageTab.info
+    private(set) var item = 0
+    private(set) var items: PageItems
+    // Which way the last change of tab went, for the way the next tab's content comes in.
+    private(set) var tabStep = 1
+
+    init(items: PageItems = PageItems()) {
+        self.items = items
+        tab = items.tabs.first ?? .info
     }
 
-    private var zones: [PageZone] { shotCount > 0 ? [.action, .screenshots, .details] : [.action, .details] }
+    private var offset: Int { tab == .info && items.change ? 1 : 0 }
 
-    mutating func setShotCount(_ count: Int) {
-        shotCount = max(count, 0)
-        shot = min(shot, max(shotCount - 1, 0))
-        if zone == .screenshots && shotCount == 0 { zone = .details }
+    private func count(_ tab: PageTab) -> Int {
+        switch tab {
+        case .info: return (items.change ? 1 : 0) + items.shots
+        case .media: return items.shots
+        case .launch: return items.launches > 0 ? items.launches + 1 : 0
+        }
     }
 
+    var target: PageTarget? {
+        switch zone {
+        case .actions:
+            if action == 0 { return .play }
+            return items.tools.indices.contains(action - 1) ? .tool(items.tools[action - 1]) : nil
+        case .tabs:
+            return .tab(tab)
+        case .content:
+            switch tab {
+            case .info: return offset == 1 && item == 0 ? .change : .shot(item - offset)
+            case .media: return .shot(item)
+            case .launch: return item < items.launches ? .launch(item) : .keep
+            }
+        }
+    }
+
+    // The place stays where it can as the page learns more about the game.
+    mutating func update(_ items: PageItems) {
+        self.items = items
+        action = min(action, items.tools.count)
+        if !items.tabs.contains(tab) {
+            tab = items.tabs.first ?? .info
+            item = 0
+        }
+        item = min(item, max(count(tab) - 1, 0))
+        if zone == .content && count(tab) == 0 { zone = .tabs }
+    }
+
+    // Touch picks a tab; the controller stays where it is.
+    mutating func show(_ tab: PageTab) {
+        guard let to = items.tabs.firstIndex(of: tab), tab != self.tab else { return }
+        tabStep = to > (items.tabs.firstIndex(of: self.tab) ?? 0) ? 1 : -1
+        self.tab = tab
+        item = 0
+        if zone == .content && count(tab) == 0 { zone = .tabs }
+    }
+
+    // The screenshot the viewer shows, in the tab's own grid.
     mutating func focusShot(_ index: Int) {
-        guard shotCount > 0 else { return }
-        zone = .screenshots
-        shot = min(max(index, 0), shotCount - 1)
+        guard tab != .launch, items.shots > 0 else { return }
+        zone = .content
+        item = offset + min(max(index, 0), items.shots - 1)
     }
 
-    // Coming back up to the action lands on the main button.
-    mutating func move(_ direction: Direction, hasSecondary: Bool = false) -> Bool {
+    // L1 and R1: the next tab, wherever the controller is.
+    mutating func switchTab(by step: Int) -> Bool {
+        guard let index = items.tabs.firstIndex(of: tab), items.tabs.indices.contains(index + step) else { return false }
+        tab = items.tabs[index + step]
+        tabStep = step > 0 ? 1 : -1
+        item = 0
+        if zone == .content && count(tab) == 0 { zone = .tabs }
+        return true
+    }
+
+    mutating func move(_ direction: Direction) -> Bool {
+        switch zone {
+        case .actions:
+            switch direction {
+            case .left:
+                guard action > 0 else { return false }
+                action -= 1
+            case .right:
+                guard action < items.tools.count else { return false }
+                action += 1
+            case .down:
+                zone = .tabs
+            case .up:
+                return false
+            }
+        case .tabs:
+            switch direction {
+            case .left, .right:
+                return switchTab(by: direction == .left ? -1 : 1)
+            case .up:
+                zone = .actions
+                action = 0
+            case .down:
+                guard count(tab) > 0 else { return false }
+                zone = .content
+                item = 0
+            }
+        case .content:
+            return tab == .launch ? moveInList(direction) : moveInGrid(direction)
+        }
+        return true
+    }
+
+    private mutating func moveInList(_ direction: Direction) -> Bool {
         switch direction {
-        case .up, .down:
-            let zones = zones
-            let next = (zones.firstIndex(of: zone) ?? 0) + (direction == .up ? -1 : 1)
-            guard zones.indices.contains(next) else { return false }
-            zone = zones[next]
-            secondary = false
+        case .up:
+            if item == 0 { zone = .tabs } else { item -= 1 }
+        case .down:
+            guard item < count(tab) - 1 else { return false }
+            item += 1
+        case .left, .right:
+            return false
+        }
+        return true
+    }
+
+    private mutating func moveInGrid(_ direction: Direction) -> Bool {
+        if offset == 1 && item == 0 {
+            switch direction {
+            case .up: zone = .tabs
+            case .right:
+                guard items.shots > 0 else { return false }
+                item = 1
+            case .left, .down: return false
+            }
+            return true
+        }
+        let columns = Self.columns(tab), shot = item - offset
+        let column = shot % columns, row = shot / columns
+        switch direction {
         case .left:
-            if zone == .action {
-                guard secondary else { return false }
-                secondary = false
-                return true
+            if column > 0 {
+                item -= 1
+            } else if offset == 1 {
+                item = 0
+            } else {
+                return false
             }
-            guard zone == .screenshots, shot > 0 else { return false }
-            shot -= 1
         case .right:
-            if zone == .action {
-                guard hasSecondary, !secondary else { return false }
-                secondary = true
-                return true
+            guard column < columns - 1, shot + 1 < items.shots else { return false }
+            item += 1
+        case .up:
+            if row == 0 { zone = .tabs } else { item -= columns }
+        case .down:
+            if shot + columns < items.shots {
+                item += columns
+            } else if (row + 1) * columns < items.shots {
+                item = offset + items.shots - 1
+            } else {
+                return false
             }
-            guard zone == .screenshots, shot < shotCount - 1 else { return false }
-            shot += 1
         }
         return true
     }

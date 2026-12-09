@@ -256,7 +256,11 @@ final class InputRouter: HomeActions {
         case .page:
             if let shot = state.viewer {
                 if !vertical { state.showShot(shot + step) }
-            } else if state.pageFocus.move(direction, hasSecondary: hasSecondary) {
+            } else if let menu = state.pageMenu {
+                if menu == .manage, vertical, let game = state.pageGame {
+                    moveFocus(&state.pageMenuFocus, by: step, count: manageItems(game).count)
+                }
+            } else if state.pageFocus.move(direction) {
                 Feedback.play(.move)
             }
         case .library:
@@ -333,31 +337,35 @@ final class InputRouter: HomeActions {
                 if button == .b { state.viewer = nil }
                 return
             }
-            switch button {
-            case .a:
-                switch pageCommand(state.pageFocus, notSignedIn: !game.isInstalled && !service.storeState.isSignedIn,
-                                   hasSecondary: hasSecondary) {
-                case .primary:
-                    primary(game)
-                case .secondary:
-                    secondary(game)
-                case .signIn:
-                    Feedback.play(.confirm)
-                    state.cover = .signIn
-                case .openShot(let index):
-                    Feedback.play(.select)
-                    state.viewer = index
-                case .none:
-                    break
+            if let menu = state.pageMenu {
+                switch button {
+                case .a:
+                    let options = manageItems(game)
+                    if menu == .manage, options.indices.contains(state.pageMenuFocus) {
+                        state.chooseManage(options[state.pageMenuFocus], for: game)
+                    } else {
+                        Feedback.play(.back)
+                        state.pageMenu = nil
+                    }
+                case .b:
+                    Feedback.play(.back)
+                    state.pageMenu = nil
+                default: break
                 }
+                return
+            }
+            switch button {
+            case .a: pressPage(game)
             case .y:
-                if state.pageFocus.zone == .action, game.isInstalled, game.launches.count > 1, service.canPlay {
+                if game.isInstalled, game.launches.count > 1, service.canPlay {
                     Feedback.play(.select)
                     service.chooseLaunch(game)
                 }
             case .b:
                 Feedback.play(.back)
                 state.page = nil
+            case .leftShoulder, .rightShoulder:
+                if state.pageFocus.switchTab(by: button == .leftShoulder ? -1 : 1) { Feedback.play(.move) }
             case .menu: openMenu()
             default: break
             }
@@ -597,7 +605,45 @@ final class InputRouter: HomeActions {
         }
     }
 
-    private var hasSecondary: Bool { state.pageGame.map { pageSecondary($0, service: service) != nil } ?? false }
+    // A on a game's page: what the controller stands on.
+    private func pressPage(_ game: Game) {
+        switch state.pageFocus.target {
+        case .play?:
+            if needsSignIn(game, service: service) {
+                Feedback.play(.confirm)
+                state.cover = .signIn
+            } else {
+                primary(game)
+            }
+        case .tool(let tool)?:
+            switch tool {
+            case .controller, .manage:
+                Feedback.play(.select)
+                state.pageMenuFocus = 0
+                state.pageMenu = tool == .controller ? .controller : .manage
+            case .secondary:
+                secondary(game)
+            }
+        case .tab?:
+            if state.pageFocus.move(.down) { Feedback.play(.move) }
+        case .change?:
+            Feedback.play(.select)
+            service.chooseLaunch(game)
+        case .shot(let index)?:
+            Feedback.play(.select)
+            state.viewer = index
+        case .launch(let index)?:
+            guard game.launches.indices.contains(index), service.canPlay else { return }
+            Feedback.play(.launch)
+            service.play(game, with: game.launches[index], keeping: service.keptLaunch(for: game) != nil)
+        case .keep?:
+            Feedback.play(.select)
+            let kept = service.keptLaunch(for: game)
+            service.keepLaunch(kept == nil ? game.launch ?? game.launches.first : nil, for: game)
+        case nil:
+            break
+        }
+    }
 
     func secondary(_ game: Game) {
         guard let action = pageSecondary(game, service: service) else { return }

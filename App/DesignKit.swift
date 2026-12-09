@@ -60,6 +60,38 @@ extension AnyTransition {
     }
 }
 
+// The controller's buttons and what they do, on a dark pill, as the mockups draw them. `unit` is the screen's
+// mockup unit, for mockups 920 high.
+struct HintPill: View {
+    let glyphs: [PadButton: String]
+    let hints: [(PadButton, String)]
+    let unit: CGFloat
+
+    var body: some View {
+        HStack(spacing: unit * 38) {
+            ForEach(hints.indices, id: \.self) { index in
+                HStack(spacing: unit * 16) {
+                    Image(systemName: glyphs[hints[index].0] ?? "circle")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: unit * 32, height: unit * 32)
+                    Text(hints[index].1)
+                        .font(.system(size: unit * 28, weight: .medium))
+                        .tracking(-unit * 0.7)
+                }
+                .transition(.opacity)
+            }
+        }
+        .foregroundStyle(Color(hex: 0xebf0f8))
+        .lineLimit(1)
+        .padding(.horizontal, unit * 24)
+        .frame(height: unit * 60)
+        .background(Capsule().fill(Color(hex: 0x242830, opacity: 0.96)))
+        .fixedSize()
+        .animation(.easeInOut(duration: 0.2), value: hints.map(\.1))
+    }
+}
+
 // Buttons sink a little under a finger.
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
@@ -239,7 +271,8 @@ struct BarLine: View {
 // the controller. The account signs in, reconnects or restarts as its state asks; the rest opens quick settings.
 struct StatusCapsule: View {
     // Each screen's mockup draws it its own way.
-    enum Style { case home, library }
+    // A game's page shows only the time, the battery and the network.
+    enum Style { case home, library, page }
     static let textColor = Color(hex: 0xc5ccda)
 
     @ObservedObject var service: SteamService
@@ -256,14 +289,24 @@ struct StatusCapsule: View {
     @State private var batteryRead = false
 
     private var library: Bool { style == .library }
-    private var measures: CapsuleMeasures { library ? .library : .home }
-    private var iconColor: Color { library ? Color(hex: 0xd4dfe9) : Self.textColor }
+    private var page: Bool { style == .page }
+    private var white: Bool { style != .home }
+    private var measures: CapsuleMeasures {
+        switch style {
+        case .home: return .home
+        case .library: return .library
+        case .page: return .page
+        }
+    }
+    private var iconColor: Color { library ? Color(hex: 0xd4dfe9) : page ? .white : Self.textColor }
 
     var body: some View {
         let u = layout
         let m = measures
         HStack(spacing: 0) {
-            if let tap = statusTap {
+            if page {
+                EmptyView()
+            } else if let tap = statusTap {
                 Button {
                     Feedback.play(.select)
                     tap()
@@ -288,12 +331,12 @@ struct StatusCapsule: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Quick settings")
         }
-        .font(.system(size: u(m.text), weight: library ? .semibold : .regular).monospacedDigit())
-        .foregroundStyle(library ? .white : Self.textColor)
+        .font(.system(size: u(m.text), weight: white ? .semibold : .regular).monospacedDigit())
+        .foregroundStyle(white ? .white : Self.textColor)
         .padding(.leading, u(m.leading))
         .padding(.trailing, u(m.trailing))
         .frame(height: u(m.height))
-        .background(Glass(shape: Capsule(), rim: u.line(2.5), fill: library ? 0.1 : 0.13))
+        .background(Glass(shape: Capsule(), rim: u.line(2.5), fill: library ? 0.1 : page ? 0.15 : 0.13))
         .fixedSize()
         .animation(.easeInOut(duration: 0.25), value: padConnected)
         .onAppear {
@@ -335,11 +378,13 @@ struct StatusCapsule: View {
             TimelineView(.everyMinute) { context in
                 Text(context.date, format: .dateTime.hour().minute())
             }
-            .tracking(u(library ? 0 : -0.7))
+            .tracking(u(white ? 0 : -0.7))
             .padding(.leading, u(m.timeGap))
             if battery >= 0 {
+                if page { percent.padding(.leading, u(m.percentGap)) }
                 batteryIcon
-                    .scaleEffect(plugPulse ? 1.18 : 1)
+                    .scaleEffect(m.battery * (plugPulse ? 1.18 : 1), anchor: .leading)
+                    .frame(width: u(47) * m.battery, alignment: .leading)
                     .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: plugPulse ? 6 : 0)
                     .padding(.leading, u(m.batteryGap))
                 if charging {
@@ -349,18 +394,15 @@ struct StatusCapsule: View {
                         .padding(.leading, u(4))
                         .transition(.scale(scale: 0.1).combined(with: .opacity))
                 }
-                Text("\(Int((battery * 100).rounded()))%")
-                    .font(.system(size: u(m.percent)).monospacedDigit())
-                    .foregroundStyle(library ? Color(hex: 0x9fa9bb) : Self.textColor)
-                    .padding(.leading, u(m.percentGap))
+                if !page { percent.padding(.leading, u(m.percentGap)) }
             }
             Group {
-                if library {
+                if white {
                     // The system's glyph for the kind of connection; the mockup's is Wi-Fi.
                     Image(systemName: network.symbol)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: u(34.4), height: u(28))
+                        .frame(width: u(34.4) * (page ? 1.07 : 1), height: u(28))
                         .foregroundStyle(network.online ? iconColor : Palette.problem)
                         .accessibilityLabel(network.online ? "Online" : "Offline")
                 } else {
@@ -380,6 +422,12 @@ struct StatusCapsule: View {
         }
         .frame(height: u(m.height))
         .contentShape(Rectangle().inset(by: -8))
+    }
+
+    private var percent: some View {
+        Text("\(Int((battery * 100).rounded()))%")
+            .font(.system(size: layout(measures.percent), weight: page ? .semibold : .regular).monospacedDigit())
+            .foregroundStyle(library ? Color(hex: 0x9fa9bb) : page ? .white : Self.textColor)
     }
 
     private var batteryIcon: some View {
@@ -494,6 +542,8 @@ struct StatusCapsule: View {
 private struct CapsuleMeasures {
     let height, leading, trailing, avatar, nameGap, text: CGFloat
     let timeGap, batteryGap, percentGap, percent, networkGap, padGap, padWidth: CGFloat
+    // How large the battery is drawn.
+    var battery: CGFloat = 1
 
     static let home = CapsuleMeasures(height: 73.5, leading: 10.5, trailing: 25, avatar: 53.5, nameGap: 15,
                                       text: 29.4, timeGap: 32, batteryGap: 21.5, percentGap: 10, percent: 29.4,
@@ -501,6 +551,10 @@ private struct CapsuleMeasures {
     static let library = CapsuleMeasures(height: 71.4, leading: 9, trailing: 30.8, avatar: 54.8, nameGap: 14,
                                          text: 32.7, timeGap: 25.2, batteryGap: 25.2, percentGap: 11.2, percent: 27.1,
                                          networkGap: 23.8, padGap: 26.3, padWidth: 40)
+    // The game page's mockup, measured in its own units and given here in the home's (1.2228 to one).
+    static let page = CapsuleMeasures(height: 83.1, leading: 31.8, trailing: 35.5, avatar: 0, nameGap: 0, text: 37.9,
+                                      timeGap: 0, batteryGap: 14.7, percentGap: 44, percent: 37.9, networkGap: 31.8,
+                                      padGap: 26.9, padWidth: 47, battery: 1.39)
 }
 
 private struct BarAvatar: View {

@@ -41,7 +41,10 @@ final class HomeState: ObservableObject {
     @Published var housing: HousingSide?
     @Published var focus = FocusGrid(rowCounts: [0, 0, 0])
     @Published var page: UInt32? { didSet { pageChanged(from: oldValue) } }
-    @Published var pageFocus = PageFocus(shotCount: 0)
+    @Published var pageFocus = PageFocus()
+    // The panel over one of the page's tools, and the option the controller is on in it.
+    @Published var pageMenu: PageMenu?
+    @Published var pageMenuFocus = 0
     // The screenshot shown full screen over the page.
     @Published var viewer: Int?
     @Published private(set) var store: [UInt32: StoreDetails] = [:]
@@ -315,8 +318,18 @@ final class HomeState: ObservableObject {
     private func pageChanged(from old: UInt32?) {
         guard page != old else { return }
         viewer = nil
-        pageFocus = PageFocus(shotCount: page.flatMap { store[$0] }?.screenshots.count ?? 0)
+        pageMenu = nil
+        pageFocus = PageFocus()
         if let page { loadStore(page) }
+    }
+
+    func chooseManage(_ item: ManageItem, for game: Game) {
+        Feedback.play(.select)
+        pageMenu = nil
+        switch item {
+        case .launchOptions: pageFocus.show(.launch)
+        case .favorite: extras.toggleFavorite(game.id)
+        }
     }
 
     // The page shows appinfo's details at once and the store's when they come, from its cache or the network.
@@ -328,7 +341,6 @@ final class HomeState: ObservableObject {
             guard let self else { return }
             self.storeLoading.remove(appid)
             if let details { self.store[appid] = details }
-            if self.page == appid { self.pageFocus.setShotCount(details?.screenshots.count ?? 0) }
         }
     }
 
@@ -602,12 +614,14 @@ struct HomeScreen: View {
                     .transition(.screen(calm: calm))
                     .zIndex(1)
             }
-            if showsHints {
-                HintBar(pad: pad, hints: hints)
-                    .padding(.trailing, edgeRowMargin(insets.trailing) + 24)
-                    .padding(.bottom, max(insets.bottom, 12) + 8)
+            if showsHints && pad.connected {
+                let unit = min(size.height / 920, size.width / 2000)
+                HintPill(glyphs: pad.glyphs, hints: hints, unit: unit)
+                    .padding(.trailing, max(edgeRowMargin(insets.trailing), unit * 28))
+                    .padding(.bottom, max(insets.bottom, unit * 28))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                     .allowsHitTesting(false)
+                    .transition(.opacity)
                     .zIndex(1.5)
             }
             MenusOver(state: state, service: service, pad: pad, game: nil, inGame: false, insets: insets)
@@ -620,13 +634,19 @@ struct HomeScreen: View {
                     .zIndex(3)
             }
             if let prompt = state.prompt {
-                Color.black.opacity(0.45)
-                    .onTapGesture { state.answer(nil) }
-                    .transition(.opacity)
-                    .zIndex(4)
-                PromptPanel(prompt: prompt, state: state, pad: pad)
-                    .transition(.scale(scale: 0.95).combined(with: .opacity))
-                    .zIndex(4.1)
+                if prompt.layout == .launch {
+                    LaunchOptionsScreen(prompt: prompt, state: state, pad: pad, insets: insets)
+                        .transition(.opacity)
+                        .zIndex(4)
+                } else {
+                    Color.black.opacity(0.45)
+                        .onTapGesture { state.answer(nil) }
+                        .transition(.opacity)
+                        .zIndex(4)
+                    PromptPanel(prompt: prompt, state: state, pad: pad)
+                        .transition(.scale(scale: 0.95).combined(with: .opacity))
+                        .zIndex(4.1)
+                }
             }
         }
     }
@@ -641,23 +661,26 @@ struct HomeScreen: View {
     private var hints: [(PadButton, String)] {
         if let game = state.pageGame {
             if state.viewer != nil { return [(.b, "Close")] }
-            switch state.pageFocus.zone {
-            case .screenshots: return [(.a, "View"), (.b, "Back")]
-            case .details: return [(.b, "Back")]
-            case .action: break
+            if let menu = state.pageMenu { return menu == .manage ? [(.a, "Select"), (.b, "Close")] : [(.b, "Close")] }
+            var hints: [(PadButton, String)] = []
+            switch state.pageFocus.target {
+            case .play?:
+                let play = pagePlay(game, service: service)
+                if play.enabled { hints.append((.a, play.title)) }
+                if game.isInstalled && game.launches.count > 1 { hints.append((.y, "Launch options")) }
+            case .tool(let tool)?:
+                switch tool {
+                case .controller: hints.append((.a, "Controller support"))
+                case .manage: hints.append((.a, "Options"))
+                case .secondary: if let other = pageSecondary(game, service: service) { hints.append((.a, other.title)) }
+                }
+            case .change?: hints.append((.a, "Change"))
+            case .shot?: hints.append((.a, "View"))
+            case .launch?: hints.append((.a, "Play"))
+            case .keep?: hints.append((.a, "Switch"))
+            case .tab?, nil: break
             }
-            if state.pageFocus.secondary, let other = pageSecondary(game, service: service) {
-                return [(.a, other.title), (.b, "Back")]
-            }
-            if !game.isInstalled && !service.storeState.isSignedIn { return [(.a, "Sign in"), (.b, "Back")] }
-            guard game.canRunHere else { return [(.b, "Back")] }
-            if service.downloads[game.id] != nil { return [(.b, "Back")] }
-            switch game.install {
-            case .installed:
-                return game.launches.count > 1 ? [(.a, "Play"), (.y, "Launch options"), (.b, "Back")]
-                                               : [(.a, "Play"), (.b, "Back")]
-            case .notInstalled, .downloading: return [(.a, "Install"), (.b, "Back")]
-            }
+            return hints + [(.b, "Back")]
         }
         switch state.section {
         case .library:
@@ -825,7 +848,7 @@ private struct CoverLights: View {
 
 // A blur over what scrolls up under the top bar, fading out below it, and only while something does. UIKit's dark
 // blur with its tint layer hidden, so it only blurs: SwiftUI's materials lay a grey veil over theirs.
-private struct BarBlur: UIViewRepresentable {
+struct BarBlur: UIViewRepresentable {
     let shown: Bool
     // How far down, as a share of its height, it stays fully blurred before it fades out.
     let solid: CGFloat
@@ -900,7 +923,7 @@ private final class ScrollMark {
 }
 
 // Whether the list has scrolled up under the top bar, from iOS 18's scroll geometry.
-private struct TracksRise: ViewModifier {
+struct TracksRise: ViewModifier {
     @Binding var risen: Bool
     let threshold: CGFloat
 

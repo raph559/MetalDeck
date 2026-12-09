@@ -789,7 +789,8 @@ final class PromptFlag {
     }
 }
 
-enum PromptLayout { case stacked, row, list }
+// `launch` is the launch options screen: its entries and the switch, with B or a tap outside for Cancel.
+enum PromptLayout { case stacked, row, list, launch }
 
 // What the controller can stand on in a question: an answer or the checkbox.
 enum PromptTarget: Equatable { case choice(Int), flag }
@@ -816,7 +817,8 @@ struct Prompt: Identifiable {
 
     // In the order they are drawn: the answers, with the checkbox before the cancel one. A greyed answer is skipped.
     var targets: [PromptTarget] {
-        var targets = choices.indices.filter { choices[$0].enabled }.map(PromptTarget.choice)
+        var targets = choices.indices.filter { choices[$0].enabled && (layout != .launch || choices[$0].role != .cancel) }
+            .map(PromptTarget.choice)
         if flag != nil {
             let at = targets.firstIndex { target in
                 if case .choice(let index) = target { return choices[index].role == .cancel }
@@ -839,7 +841,7 @@ func launchPrompt(_ game: Game, flag: PromptFlag, choose: @escaping (LaunchEntry
     }
     let cancel = PromptChoice(title: "Cancel", role: .cancel) { choose(nil) }
     return Prompt(title: game.name, message: "", choices: entries + [cancel],
-                  eyebrow: "Play", layout: .list, game: game, flag: flag)
+                  eyebrow: "Launch options", layout: .launch, game: game, flag: flag)
 }
 
 func keptLaunchLine(_ entry: LaunchEntry) -> String {

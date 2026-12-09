@@ -423,6 +423,17 @@ final class SteamService: ObservableObject {
         })
     }
 
+    // The game page's Launch Options: one entry chosen there, kept for next time when its switch is on.
+    func play(_ game: Game, with entry: LaunchEntry, keeping: Bool) {
+        rememberLaunch(keeping ? entry : nil, for: game.id)
+        play(game, with: entry)
+    }
+
+    // The switch alone: on keeps the entry Play would take, off forgets it.
+    func keepLaunch(_ entry: LaunchEntry?, for game: Game) {
+        rememberLaunch(entry, for: game.id)
+    }
+
     private func play(_ game: Game, with entry: LaunchEntry) {
         var chosen = game
         chosen.launch = entry

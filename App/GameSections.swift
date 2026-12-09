@@ -1,128 +1,200 @@
 import SwiftUI
 
-// Below a game's page: the store's description and screenshots, and what appinfo says about the game.
-struct GameSections: View {
+// What a game's page shows under its tabs: how it starts, the store's description, the details and screenshots; all
+// its screenshots; or each way it starts. A new tab's content slides in from the side of the tab it comes from.
+struct PageContent: View {
     let game: Game
     let store: StoreDetails?
     let loading: Bool
     @ObservedObject var state: HomeState
-    let size: CGSize
-    let insets: EdgeInsets
+    @ObservedObject var service: SteamService
+    let layout: PageLayout
+    // A controller is there: its place is drawn.
+    let focused: Bool
+    let calm: Bool
+
+    static func itemID(_ focus: PageFocus) -> String { "page \(focus.tab) \(focus.item)" }
+
+    private var focus: PageFocus { state.pageFocus }
+    private var shots: [StoreScreenshot] { store?.screenshots ?? [] }
+
+    private func on(_ target: PageTarget) -> Bool {
+        focused && state.pageMenu == nil && focus.zone == .content && focus.target == target
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 30) {
-            about
-            if let shots = store?.screenshots, !shots.isEmpty {
-                screenshots(shots)
-                    .id(PageZone.screenshots)
+        let p = layout
+        let step = CGFloat(focus.tabStep)
+        ZStack(alignment: .topLeading) {
+            Group {
+                switch focus.tab {
+                case .info: info(p)
+                case .media: media(p)
+                case .launch: launches(p)
+                }
             }
-            details
-                .id(PageZone.details)
+            .id(focus.tab)
+            .transition(calm ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(x: p(80) * step)),
+                                                      removal: .opacity.combined(with: .offset(x: -p(80) * step))))
         }
-        .padding(.leading, insets.leading + 32)
-        .padding(.trailing, insets.trailing + 32)
-        .padding(.top, 30)
-        .padding(.bottom, max(insets.bottom, 16) + 60)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.background.opacity(0.96))
+        .frame(width: p.right - p.left, alignment: .topLeading)
+        .padding(.leading, p.left)
+        .frame(width: p.size.width, alignment: .topLeading)
+        .animation(.spring(response: 0.4, dampingFraction: 0.9), value: focus.tab)
+    }
+
+    // Game Info: how it starts, what it is and its details on the left; its screenshots two to a row on the right.
+    private func info(_ p: PageLayout) -> some View {
+        let launches = game.isInstalled && game.launches.count > 1
+        return HStack(alignment: .top, spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                if launches {
+                    start(p)
+                        .id("page \(PageTab.info) 0")
+                        .padding(.bottom, p(27.5))
+                }
+                about(p)
+                details(p)
+                    .padding(.top, p(44))
+            }
+            .frame(width: max(p.right - p.left - p(874) - p(48), 0), alignment: .leading)
+            Spacer(minLength: 0)
+            grid(p, columns: 2, cell: p(422), offset: launches ? 1 : 0, tab: .info)
+                .frame(width: p(874), alignment: .topLeading)
+        }
+    }
+
+    private func start(_ p: PageLayout) -> some View {
+        let kept = service.keptLaunch(for: game)
+        let shape = RoundedRectangle(cornerRadius: p(14), style: .continuous)
+        return Button {
+            Feedback.play(.select)
+            service.chooseLaunch(game)
+        } label: {
+            HStack(spacing: p(20)) {
+                HStack(spacing: p(8)) {
+                    Text("Starts with:")
+                        .foregroundStyle(Color(hex: 0xacb3bf))
+                    Text(kept.map { launchChoiceTitle($0, game: game.name) } ?? "Ask each time")
+                        .foregroundStyle(.white)
+                }
+                .lineLimit(1)
+                Spacer(minLength: 0)
+                Text("Change")
+                    .foregroundStyle(Color(hex: 0x61cbf4))
+            }
+            .font(.system(size: p(30)))
+            .tracking(-p(0.75))
+            .padding(.horizontal, p(28))
+            .frame(height: p(76))
+            .background(Glass(shape: shape, rim: p.line(2), fill: 0.08))
+            .overlay(shape.strokeBorder(.white.opacity(on(.change) ? 0.9 : 0), lineWidth: p.line(3)).padding(-p(5)))
+            .animation(.easeOut(duration: 0.15), value: on(.change))
+            .contentShape(shape)
+        }
+        .buttonStyle(PressStyle())
     }
 
     @ViewBuilder
-    private var about: some View {
-        if let store, !store.summary.isEmpty || !store.genres.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                SectionTitle("About")
-                if !store.summary.isEmpty {
-                    Text(store.summary)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Palette.primary.opacity(0.9))
-                        .lineSpacing(3)
-                        .frame(maxWidth: 720, alignment: .leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if !store.genres.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(store.genres, id: \.self) { genre in
-                                Text(genre)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(Palette.primary.opacity(0.85))
-                                    .padding(.horizontal, 12)
-                                    .frame(height: 28)
-                                    .background(Color.white.opacity(0.08), in: Capsule())
-                            }
-                        }
-                    }
-                }
-            }
+    private func about(_ p: PageLayout) -> some View {
+        if let store, !store.summary.isEmpty {
+            Text(store.summary)
+                .font(.system(size: p(30)))
+                .tracking(-p(0.75))
+                .foregroundStyle(Color(hex: 0xbbc2cd))
+                .lineSpacing(p(4.8))
+                .fixedSize(horizontal: false, vertical: true)
         } else if loading {
-            HStack(spacing: 10) {
+            HStack(spacing: p(16)) {
                 ProgressView().tint(Palette.secondary)
                 Text("Loading the store page…")
-                    .font(.system(size: 13))
+                    .font(.system(size: p(28)))
                     .foregroundStyle(Palette.secondary)
             }
         }
     }
 
-    private func screenshots(_ shots: [StoreScreenshot]) -> some View {
-        let width = min(size.width * 0.3, 320)
-        let focusedShot = state.pageFocus.zone == .screenshots ? state.pageFocus.shot : nil
-        return VStack(alignment: .leading, spacing: 12) {
-            SectionTitle("Screenshots")
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 12) {
-                        ForEach(shots.indices, id: \.self) { index in
-                            RemoteArtView(url: shots[index].thumbnail, side: width)
-                                .frame(width: width, height: width * 9 / 16)
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(.white.opacity(focusedShot == index ? 0.7 : 0.06),
-                                                      lineWidth: focusedShot == index ? 2 : 1)
-                                }
-                                .scaleEffect(focusedShot == index ? 1.04 : 1)
-                                .animation(.spring(response: 0.3, dampingFraction: 0.86), value: focusedShot)
-                                .padding(.vertical, 6)
-                                .id(index)
-                                .onTapGesture {
-                                    Feedback.play(.select)
-                                    state.showShot(index)
-                                }
-                        }
+    private func details(_ p: PageLayout) -> some View {
+        let rows = detailRows
+        return VStack(alignment: .leading, spacing: p(30)) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: p(40), alignment: .topLeading),
+                                GridItem(.flexible(), spacing: p(40), alignment: .topLeading)],
+                      alignment: .leading, spacing: p(30)) {
+                ForEach(rows.indices, id: \.self) { index in
+                    VStack(alignment: .leading, spacing: p(10)) {
+                        Text(rows[index].label.uppercased())
+                            .font(.system(size: p(22), weight: .semibold))
+                            .tracking(p(1.1))
+                            .foregroundStyle(Color(hex: 0x9ea6ae))
+                        Text(rows[index].value)
+                            .font(.system(size: p(29), weight: .medium))
+                            .tracking(-p(0.72))
+                            .foregroundStyle(.white)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.horizontal, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .onChange(of: focusedShot) { shot in
-                    guard let shot else { return }
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
-                        proxy.scrollTo(shot, anchor: UnitPoint(x: 0.3, y: 0.5))
+            }
+            if let genres = store?.genres, !genres.isEmpty {
+                FlowRow(spacing: p(14)) {
+                    ForEach(genres, id: \.self) { genre in
+                        Text(genre)
+                            .font(.system(size: p(25), weight: .medium))
+                            .foregroundStyle(Color(hex: 0xd5dae5))
+                            .padding(.horizontal, p(22))
+                            .frame(height: p(48))
+                            .background(Glass(shape: Capsule(), rim: p.line(2), fill: 0.08))
                     }
                 }
             }
         }
     }
 
-    private var details: some View {
-        let rows = detailRows
-        return VStack(alignment: .leading, spacing: 14) {
-            SectionTitle("Details")
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 220, maximum: 340), spacing: 24, alignment: .topLeading)],
-                      alignment: .leading, spacing: 16) {
-                ForEach(rows.indices, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(rows[index].label)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Palette.secondary)
-                        Text(rows[index].value)
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(Palette.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    // Media: every screenshot, four to a row.
+    @ViewBuilder
+    private func media(_ p: PageLayout) -> some View {
+        if shots.isEmpty {
+            about(p)
+        } else {
+            grid(p, columns: 4, cell: (p.right - p.left - 3 * p(30)) / 4, offset: 0, tab: .media)
+        }
+    }
+
+    private func grid(_ p: PageLayout, columns: Int, cell: CGFloat, offset: Int, tab: PageTab) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: p(30), alignment: .topLeading),
+                                 count: columns), alignment: .leading, spacing: p(30)) {
+            ForEach(shots.indices, id: \.self) { index in
+                ShotCell(shot: shots[index], width: cell, layout: p, focused: on(.shot(index))) {
+                    Feedback.play(.select)
+                    state.showShot(index)
                 }
+                .id("page \(tab) \(index + offset)")
             }
+        }
+    }
+
+    // Launch Options: each way the game starts, and the switch that keeps the one taken.
+    private func launches(_ p: PageLayout) -> some View {
+        let kept = service.keptLaunch(for: game)
+        let width = min(p(1005), p.right - p.left)
+        return VStack(alignment: .leading, spacing: p(21)) {
+            ForEach(0..<game.launches.count, id: \.self) { index in
+                let entry = game.launches[index]
+                // With a controller the lit row is its place; by touch, the kept choice.
+                LaunchRow(title: launchChoiceTitle(entry, game: game.name), command: launchCommand(entry),
+                          symbol: launchSymbol(entry), width: width, layout: p,
+                          lit: focused ? on(.launch(index)) : kept == entry) {
+                    Feedback.play(.launch)
+                    service.play(game, with: entry, keeping: kept != nil)
+                }
+                .id("page \(PageTab.launch) \(index)")
+            }
+            KeepSwitch(on: kept != nil, layout: p, focused: on(.keep)) {
+                Feedback.play(.select)
+                service.keepLaunch(kept == nil ? game.launch ?? game.launches.first : nil, for: game)
+            }
+            .id("page \(PageTab.launch) \(game.launches.count)")
+            .padding(.top, p(18))
         }
     }
 
@@ -152,10 +224,8 @@ struct GameSections: View {
         case .partial: rows.append(("Controller", "Partial controller support"))
         case nil: break
         }
-        rows.append(("Runs on", game.canRunHere ? "Linux, on MetalDeck" : "Windows only, not yet on MetalDeck"))
-        if game.canRunHere && !game.isInstalled {
-            if details.download > 0 { rows.append(("Download", "About \(formatSize(bytes: details.download))")) }
-            if details.disk > 0 { rows.append(("Space needed", "About \(formatSize(bytes: details.disk))")) }
+        if game.canRunHere && !game.isInstalled && details.download > 0 {
+            rows.append(("Download", "About \(formatSize(bytes: details.download))"))
         }
         if !details.languages.isEmpty {
             let languages = details.languages
@@ -169,17 +239,62 @@ struct GameSections: View {
     }
 }
 
-private struct SectionTitle: View {
-    let text: String
+// Views laid out left to right, onto the next line when the line is full.
+private struct FlowRow: Layout {
+    let spacing: CGFloat
 
-    init(_ text: String) {
-        self.text = text
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                y += line + spacing
+                x = 0
+                line = 0
+            }
+            x += size.width + spacing
+            line = max(line, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: min(widest, width), height: y + line)
     }
 
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                y += line + spacing
+                x = bounds.minX
+                line = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            line = max(line, size.height)
+        }
+    }
+}
+
+private struct ShotCell: View {
+    let shot: StoreScreenshot
+    let width: CGFloat
+    let layout: PageLayout
+    let focused: Bool
+    let open: () -> Void
+
     var body: some View {
-        Text(text)
-            .font(.system(size: 18, weight: .bold))
-            .foregroundStyle(Palette.primary)
+        let p = layout
+        let shape = RoundedRectangle(cornerRadius: p(14), style: .continuous)
+        RemoteArtView(url: shot.thumbnail, side: width)
+            .frame(width: width, height: width * 9 / 16)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(focused ? 0.9 : 0.22), lineWidth: p.line(focused ? 3 : 2)))
+            .scaleEffect(focused ? 1.04 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.86), value: focused)
+            .contentShape(shape)
+            .onTapGesture(perform: open)
+            .accessibilityAddTraits(.isButton)
     }
 }
 
@@ -220,7 +335,7 @@ struct ScreenshotViewer: View {
                             .font(.system(size: 15, weight: .bold))
                             .foregroundStyle(Palette.primary)
                             .frame(width: 36, height: 36)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .background(Glass(shape: Circle(), rim: 1, fill: 0.14))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Close")
@@ -248,7 +363,7 @@ struct ScreenshotViewer: View {
                 .font(.system(size: 17, weight: .bold))
                 .foregroundStyle(Palette.primary)
                 .frame(width: 44, height: 44)
-                .background(.ultraThinMaterial, in: Circle())
+                .background(Glass(shape: Circle(), rim: 1, fill: 0.14))
         }
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0)
