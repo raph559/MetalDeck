@@ -247,39 +247,6 @@ struct MenuHints: View {
     }
 }
 
-// The time and the battery, plain, over the side menu's game.
-struct MenuClock: View {
-    let layout: MenuLayout
-    @State private var battery = UIDevice.current.batteryLevel
-
-    var body: some View {
-        let u = layout
-        HStack(spacing: u(41.5)) {
-            TimelineView(.everyMinute) { context in
-                Text(context.date, format: .dateTime.hour().minute())
-            }
-            if battery >= 0 {
-                Circle()
-                    .fill(Color(hex: 0xbdbebd))
-                    .frame(width: u(11), height: u(11))
-                    .offset(y: u(2))
-                Text("\(Int((battery * 100).rounded()))%")
-            }
-        }
-        .font(.system(size: u(41), weight: .medium))
-        .foregroundStyle(Color(hex: 0xd4d6d9))
-        .fixedSize()
-        .onAppear {
-            UIDevice.current.isBatteryMonitoringEnabled = true
-            battery = UIDevice.current.batteryLevel
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
-            battery = UIDevice.current.batteryLevel
-        }
-        .allowsHitTesting(false)
-    }
-}
-
 // The account's picture, with the runtime's state on it.
 private struct MenuAvatar: View {
     let avatar: URL?

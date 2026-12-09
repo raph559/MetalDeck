@@ -318,12 +318,7 @@ struct SideMenu: View {
         case .library:
             let count = state.library.all.count
             return count > 0 ? "\(count) games" : nil
-        case .quickSettings:
-            let session = MetalSessionController.shared
-            let rate = session.frameLimit == 0 ? session.fastestRate : session.frameLimit
-            guard session.generating else { return "\(rate) fps" }
-            return "\(rate) fps · x\(session.multiplier == 0 ? session.autoFactor : session.multiplier)"
-        case .resume, .closeGame, .home, .settings, .power:
+        case .resume, .quickSettings, .closeGame, .home, .settings, .power:
             return nil
         }
     }
@@ -393,12 +388,18 @@ struct MenusOver: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .transition(calm ? .opacity : .offset(x: -layout.sideMenuWidth))
                 }
-                // The home's top bar already has the time and the battery.
-                if menu && inGame {
-                    MenuClock(layout: layout)
-                        .frame(height: layout(60))
-                        .padding(.top, layout(66.5))
-                        .padding(.trailing, layout(279))
+                // The home's status capsule, where it stands on the home: over a game it only shows.
+                if menu {
+                    let home = HomeLayout(size: geometry.size, insets: insets)
+                    StatusCapsule(service: service, padConnected: pad.connected, layout: home,
+                                  quick: { state.actions?.openQuick() },
+                                  openSignIn: {
+                                      state.actions?.dismissMenus()
+                                      state.cover = .signIn
+                                  })
+                        .allowsHitTesting(!inGame)
+                        .padding(.top, home.barTop)
+                        .padding(.trailing, home.barTrailing)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .transition(.opacity)
                 }

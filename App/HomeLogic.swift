@@ -436,16 +436,17 @@ func stepLevel(_ value: Double, by step: Int) -> Double {
     min(max(((value * 10).rounded() + Double(step)) / 10, 0), 1)
 }
 
-// The frame limits offered on a screen that shows up to `fastest` frames a second: 0 for all of them, then ProMotion's
-// own rates below it (asked for 90, iOS gave 80).
+// The frame limits offered on a screen that shows up to `fastest` frames a second, the lowest first so that the right
+// arrow raises the limit: ProMotion's own rates below it (asked for 90, iOS gave 80), then 0 for all of them.
 func frameLimits(fastest: Int) -> [Int] {
-    [0] + [80, 60, 30].filter { $0 < fastest }
+    [30, 60, 80].filter { $0 < fastest } + [0]
 }
 
 // The engine counts a limit below 24 or at the screen's rate and above as none (PinguinShownRate).
 func frameLimitIndex(_ stored: Int, in limits: [Int], fastest: Int) -> Int {
-    guard stored >= 24, stored < fastest else { return 0 }
-    return limits.firstIndex(of: stored) ?? 0
+    let all = max(limits.count - 1, 0)
+    guard stored >= 24, stored < fastest else { return all }
+    return limits.firstIndex(of: stored) ?? all
 }
 
 // A download's speed, from its progress over the last `window` seconds of a phase that moves bytes. A new phase or a
