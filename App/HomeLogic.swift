@@ -975,6 +975,9 @@ enum HousingSide: String, Equatable { case leading, trailing }
 
 private let cornerMargin = 12.0
 
+// A device has a housing when iOS keeps a landscape screen's sides clear of more than the rounded corners.
+func hasHousing(leading: Double, trailing: Double) -> Bool { max(leading, trailing) > cornerMargin }
+
 func sideMargins(leading: Double, trailing: Double, housing: HousingSide?) -> (leading: Double, trailing: Double) {
     switch housing {
     case .leading: return (leading, min(trailing, cornerMargin))
@@ -985,6 +988,22 @@ func sideMargins(leading: Double, trailing: Double, housing: HousingSide?) -> (l
 
 // Rows along the top or bottom edge run past the housing, so on both sides they only keep clear of the corners.
 func edgeRowMargin(_ safe: Double) -> Double { min(safe, cornerMargin) }
+
+// The mockups were drawn on an iPhone 16 Pro, whose housing takes 62 of its 402 points, 173.5 of the home's units. The
+// margin they keep beside it is that room plus the design's own gap, here in the home's units.
+let housingGap = 198 - 62.0 * 1125 / 402
+
+// Content beside the housing keeps the room iOS gives it, or only the corners' clearance without one, plus the gap.
+func sideMargin(room: Double, unit: Double) -> Double { max(room, cornerMargin) + housingGap * unit }
+
+// Quick settings keep the home's margin from a housing on their side, and their mockup's 83 units from the edge.
+func quickTrailing(room: Double, homeUnit: Double, menuUnit: Double) -> Double {
+    max(sideMargin(room: room, unit: homeUnit), 83 * menuUnit)
+}
+
+// The top bar runs along the top edge, past the housing: it keeps its place beside the content's column, and the
+// corners' clearance.
+func barMargin(column: Double, offset: Double) -> Double { max(column - offset, cornerMargin) }
 
 // The battery's colour in the top bar: yellow under half, orange under 30 %, red under 20 %, green while charging.
 enum BatteryLevel: Equatable { case normal, low, lower, critical, charging }

@@ -16,7 +16,8 @@ struct HomeLayout {
     init(size: CGSize, insets: EdgeInsets) {
         self.size = size
         unit = min(size.height / 1125, size.width / 2000)
-        column = max(198 * unit, max(insets.leading, insets.trailing) + 4)
+        // The housing's room on both sides, as iOS reports it in landscape: content stays put whichever side it is on.
+        column = sideMargin(room: max(insets.leading, insets.trailing), unit: unit)
         top = max(insets.top - 30 * unit, 0)
     }
 
@@ -32,8 +33,8 @@ struct HomeLayout {
     // The top bar: how far down it sits, how high it is and its margins to the screen's edges.
     var barTop: CGFloat { 42.3 * unit + top }
     var barHeight: CGFloat { 73.5 * unit }
-    var barLeading: CGFloat { column - 112.5 * unit }
-    var barTrailing: CGFloat { column - 115 * unit }
+    var barLeading: CGFloat { barMargin(column: column, offset: 112.5 * unit) }
+    var barTrailing: CGFloat { barMargin(column: column, offset: 115 * unit) }
 }
 
 // A part of a screen coming in from `offset` when the screen opens; with Reduce Motion it only fades in.

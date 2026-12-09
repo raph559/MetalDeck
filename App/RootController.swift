@@ -73,8 +73,11 @@ final class RootController: UIViewController {
         guard let scene = view.window?.windowScene else { return }
         let interface = scene.effectiveGeometry.interfaceOrientation
         let device = UIDevice.current.orientation
+        let safe = view.safeAreaInsets
         let side: HousingSide?
         switch interface {
+        // Without a housing, the safe area keeps nothing more than the corners clear on the sides.
+        case _ where !hasHousing(leading: safe.left, trailing: safe.right): side = nil
         case .landscapeRight: side = .leading
         case .landscapeLeft: side = .trailing
         // A landscape view in an interface that says otherwise: the device's side, which is the other way round, or,
@@ -93,7 +96,14 @@ final class RootController: UIViewController {
         guard interface != housingRead || side != housingSide else { return }
         housingRead = interface
         housingSide = side
-        onHousing?(side, "interface \(interface.rawValue), device \(device.rawValue), view \(view.bounds.size)")
+        onHousing?(side, "interface \(interface.rawValue), device \(device.rawValue), view \(view.bounds.size), "
+                   + "safe area left \(safe.left), right \(safe.right), top \(safe.top), bottom \(safe.bottom)")
+    }
+
+    // The safe area comes once the view is in its window, and the housing is read from it.
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        if appeared { reportHousing() }
     }
 
     func showScreen(_ front: Bool, animated: Bool) {
