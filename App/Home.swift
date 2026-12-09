@@ -296,7 +296,7 @@ final class HomeModel: ObservableObject {
                     return
                 }
                 state.page = appid
-                service.play(game)
+                service.play(game, warn: false)
             }
     }
 }

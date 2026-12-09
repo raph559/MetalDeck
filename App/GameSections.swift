@@ -187,7 +187,7 @@ struct PageContent: View {
                 LaunchRow(title: launchChoiceTitle(entry, game: game.name), command: launchCommand(entry),
                           symbol: launchSymbol(entry), width: width, layout: p,
                           lit: focused ? on(.launch(index)) : kept == entry) {
-                    Feedback.play(.launch)
+                    Feedback.play(service.shortfall == nil ? .launch : .select)
                     service.play(game, with: entry, keeping: kept != nil)
                 }
                 .id("page \(PageTab.launch) \(index)")

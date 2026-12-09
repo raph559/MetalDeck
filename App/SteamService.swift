@@ -84,6 +84,7 @@ final class SteamService: ObservableObject {
 
     private let engine = MetalSessionController.engine
     private let session = MetalSessionController.shared
+    private let network = NetworkStatus.shared
     private var window: UIWindow?
     private var poll: Task<Void, Never>?
     private var watch: EngineWatch?
@@ -295,24 +296,56 @@ final class SteamService: ObservableObject {
         }
     }
 
-    func play(_ game: Game) {
-        guard canPlay, !uninstalling.contains(game.id), case .installed = game.install, game.launch != nil,
-              !updateInProgress(game.id)
-        else { return }
-        // A session started now would find the runtime half written.
-        if downloads[steamRuntimeAppID] != nil {
-            notice = .problem("\(steamRuntimeName) is still downloading. \(game.name) can start once it is installed.")
-            return
-        }
+    // What a game started now would go without, when Play asks first.
+    var shortfall: LaunchShortfall? {
+        launchShortfall(internet: network.online, steamForGames: steamForGames, steamConnected: steamConnected)
+    }
+
+    private var steamConnected: Bool { storeState.isSignedIn && StoreBridge.loggedOn() }
+
+    // The autorun starts its game without the warning.
+    func play(_ game: Game, warn: Bool = true) {
+        guard canStart(game) else { return }
         if game.launches.count > 1 {
             if let entry = keptLaunch(for: game) {
-                play(game, with: entry)
+                play(game, with: entry, warn: warn)
             } else {
                 chooseLaunch(game)
             }
             return
         }
         notice = nil
+        let connected = steamConnected
+        guard warn, let ask, let missing = launchShortfall(internet: network.online, steamForGames: steamForGames,
+                                                           steamConnected: connected) else {
+            launch(game)
+            return
+        }
+        log?("MetalDeck: offline question before \(game.name) starts: "
+             + "\(missing == .noInternet ? "no internet" : "Steam not connected") (store \(storeState.logWord), "
+             + "Steam session \(connected ? "on" : "off"), Steam for games \(steamForGames ? "on" : "off"))")
+        ask(offlinePrompt(game, missing: missing, steamForGames: steamForGames, signedOut: storeState == .notSignedIn,
+                          device: UIDevice.current.model) { [weak self] go in
+            guard let self else { return }
+            self.log?("MetalDeck: offline question for \(game.name): \(go ? "Play anyway" : "Cancel")")
+            if go, self.canStart(game) { self.launch(game) }
+        })
+    }
+
+    // Checked again once Play's questions are answered: a download or an update can start while one is up.
+    private func canStart(_ game: Game) -> Bool {
+        guard canPlay, !uninstalling.contains(game.id), case .installed = game.install, game.launch != nil,
+              !updateInProgress(game.id)
+        else { return false }
+        // A session started now would find the runtime half written.
+        if downloads[steamRuntimeAppID] != nil {
+            notice = .problem("\(steamRuntimeName) is still downloading. \(game.name) can start once it is installed.")
+            return false
+        }
+        return true
+    }
+
+    private func launch(_ game: Game) {
         guard steamForGames else {
             start(game)
             return
@@ -714,11 +747,11 @@ final class SteamService: ObservableObject {
         rememberLaunch(entry, for: game.id)
     }
 
-    private func play(_ game: Game, with entry: LaunchEntry) {
+    private func play(_ game: Game, with entry: LaunchEntry, warn: Bool = true) {
         var chosen = game
         chosen.launch = entry
         chosen.launches = []
-        play(chosen)
+        play(chosen, warn: warn)
     }
 
     private func rememberLaunch(_ entry: LaunchEntry?, for appid: UInt32) {

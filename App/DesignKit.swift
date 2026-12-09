@@ -285,7 +285,7 @@ struct StatusCapsule: View {
     let quick: () -> Void
     let openSignIn: () -> Void
     var style = Style.home
-    @StateObject private var network = NetworkStatus()
+    @ObservedObject private var network = NetworkStatus.shared
     @State private var battery = UIDevice.current.batteryLevel
     @State private var charging = false
     // Plugging in pops the battery and lights it once; the first read after the capsule appears doesn't.
@@ -619,8 +619,9 @@ private struct BarAvatar: View {
     }
 }
 
-// Whether the device is online, for the capsule's signal.
-private final class NetworkStatus: ObservableObject {
+// Whether the device is online, for the capsule's signal and Play's question.
+final class NetworkStatus: ObservableObject {
+    static let shared = NetworkStatus()
     @Published private(set) var online = true
     @Published private(set) var symbol = "wifi"
     private let monitor = NWPathMonitor()
