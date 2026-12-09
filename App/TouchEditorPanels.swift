@@ -11,104 +11,40 @@ private enum EditorLook {
     static let ring = Color(hex: 0x279dff)
 }
 
-// The bar, the panel of the control picked and the controls to add, over the canvas. Each reports where it is drawn,
-// so a finger anywhere else reaches the canvas. The bar stands where no control is under it and steps aside while a
-// control is picked: the control's panel then takes one side of the screen, away from it.
-struct TouchEditorChrome: View {
-    @ObservedObject var model: TouchEditorModel
-    static let space = "touchEditor"
-    private static let barHeight: CGFloat = 52
-    private static let paletteHeight: CGFloat = 90
-    @State private var barWidth: CGFloat = 330
-    @Environment(\.accessibilityReduceMotion) private var calm
+// What the bar shows: where the layout is kept, what can be done to it, or a question before Reset or Cancel acts.
+// Plain values, so the editor measures the bar as it is drawn before it frames it.
+struct EditorBarState: Equatable {
+    var overGame: Bool
+    var forGame: Bool
+    var title: String
+    var gameName: String?
+    var adding: Bool
+    var ask: TouchEditorModel.Ask?
+    var fallbackName: String
 
-    var body: some View {
-        GeometryReader { geometry in
-            let insets = geometry.safeAreaInsets
-            let center = barCenter(size: CGSize(width: barWidth, height: Self.barHeight), area: model.area,
-                                   controls: model.layout.controls.map { $0.frame(in: model.area) })
-            let below = center.y < geometry.size.height / 2
-            ZStack(alignment: .topLeading) {
-                if model.selected == nil {
-                    TouchEditorBar(model: model)
-                        .fixedSize()
-                        .background(GeometryReader { bar in
-                            Color.clear
-                                .onAppear { barWidth = bar.size.width }
-                                .onChange(of: bar.size.width) { barWidth = $0 }
-                        })
-                        .reportFrame("bar", to: model)
-                        .position(center)
-                        .transition(calm ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
-                    if model.adding {
-                        let shift = (Self.barHeight + Self.paletteHeight) / 2 + 10
-                        AddPalette(model: model)
-                            .fixedSize()
-                            .reportFrame("palette", to: model)
-                            .position(x: center.x, y: center.y + (below ? shift : -shift))
-                            .transition(calm ? .opacity : .opacity.combined(with: .offset(y: below ? -12 : 12)))
-                    }
-                }
-                if let control = model.control {
-                    let leading = control.frame(in: model.area).midX > model.bounds.midX
-                    HStack(spacing: 0) {
-                        if !leading { Spacer(minLength: 0) }
-                        ControlPanel(model: model, control: control)
-                            .frame(width: 304)
-                            .frame(maxHeight: geometry.size.height - max(insets.top, 12) - max(insets.bottom, 12))
-                            .reportFrame(leading ? "panel-leading" : "panel-trailing", to: model)
-                        if leading { Spacer(minLength: 0) }
-                    }
-                    .padding(.top, max(insets.top, 12))
-                    .padding(.leading, max(insets.leading, 14))
-                    .padding(.trailing, max(insets.trailing, 14))
-                    .id(leading)
-                    .transition(calm ? .opacity
-                                : .opacity.combined(with: .offset(x: leading ? -40 : 40)))
-                }
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-            .animation(calm ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.86),
-                       value: model.selected == nil)
-            .animation(calm ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.86),
-                       value: model.adding)
-            .animation(calm ? .easeOut(duration: 0.15) : .spring(response: 0.4, dampingFraction: 0.86), value: center)
-        }
-        .ignoresSafeArea(.container)
-        .coordinateSpace(name: Self.space)
-        .foregroundStyle(.white)
+    @MainActor
+    init(_ model: TouchEditorModel) {
+        overGame = model.overGame
+        forGame = model.forGame
+        title = model.family.title
+        gameName = model.gameName
+        adding = model.adding
+        ask = model.ask
+        fallbackName = model.fallbackName
     }
 }
 
-private struct FrameReport: ViewModifier {
-    let key: String
-    let model: TouchEditorModel
-
-    func body(content: Content) -> some View {
-        content.background(GeometryReader { geometry in
-            let frame = geometry.frame(in: .named(TouchEditorChrome.space))
-            Color.clear
-                .onAppear { model.chromeFrames[key] = frame }
-                .onChange(of: frame) { model.chromeFrames[key] = $0 }
-                .onDisappear { model.chromeFrames[key] = nil }
-        })
-    }
+enum EditorBarAction {
+    case scope(Bool), add, reset, cancel, done, confirm, keep
 }
 
-private extension View {
-    func reportFrame(_ key: String, to model: TouchEditorModel) -> some View {
-        modifier(FrameReport(key: key, model: model))
-    }
-}
-
-// Where the layout is kept, what can be done to it, and a question in the bar's place before Reset or Cancel acts.
-private struct TouchEditorBar: View {
-    @ObservedObject var model: TouchEditorModel
-    @Environment(\.accessibilityReduceMotion) private var calm
+struct TouchEditorBar: View {
+    let state: EditorBarState
+    let act: (EditorBarAction) -> Void
 
     var body: some View {
         HStack(spacing: 6) {
-            if let ask = model.ask {
+            if let ask = state.ask {
                 question(ask)
                     .transition(.opacity)
             } else {
@@ -120,58 +56,60 @@ private struct TouchEditorBar: View {
         .frame(height: 52)
         .background(Capsule().fill(EditorLook.panel))
         .overlay(Capsule().strokeBorder(EditorLook.rim, lineWidth: 1))
-        .animation(.easeInOut(duration: 0.18), value: model.ask)
+        .animation(.easeInOut(duration: 0.18), value: state.ask)
+        .fixedSize()
+        .foregroundStyle(.white)
     }
 
     // Over a game the layout is kept for the game alone or for every game of its family; from Settings, for the family.
     @ViewBuilder
     private var tools: some View {
-        if model.overGame {
-            Chips(titles: ["This game", "All games"], chosen: model.forGame ? 0 : 1) { index in
-                model.forGame = index == 0
-                Feedback.play(.move)
-            }
-            .accessibilityLabel("Keep for")
-            .accessibilityValue(model.forGame ? model.gameName ?? "This game" : model.family.title)
+        if state.overGame {
+            Chips(titles: ["This game", "All games"], chosen: state.forGame ? 0 : 1) { act(.scope($0 == 0)) }
+                .accessibilityLabel("Keep for")
+                .accessibilityValue(state.forGame ? state.gameName ?? "This game" : state.title)
         } else {
-            Text(model.family.title)
+            Text(state.title)
                 .font(.system(size: 15, weight: .semibold))
                 .lineLimit(1)
                 .padding(.horizontal, 12)
         }
         Divider().frame(height: 24).overlay(Color.white.opacity(0.12))
-        EditorButton(symbol: "plus", title: nil, lit: model.adding) {
-            model.adding.toggle()
-            Feedback.play(.select)
-        }
-        .accessibilityLabel("Add a control")
-        EditorButton(symbol: "arrow.counterclockwise", title: nil) {
-            model.adding = false
-            model.ask = .reset
-            Feedback.play(.select)
-        }
-        .accessibilityLabel("Reset")
+        EditorButton(symbol: "plus", title: nil, lit: state.adding) { act(.add) }
+            .accessibilityLabel("Add a control")
+        EditorButton(symbol: "arrow.counterclockwise", title: nil) { act(.reset) }
+            .accessibilityLabel("Reset")
         Divider().frame(height: 24).overlay(Color.white.opacity(0.12))
-        EditorButton(symbol: "xmark", title: nil) { model.cancel() }
+        EditorButton(symbol: "xmark", title: nil) { act(.cancel) }
             .accessibilityLabel("Cancel")
-        EditorButton(symbol: "checkmark", title: "Done", lit: true) { model.done() }
+        EditorButton(symbol: "checkmark", title: "Done", lit: true) { act(.done) }
     }
 
     @ViewBuilder
     private func question(_ ask: TouchEditorModel.Ask) -> some View {
-        Text(ask == .reset ? "Go back to \(model.fallbackName)?" : "Leave without keeping your changes?")
+        Text(ask == .reset ? "Go back to \(state.fallbackName)?" : "Leave without keeping your changes?")
             .font(.system(size: 14, weight: .semibold))
             .lineLimit(1)
             .minimumScaleFactor(0.7)
             .padding(.horizontal, 12)
         EditorButton(symbol: ask == .reset ? "arrow.counterclockwise" : "trash", title: ask == .reset ? "Reset" : "Discard",
-                  lit: true) {
-            if ask == .reset { model.reset() } else { model.cancel() }
+                     lit: true) { act(.confirm) }
+        EditorButton(symbol: "arrow.uturn.backward", title: "Keep") { act(.keep) }
+    }
+}
+
+// The panel of the control picked, filling the frame the editor gives it.
+struct PanelRoot: View {
+    @ObservedObject var model: TouchEditorModel
+
+    var body: some View {
+        Group {
+            if let control = model.control {
+                ControlPanel(model: model, control: control)
+            }
         }
-        EditorButton(symbol: "arrow.uturn.backward", title: "Keep") {
-            model.ask = nil
-            Feedback.play(.back)
-        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .foregroundStyle(.white)
     }
 }
 
@@ -234,13 +172,13 @@ private struct Chips: View {
 }
 
 // A control to add, put in the middle and picked at once.
-private struct AddPalette: View {
-    @ObservedObject var model: TouchEditorModel
+struct AddPalette: View {
+    let add: (TouchControlKind) -> Void
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(TouchControlKind.allCases, id: \.self) { kind in
-                Button { model.add(kind) } label: {
+                Button { add(kind) } label: {
                     VStack(spacing: 6) {
                         Image(systemName: symbol(kind)).font(.system(size: 22, weight: .semibold))
                         Text(kind.title).font(.system(size: 12, weight: .semibold))
@@ -254,6 +192,8 @@ private struct AddPalette: View {
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(EditorLook.panel))
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(EditorLook.rim, lineWidth: 1))
+        .fixedSize()
+        .foregroundStyle(.white)
     }
 
     private func symbol(_ kind: TouchControlKind) -> String {

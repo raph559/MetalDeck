@@ -272,8 +272,9 @@ enum TouchAnchor: String, Codable {
     case start, center, end
 }
 
-// Where a control's centre is: so many points in from an edge of the safe area, or from its middle. A control keeps
-// its distance to the edge it is nearest on a screen of another size, and on either landscape side.
+// Where a control's centre is: so many points in from an edge of the whole screen, or from its middle. A control
+// keeps its distance to the edge it is nearest on a screen of another size, and stays where it is when the phone
+// turns over, the sensor housing going to the other side.
 struct TouchPlacement: Codable, Equatable {
     var h: TouchAnchor
     var x: Double
@@ -288,10 +289,10 @@ struct TouchPlacement: Codable, Equatable {
     }
 
     // From a centre on screen: anchored to the edge of the third it is in, or to the middle.
-    init(center: CGPoint, in area: CGRect) {
+    init(center: CGPoint, in screen: CGRect) {
         let cx = Double(center.x), cy = Double(center.y)
-        let left = Double(area.minX), right = Double(area.maxX), width = Double(area.width)
-        let top = Double(area.minY), bottom = Double(area.maxY), height = Double(area.height)
+        let left = Double(screen.minX), right = Double(screen.maxX), width = Double(screen.width)
+        let top = Double(screen.minY), bottom = Double(screen.maxY), height = Double(screen.height)
         if cx < left + width / 3 {
             h = .start
             x = cx - left
@@ -314,21 +315,48 @@ struct TouchPlacement: Codable, Equatable {
         }
     }
 
-    func center(in area: CGRect) -> CGPoint {
+    func center(in screen: CGRect) -> CGPoint {
         let px: Double
         switch h {
-        case .start: px = Double(area.minX) + x
-        case .center: px = Double(area.midX) + x
-        case .end: px = Double(area.maxX) - x
+        case .start: px = Double(screen.minX) + x
+        case .center: px = Double(screen.midX) + x
+        case .end: px = Double(screen.maxX) - x
         }
         let py: Double
         switch v {
-        case .start: py = Double(area.minY) + y
-        case .center: py = Double(area.midY) + y
-        case .end: py = Double(area.maxY) - y
+        case .start: py = Double(screen.minY) + y
+        case .center: py = Double(screen.midY) + y
+        case .end: py = Double(screen.maxY) - y
         }
         return CGPoint(x: px, y: py)
     }
+
+    // The same place measured from the screen's edges, from one measured from the safe area inside these insets.
+    func outside(_ insets: TouchInsets) -> TouchPlacement {
+        var moved = self
+        switch h {
+        case .start: moved.x += insets.left
+        case .center: moved.x += (insets.left - insets.right) / 2
+        case .end: moved.x += insets.right
+        }
+        switch v {
+        case .start: moved.y += insets.top
+        case .center: moved.y += (insets.top - insets.bottom) / 2
+        case .end: moved.y += insets.bottom
+        }
+        return moved
+    }
+}
+
+// The safe area's insets on the screen: MetalDeck's own layouts keep inside them, clear of the sensor housing and the
+// rounded corners; the player's controls go anywhere.
+struct TouchInsets: Equatable {
+    var top = 0.0
+    var left = 0.0
+    var bottom = 0.0
+    var right = 0.0
+
+    static let zero = TouchInsets()
 }
 
 // One control: where it is, its size in points, how opaque, and what it does.
@@ -368,8 +396,8 @@ struct TouchControl: Equatable, Identifiable {
 
     var size: CGSize { CGSize(width: width, height: height) }
 
-    func frame(in area: CGRect) -> CGRect {
-        let center = place.center(in: area)
+    func frame(in screen: CGRect) -> CGRect {
+        let center = place.center(in: screen)
         return CGRect(x: Double(center.x) - width / 2, y: Double(center.y) - height / 2, width: width, height: height)
     }
 
@@ -475,16 +503,17 @@ extension TouchLayout: Codable {
     }
 }
 
-// MetalDeck's own layouts, before the player changes them. Distances are in points from the safe area's edges: the
-// sticks, the d-pad and the face buttons sit low for the thumbs, the triggers and bumpers high but clear of the menu
-// button in the top right corner, and Back, Guide and Start in the top middle.
+// MetalDeck's own layouts, before the player changes them, inside the safe area these insets leave: the sticks, the
+// d-pad and the face buttons sit low for the thumbs, the triggers and bumpers high but clear of the menu button in the
+// top right corner, and Back, Guide and Start in the top middle.
 extension TouchLayout {
-    static func builtIn(_ family: TouchFamily) -> TouchLayout {
+    static func builtIn(_ family: TouchFamily, insets: TouchInsets = .zero) -> TouchLayout {
         let keys = family == .keyboard
         var controls: [TouchControl] = []
         func add(_ kind: TouchControlKind, _ h: TouchAnchor, _ x: Double, _ v: TouchAnchor, _ y: Double,
                  _ width: Double, _ height: Double, _ change: (inout TouchControl) -> Void) {
-            var control = TouchControl(id: controls.count + 1, kind: kind, place: TouchPlacement(h: h, x: x, v: v, y: y),
+            var control = TouchControl(id: controls.count + 1, kind: kind,
+                                       place: TouchPlacement(h: h, x: x, v: v, y: y).outside(insets),
                                        width: width, height: height)
             change(&control)
             controls.append(control)
@@ -528,10 +557,30 @@ enum TouchLayoutScope: Hashable {
 }
 
 // Every layout the player kept: the two defaults once changed, and the games that have their own. A game without its
-// own uses its family's default; a default never changed is MetalDeck's.
+// own uses its family's default; a default never changed is MetalDeck's, which depends on the screen's safe area.
 struct TouchLayouts: Equatable {
     private(set) var families: [String: TouchLayout] = [:]
     private(set) var games: [String: TouchLayout] = [:]
+    // Version 1 measured places from the safe area's edges, version 2 from the screen's.
+    private(set) var version = 2
+
+    var measuredInside: Bool { version < 2 }
+
+    // A version 1 file's places, measured from the screen's edges now: each control stays where it was on this screen.
+    func measuredOutside(_ insets: TouchInsets) -> TouchLayouts {
+        func moved(_ layout: TouchLayout) -> TouchLayout {
+            TouchLayout(controls: layout.controls.map { control in
+                var moved = control
+                moved.place = control.place.outside(insets)
+                return moved
+            })
+        }
+        var layouts = self
+        layouts.families = families.mapValues(moved)
+        layouts.games = games.mapValues(moved)
+        layouts.version = 2
+        return layouts
+    }
 
     func saved(_ scope: TouchLayoutScope) -> TouchLayout? {
         switch scope {
@@ -541,21 +590,22 @@ struct TouchLayouts: Equatable {
     }
 
     // The family's default as it is now.
-    func layout(for family: TouchFamily) -> TouchLayout {
-        families[family.rawValue] ?? .builtIn(family)
+    func layout(for family: TouchFamily, insets: TouchInsets) -> TouchLayout {
+        families[family.rawValue] ?? .builtIn(family, insets: insets)
     }
 
     // What a game plays with, and where that comes from.
-    func inUse(game appid: UInt32?, family: TouchFamily) -> (layout: TouchLayout, scope: TouchLayoutScope) {
+    func inUse(game appid: UInt32?, family: TouchFamily, insets: TouchInsets)
+        -> (layout: TouchLayout, scope: TouchLayoutScope) {
         if let appid, let own = games[String(appid)] { return (own, .game(appid)) }
-        return (layout(for: family), .family(family))
+        return (layout(for: family, insets: insets), .family(family))
     }
 
     // What editing the scope starts from: a game without its own starts from its family's default.
-    func editing(_ scope: TouchLayoutScope, family: TouchFamily) -> TouchLayout {
+    func editing(_ scope: TouchLayoutScope, family: TouchFamily, insets: TouchInsets) -> TouchLayout {
         switch scope {
-        case .family(let family): return layout(for: family)
-        case .game(let appid): return games[String(appid)] ?? layout(for: family)
+        case .family(let family): return layout(for: family, insets: insets)
+        case .game(let appid): return games[String(appid)] ?? layout(for: family, insets: insets)
         }
     }
 
@@ -599,6 +649,7 @@ extension TouchLayouts: Codable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? 1
         families = (try c.decodeIfPresent([String: Lenient<TouchLayout>].self, forKey: .families) ?? [:])
             .compactMapValues(\.value)
             .filter { TouchFamily(rawValue: $0.key) != nil }
@@ -609,7 +660,7 @@ extension TouchLayouts: Codable {
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(1, forKey: .version)
+        try c.encode(version, forKey: .version)
         try c.encode(families, forKey: .families)
         try c.encode(games, forKey: .games)
     }

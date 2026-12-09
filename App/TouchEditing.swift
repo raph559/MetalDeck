@@ -126,31 +126,32 @@ func keptOnScreen(_ center: CGPoint, size: CGSize, bounds: CGRect) -> CGPoint {
                    y: min(max(Double(center.y), Double(bounds.minY) + halfHeight), Double(bounds.maxY) - halfHeight))
 }
 
-// A control being moved lines up with the middle of the safe area and with the other controls' centres when it comes
-// within a few points of them; the lines it took are drawn while it moves.
+// A control being moved lines up with the middle of the screen and with the other controls' centres when it comes
+// within a few points of them; the lines it took are drawn while it moves. Nothing else holds it back but the
+// screen's edges.
 struct SnapResult: Equatable {
     var center: CGPoint
     var vertical: Double?
     var horizontal: Double?
 }
 
-func snappedCenter(_ center: CGPoint, size: CGSize, area: CGRect, bounds: CGRect, others: [CGRect],
-             threshold: Double = 6) -> SnapResult {
+func snappedCenter(_ center: CGPoint, size: CGSize, bounds: CGRect, others: [CGRect],
+                   threshold: Double = 6) -> SnapResult {
     func nearest(_ value: Double, _ lines: [Double]) -> Double? {
         lines.filter { abs($0 - value) <= threshold }.min { abs($0 - value) < abs($1 - value) }
     }
     let kept = keptOnScreen(center, size: size, bounds: bounds)
-    let x = nearest(Double(kept.x), [Double(area.midX)] + others.map { Double($0.midX) })
-    let y = nearest(Double(kept.y), [Double(area.midY)] + others.map { Double($0.midY) })
+    let x = nearest(Double(kept.x), [Double(bounds.midX)] + others.map { Double($0.midX) })
+    let y = nearest(Double(kept.y), [Double(bounds.midY)] + others.map { Double($0.midY) })
     let point = keptOnScreen(CGPoint(x: x ?? Double(kept.x), y: y ?? Double(kept.y)), size: size, bounds: bounds)
     return SnapResult(center: point, vertical: x.flatMap { abs($0 - Double(point.x)) < 0.5 ? $0 : nil },
                       horizontal: y.flatMap { abs($0 - Double(point.y)) < 0.5 ? $0 : nil })
 }
 
-// A control moved to a new centre, placed from the edge it is now nearest.
-func movingControl(_ control: TouchControl, to center: CGPoint, area: CGRect, bounds: CGRect) -> TouchControl {
+// A control moved to a new centre, kept on the screen and placed from the screen's edge it is now nearest.
+func movingControl(_ control: TouchControl, to center: CGPoint, bounds: CGRect) -> TouchControl {
     var moved = control
-    moved.place = TouchPlacement(center: keptOnScreen(center, size: control.size, bounds: bounds), in: area)
+    moved.place = TouchPlacement(center: keptOnScreen(center, size: control.size, bounds: bounds), in: bounds)
     return moved
 }
 
@@ -165,9 +166,9 @@ func resizingControl(_ control: TouchControl, to size: CGSize) -> TouchControl {
 
 // A stick turned floating keeps its place and gets an area around it for a finger to start it in; turned fixed, it is
 // its stick's size again, where the area's middle was.
-func settingFloating(_ floating: Bool, on control: TouchControl, area: CGRect, bounds: CGRect) -> TouchControl {
+func settingFloating(_ floating: Bool, on control: TouchControl, bounds: CGRect) -> TouchControl {
     guard control.kind == .stick, control.floating != floating else { return control }
-    let center = control.place.center(in: area)
+    let center = control.place.center(in: bounds)
     var changed = control
     changed.floating = floating
     if floating {
@@ -178,7 +179,7 @@ func settingFloating(_ floating: Bool, on control: TouchControl, area: CGRect, b
         changed.width = TouchValue.size.clamped(control.stickSize)
         changed.height = changed.width
     }
-    return movingControl(changed, to: center, area: area, bounds: bounds)
+    return movingControl(changed, to: center, bounds: bounds)
 }
 
 // What a stick's target needs: keys move it with W, A, S and D until others are chosen.
@@ -190,8 +191,7 @@ func settingTarget(_ target: StickTarget, on control: TouchControl) -> TouchCont
 }
 
 // A control added in the editor, at `center`, doing what that family of games most likely wants.
-func newControl(_ kind: TouchControlKind, id: Int, family: TouchFamily, center: CGPoint, area: CGRect,
-                bounds: CGRect) -> TouchControl {
+func newControl(_ kind: TouchControlKind, id: Int, family: TouchFamily, center: CGPoint, bounds: CGRect) -> TouchControl {
     let keys = family == .keyboard
     var control = TouchControl(id: id, kind: kind, place: TouchPlacement(h: .center, x: 0, v: .center, y: 0),
                                width: 56, height: 56)
@@ -213,7 +213,7 @@ func newControl(_ kind: TouchControlKind, id: Int, family: TouchFamily, center: 
         control.arms = keys ? [[.key(0xff52)], [.key(0xff54)], [.key(0xff51)], [.key(0xff53)]]
             : [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
     }
-    return movingControl(control, to: center, area: area, bounds: bounds)
+    return movingControl(control, to: center, bounds: bounds)
 }
 
 // Where the editor's bar stands, by its middle: across the safe area's middle, at the top, the bottom, the middle or
@@ -234,6 +234,21 @@ func barCenter(size: CGSize, area: CGRect, controls: [CGRect]) -> CGPoint {
         if best.map({ covered < $0.covered }) ?? true { best = (y, covered) }
     }
     return CGPoint(x: x, y: best?.y ?? places[0])
+}
+
+// The panel of the control picked: down the side of the screen away from it, within the safe area.
+func editorPanelFrame(control: CGRect, bounds: CGRect, area: CGRect, width: Double = 304) -> CGRect {
+    let top = max(Double(area.minY), Double(bounds.minY) + 12)
+    let bottom = min(Double(area.maxY), Double(bounds.maxY) - 12)
+    let x = control.midX > bounds.midX ? max(Double(area.minX), Double(bounds.minX) + 14)
+        : min(Double(area.maxX), Double(bounds.maxX) - 14) - width
+    return CGRect(x: x, y: top, width: width, height: max(bottom - top, 0))
+}
+
+// The controls to add, beside the bar: under it in the top half of the screen, over it in the bottom half.
+func paletteCenter(bar: CGRect, size: CGSize, bounds: CGRect) -> CGPoint {
+    let shift = Double(bar.height + size.height) / 2 + 10
+    return CGPoint(x: Double(bar.midX), y: Double(bar.midY) + (bar.midY < bounds.midY ? shift : -shift))
 }
 
 // What a d-pad's arms send, as a whole: the controller's d-pad, the arrow keys, W, A, S and D, or arms of the player's

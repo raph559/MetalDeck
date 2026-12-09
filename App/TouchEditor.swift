@@ -20,8 +20,11 @@ final class TouchEditorModel: ObservableObject {
     let gameID: UInt32?
     let gameName: String?
     let overGame: Bool
+    // What Reset goes back to: a game's layout to its family's default, a default to MetalDeck's own.
+    let familyLayout: TouchLayout
+    let builtIn: TouchLayout
     // Where Done keeps the layout: the game's own, or the default of its family.
-    @Published var forGame: Bool
+    @Published private(set) var forGame: Bool
     @Published private(set) var layout: TouchLayout
     @Published var selected: Int? {
         didSet { if selected != oldValue { slot = nil } }
@@ -30,19 +33,19 @@ final class TouchEditorModel: ObservableObject {
     @Published var adding = false
     @Published var ask: Ask?
     private let started: TouchLayout
-    private let familyLayout: TouchLayout
-    // The canvas's safe area and bounds, as it was laid out.
-    @Published var area = CGRect.zero
-    @Published var bounds = CGRect.zero
-    // Where the bar and the panels are drawn: only there do touches go to them rather than to the canvas.
-    var chromeFrames: [String: CGRect] = [:]
+    // The screen, as the editor was laid out.
+    var bounds = CGRect.zero
     var finish: ((Bool) -> Void)?
+    // A line for the log for each thing the player does in the editor, so it can be checked on the phone.
+    var note: ((String) -> Void)?
 
-    init(layout: TouchLayout, family: TouchFamily, familyLayout: TouchLayout, gameID: UInt32?, gameName: String?) {
+    init(layout: TouchLayout, family: TouchFamily, familyLayout: TouchLayout, builtIn: TouchLayout, gameID: UInt32?,
+         gameName: String?) {
         self.layout = layout
         started = layout
         self.family = family
         self.familyLayout = familyLayout
+        self.builtIn = builtIn
         self.gameID = gameID
         self.gameName = gameName
         overGame = gameID != nil
@@ -53,8 +56,7 @@ final class TouchEditorModel: ObservableObject {
 
     var changed: Bool { layout != started }
 
-    // What Reset goes back to: the family's default for a game, MetalDeck's own for a default.
-    var fallback: TouchLayout { forGame ? familyLayout : .builtIn(family) }
+    var fallback: TouchLayout { forGame ? familyLayout : builtIn }
 
     var fallbackName: String { forGame ? "the default for \(family.title.lowercased())" : "MetalDeck's layout" }
 
@@ -67,20 +69,42 @@ final class TouchEditorModel: ObservableObject {
         update(value.setting(number, on: control))
     }
 
+    func setForGame(_ forGame: Bool) {
+        guard forGame != self.forGame else { return }
+        self.forGame = forGame
+        Feedback.play(.move)
+        note?("keep for \(forGame ? "this game" : "all \(family.title.lowercased())")")
+    }
+
+    func toggleAdding() {
+        adding.toggle()
+        ask = nil
+        Feedback.play(.select)
+    }
+
     func add(_ kind: TouchControlKind) {
-        let center = CGPoint(x: area.midX, y: area.midY)
-        let control = newControl(kind, id: layout.nextID, family: family, center: center, area: area, bounds: bounds)
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        let control = newControl(kind, id: layout.nextID, family: family, center: center, bounds: bounds)
         layout.controls.append(control)
         adding = false
         selected = control.id
         Feedback.play(.select)
+        note?("added a \(kind.title.lowercased()) (control \(control.id))")
     }
 
     func removeSelected() {
-        guard let selected else { return }
-        layout.remove(selected)
-        self.selected = nil
+        guard let control else { return }
+        layout.remove(control.id)
+        selected = nil
         Feedback.play(.back)
+        note?("removed control \(control.id), a \(control.kind.title.lowercased())")
+    }
+
+    func askReset() {
+        adding = false
+        ask = .reset
+        Feedback.play(.select)
+        note?("reset asked")
     }
 
     func reset() {
@@ -88,11 +112,29 @@ final class TouchEditorModel: ObservableObject {
         selected = nil
         ask = nil
         Feedback.play(.confirm)
+        note?("reset to \(fallbackName)")
+    }
+
+    // The bar's question answered yes: Reset goes back, Discard leaves.
+    func confirm() {
+        switch ask {
+        case .reset?: reset()
+        case .discard?: cancel()
+        case nil: break
+        }
+    }
+
+    // The bar's question answered no.
+    func keep() {
+        guard let asked = ask else { return }
+        ask = nil
+        Feedback.play(.back)
+        note?(asked == .reset ? "reset not done" : "kept editing")
     }
 
     func setFloating(_ floating: Bool) {
         guard let control else { return }
-        update(settingFloating(floating, on: control, area: area, bounds: bounds))
+        update(settingFloating(floating, on: control, bounds: bounds))
     }
 
     func setTarget(_ target: StickTarget) {
@@ -154,27 +196,31 @@ final class TouchEditorModel: ObservableObject {
 
     func done() {
         Feedback.play(.panel(open: false))
+        note?("done, \(changed ? "with changes" : "nothing changed"), kept for \(forGame ? "the game" : family.title.lowercased())")
         finish?(true)
     }
 
     func cancel() {
         if changed && ask != .discard {
+            adding = false
             ask = .discard
             Feedback.play(.select)
+            note?("cancel asked, the changes would be lost")
             return
         }
         Feedback.play(.back)
+        note?(changed ? "cancelled, the changes are dropped" : "cancelled, nothing had changed")
         finish?(false)
     }
 }
 
-// The editor's canvas: the controls as they are drawn over the game. A finger moves the one it lands on, lining it up
-// with the middle and with the others; the round handle at its corner, or a pinch, resizes the one picked.
+// The editor's canvas: the controls as they are drawn over the game. A finger moves the one it lands on, anywhere on
+// the screen, lining it up with the middle and with the others; the round handle at its corner, or a pinch, resizes
+// the one picked.
 final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
     private let model: TouchEditorModel
     private var views: [Int: TouchControlView] = [:]
     private let guides = CAShapeLayer()
-    private let outline = CAShapeLayer()
     private let ring = CAShapeLayer()
     private let handle = UIView()
     private var drag: Drag?
@@ -189,11 +235,7 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
     init(model: TouchEditorModel) {
         self.model = model
         super.init(frame: .zero)
-        for shape in [outline, guides, ring] { layer.addSublayer(shape) }
-        outline.fillColor = UIColor.clear.cgColor
-        outline.strokeColor = UIColor(white: 1, alpha: 0.12).cgColor
-        outline.lineWidth = 1
-        outline.lineDashPattern = [4, 6]
+        for shape in [guides, ring] { layer.addSublayer(shape) }
         guides.strokeColor = UIColor(red: 0x27 / 255, green: 0x9d / 255, blue: 1, alpha: 0.9).cgColor
         guides.lineWidth = 1
         ring.fillColor = UIColor.clear.cgColor
@@ -224,19 +266,9 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
 
     required init?(coder: NSCoder) { nil }
 
-    private var area: CGRect { bounds.inset(by: safeAreaInsets) }
-
     override func layoutSubviews() {
         super.layoutSubviews()
-        if model.area != area { model.area = area }
-        if model.bounds != bounds { model.bounds = bounds }
-        outline.path = UIBezierPath(roundedRect: area, cornerRadius: 16).cgPath
         sync(model.layout)
-    }
-
-    override func safeAreaInsetsDidChange() {
-        super.safeAreaInsetsDidChange()
-        setNeedsLayout()
     }
 
     // The views follow the layout: new controls grow in, removed ones fade out, the rest take their place and size.
@@ -251,7 +283,7 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
             }, completion: { _ in view.removeFromSuperview() })
         }
         for control in layout.controls {
-            let frame = control.frame(in: area)
+            let frame = control.frame(in: bounds)
             let center = keptOnScreen(CGPoint(x: frame.midX, y: frame.midY), size: frame.size, bounds: bounds)
             if let view = views[control.id] {
                 if view.control != control { view.apply(control) }
@@ -357,7 +389,7 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
                 guard let view = views[id] else { return }
                 let target = CGPoint(x: center.x + point.x - finger.x, y: center.y + point.y - finger.y)
                 let others = views.filter { $0.key != id }.map(\.value.frame)
-                let snap = snappedCenter(target, size: view.bounds.size, area: area, bounds: bounds, others: others)
+                let snap = snappedCenter(target, size: view.bounds.size, bounds: bounds, others: others)
                 view.center = snap.center
                 drawGuides(snap)
                 placeRing(on: id, animated: false)
@@ -371,7 +403,7 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
         default:
             if case .move(let id, _, _)? = drag, let view = views[id], let control = model.layout.control(id) {
                 drag = nil
-                model.update(movingControl(control, to: view.center, area: area, bounds: bounds))
+                model.update(movingControl(control, to: view.center, bounds: bounds))
             }
             drag = nil
             drawGuides(nil)
@@ -410,35 +442,241 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
     }
 }
 
-// The editor over everything: a veil over the game, or the app's dark ground over the home, the canvas, and the bar
-// and panels drawn in SwiftUI over it, which let a finger through wherever they draw nothing.
-final class TouchEditorView: UIView {
+// The editor over everything: a veil over the game, or the app's dark ground over the home, the canvas, and over it
+// the bar, the controls to add and the panel of the control picked. Each of those three is a view of its own, framed
+// here: a finger reaches it exactly where it is drawn, and the canvas everywhere else.
+final class TouchEditorController: UIViewController {
     let model: TouchEditorModel
     let canvas: TouchEditorCanvas
-    let host: UIHostingController<TouchEditorChrome>
+    private let bar: UIHostingController<TouchEditorBar>
+    private let palette: UIHostingController<AddPalette>
+    private let panel: UIHostingController<PanelRoot>
+    private var watching: Set<AnyCancellable> = []
+    private var refreshing = false
+    private var panelLeading: Bool?
+    private var laidOutLogged = false
+    // The screen and safe area the chrome was last framed for.
+    private var framedFor: (bounds: CGRect, insets: UIEdgeInsets)?
 
     init(model: TouchEditorModel) {
         self.model = model
         canvas = TouchEditorCanvas(model: model)
-        host = UIHostingController(rootView: TouchEditorChrome(model: model))
-        super.init(frame: .zero)
-        backgroundColor = model.overGame ? UIColor(white: 0, alpha: 0.45)
-            : UIColor(red: 0x07 / 255, green: 0x0a / 255, blue: 0x10 / 255, alpha: 1)
-        host.view.backgroundColor = .clear
-        for view in [canvas, host.view!] {
-            view.frame = bounds
-            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            addSubview(view)
-        }
+        bar = UIHostingController(rootView: TouchEditorBar(state: EditorBarState(model), act: { _ in }))
+        palette = UIHostingController(rootView: AddPalette(add: { _ in }))
+        panel = UIHostingController(rootView: PanelRoot(model: model))
+        super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard self.point(inside: point, with: event), !isHidden, isUserInteractionEnabled else { return nil }
-        if model.chromeFrames.values.contains(where: { $0.contains(point) }) {
-            return host.view.hitTest(convert(point, to: host.view), with: event) ?? canvas
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = model.overGame ? UIColor(white: 0, alpha: 0.45)
+            : UIColor(red: 0x07 / 255, green: 0x0a / 255, blue: 0x10 / 255, alpha: 1)
+        canvas.frame = view.bounds
+        canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(canvas)
+        // Framed here, inside the safe area: only the number pad moves the panel's content.
+        if #available(iOS 16.4, *) {
+            panel.safeAreaRegions = .keyboard
+            bar.safeAreaRegions = []
+            palette.safeAreaRegions = []
         }
-        return canvas
+        let hosts: [UIViewController] = [panel, bar, palette]
+        for host in hosts {
+            addChild(host)
+            host.view.backgroundColor = .clear
+            // What shows of it is where it takes a finger.
+            host.view.clipsToBounds = true
+            view.addSubview(host.view)
+            host.didMove(toParent: self)
+        }
+        palette.rootView = AddPalette { [weak self] kind in self?.model.add(kind) }
+        for hidden in [palette.view!, panel.view!] {
+            hidden.alpha = 0
+            hidden.isHidden = true
+        }
+        // A change of the model comes before the model holds it: the chrome is laid out again once it does.
+        model.objectWillChange.sink { [weak self] _ in self?.refreshSoon() }.store(in: &watching)
+    }
+
+    // Framed again only for a new screen size or safe area, so a layout pass never cuts a fade short.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let bounds = view.bounds, insets = view.safeAreaInsets
+        if let framed = framedFor, framed.bounds == bounds, framed.insets == insets { return }
+        framedFor = (bounds, insets)
+        model.bounds = bounds
+        refresh(animated: false)
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        view.setNeedsLayout()
+    }
+
+    func animateIn() {
+        view.alpha = 0
+        if !UIAccessibility.isReduceMotionEnabled { canvas.transform = CGAffineTransform(scaleX: 0.97, y: 0.97) }
+        UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
+            self.view.alpha = 1
+            self.canvas.transform = .identity
+        }
+    }
+
+    func animateOut(done: @escaping () -> Void) {
+        view.isUserInteractionEnabled = false
+        view.endEditing(true)
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn], animations: {
+            self.view.alpha = 0
+        }, completion: { _ in done() })
+    }
+
+    private func refreshSoon() {
+        guard !refreshing else { return }
+        refreshing = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshing = false
+            self.refresh(animated: true)
+        }
+    }
+
+    private func act(_ action: EditorBarAction) {
+        switch action {
+        case .scope(let forGame): model.setForGame(forGame)
+        case .add: model.toggleAdding()
+        case .reset: model.askReset()
+        case .cancel: model.cancel()
+        case .done: model.done()
+        case .confirm: model.confirm()
+        case .keep: model.keep()
+        }
+    }
+
+    // The bar stands where no control is under it while nothing is picked, the controls to add beside it; the panel of
+    // the control picked takes the side of the screen away from that control.
+    private func refresh(animated: Bool) {
+        let bounds = view.bounds
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let area = bounds.inset(by: view.safeAreaInsets)
+        let barShown = model.selected == nil
+        var barFrame = CGRect.zero
+        if barShown {
+            bar.rootView = TouchEditorBar(state: EditorBarState(model)) { [weak self] action in self?.act(action) }
+            let size = bar.sizeThatFits(in: CGSize(width: bounds.width - 20, height: 120))
+            let center = barCenter(size: size, area: area, controls: model.layout.controls.map { $0.frame(in: bounds) })
+            barFrame = CGRect(x: Double(center.x - size.width / 2), y: Double(center.y - size.height / 2),
+                              width: Double(size.width), height: Double(size.height))
+            place(bar.view, barFrame, animated: animated && !bar.view.isHidden && bar.view.alpha > 0)
+            if !laidOutLogged {
+                laidOutLogged = true
+                model.note?(String(format: "laid out on a %.0fx%.0f screen, safe area %.0f %.0f %.0f %.0f, bar at %.0f,%.0f %.0fx%.0f",
+                                   bounds.width, bounds.height, view.safeAreaInsets.top, view.safeAreaInsets.left,
+                                   view.safeAreaInsets.bottom, view.safeAreaInsets.right, barFrame.minX, barFrame.minY,
+                                   barFrame.width, barFrame.height))
+            }
+        }
+        reveal(bar.view, barShown, from: .zero, scale: 0.96, animated: animated)
+        let paletteShown = barShown && model.adding
+        if paletteShown {
+            let size = palette.sizeThatFits(in: CGSize(width: bounds.width - 20, height: 200))
+            let center = paletteCenter(bar: barFrame, size: size, bounds: bounds)
+            place(palette.view, CGRect(x: Double(center.x - size.width / 2), y: Double(center.y - size.height / 2),
+                                       width: Double(size.width), height: Double(size.height)), animated: false)
+        }
+        reveal(palette.view, paletteShown, from: CGPoint(x: 0, y: barFrame.midY < bounds.midY ? -12 : 12),
+               animated: animated)
+        if let control = model.control {
+            let controlFrame = control.frame(in: bounds)
+            let leading = controlFrame.midX > bounds.midX
+            let frame = editorPanelFrame(control: controlFrame, bounds: bounds, area: area)
+            if panelLeading != nil && panelLeading != leading && !panel.view.isHidden {
+                // To the other side: out where it was, in where it goes.
+                panelLeading = leading
+                reveal(panel.view, false, from: CGPoint(x: leading ? 40 : -40, y: 0), animated: animated) { [weak self] in
+                    guard let self, self.model.control != nil, self.panelLeading == leading else { return }
+                    self.place(self.panel.view, frame, animated: false)
+                    self.reveal(self.panel.view, true, from: CGPoint(x: leading ? -40 : 40, y: 0), animated: animated)
+                }
+            } else {
+                panelLeading = leading
+                place(panel.view, frame, animated: false)
+                reveal(panel.view, true, from: CGPoint(x: leading ? -40 : 40, y: 0), animated: animated)
+            }
+        } else {
+            reveal(panel.view, false, from: CGPoint(x: panelLeading == true ? -40 : 40, y: 0), animated: animated)
+            panelLeading = nil
+        }
+    }
+
+    // A frame set through bounds and centre, which hold under a transform where a frame doesn't.
+    private func place(_ view: UIView, _ frame: CGRect, animated: Bool) {
+        let move = {
+            view.bounds = CGRect(origin: .zero, size: frame.size)
+            view.center = CGPoint(x: frame.midX, y: frame.midY)
+        }
+        if animated && !UIAccessibility.isReduceMotionEnabled {
+            UIView.animate(withDuration: 0.35, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0,
+                           options: [.beginFromCurrentState, .allowUserInteraction], animations: move)
+        } else {
+            move()
+        }
+    }
+
+    // In from `offset` and `scale` with a fade, or back out the same way; with Reduce Motion, the fade alone. A hidden
+    // view takes no touches.
+    private func reveal(_ view: UIView, _ shown: Bool, from offset: CGPoint, scale: CGFloat = 1, animated: Bool,
+                        then: (() -> Void)? = nil) {
+        let calm = UIAccessibility.isReduceMotionEnabled
+        let away = calm ? .identity : CGAffineTransform(translationX: offset.x, y: offset.y).scaledBy(x: scale, y: scale)
+        if shown {
+            view.isUserInteractionEnabled = true
+            guard view.isHidden || view.alpha < 1 else {
+                then?()
+                return
+            }
+            if view.isHidden {
+                view.isHidden = false
+                view.alpha = 0
+                view.transform = away
+            }
+            let change = {
+                view.alpha = 1
+                view.transform = .identity
+            }
+            if animated {
+                UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.86, initialSpringVelocity: 0,
+                               options: [.beginFromCurrentState, .allowUserInteraction], animations: change,
+                               completion: { _ in then?() })
+            } else {
+                change()
+                then?()
+            }
+        } else {
+            view.isUserInteractionEnabled = false
+            guard !view.isHidden else {
+                then?()
+                return
+            }
+            let change = {
+                view.alpha = 0
+                view.transform = away
+            }
+            let finish = { (_: Bool) in
+                if !view.isUserInteractionEnabled {
+                    view.isHidden = true
+                    view.transform = .identity
+                }
+                then?()
+            }
+            if animated {
+                UIView.animate(withDuration: 0.18, delay: 0, options: [.beginFromCurrentState, .curveEaseIn],
+                               animations: change, completion: finish)
+            } else {
+                change()
+                finish(true)
+            }
+        }
     }
 }
