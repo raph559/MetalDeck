@@ -195,7 +195,6 @@ final class InputRouter: HomeActions {
     private var quickItems: [SettingItem] {
         state.settings.quickItems(inGame: menuOverGame) { [weak self] in self?.showKeyboard() }
     }
-    private var settingsItems: [SettingItem] { settingsGroups(state: state, service: service).flatMap(\.items) }
     private var downloadIDs: [UInt32] { downloadEntries(library: state.library, service: service).map(\.id) }
 
     // Said once, the first time a controller is on the home with nothing else asked.
@@ -249,12 +248,7 @@ final class InputRouter: HomeActions {
                 Feedback.play(items[state.quickFocus].cue)
             }
         case .settings:
-            let items = settingsItems
-            if vertical {
-                moveFocus(&state.settingsFocus, by: step, count: items.count)
-            } else if items.indices.contains(state.settingsFocus), items[state.settingsFocus].step(by: step) {
-                Feedback.play(items[state.settingsFocus].cue)
-            }
+            moveSettings(direction)
         case .downloads:
             if vertical && state.downloadsFocus.move(by: step, in: downloadIDs) { Feedback.play(.move) }
         case .home:
@@ -403,19 +397,7 @@ final class InputRouter: HomeActions {
             default: break
             }
         case .settings:
-            switch button {
-            case .a:
-                let items = settingsItems
-                if items.indices.contains(state.settingsFocus) {
-                    items[state.settingsFocus].activate()
-                    Feedback.play(items[state.settingsFocus].cue)
-                }
-            case .b:
-                Feedback.play(.back)
-                state.leaveSettings()
-            case .menu: openMenu()
-            default: break
-            }
+            pressSettings(button)
         case .signIn:
             switch button {
             case .a:

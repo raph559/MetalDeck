@@ -80,7 +80,7 @@ final class HomeState: ObservableObject {
     // A game starting over the home (LaunchCurtain).
     @Published var launchShow: LaunchShow?
     @Published var downloadsFocus = ItemFocus<UInt32>()
-    @Published var settingsFocus = 0
+    @Published var settingsPlace = SettingsPlace()
     // Sign-in, Diagnostics or Logs over the home: the controller leaves the home alone meanwhile.
     @Published var cover: HomeCover?
     var modalOpen: Bool { cover != nil }
@@ -365,7 +365,7 @@ final class HomeState: ObservableObject {
             refreshShelf(resetFocus: false)
         case .settings:
             if self.section != .settings {
-                settingsFocus = 0
+                settingsPlace = SettingsPlace()
                 settingsReturn = self.section == .library ? .library : .home
             }
         case .home, .downloads:
@@ -607,8 +607,9 @@ struct HomeScreen: View {
                     .transition(.screen(calm: calm))
                     .zIndex(0.8)
             case .settings:
+                // Settings brings its own parts in one after the other, as the library does.
                 SettingsScreen(state: state, settings: state.settings, service: service, pad: pad, insets: insets)
-                    .transition(.screen(calm: calm))
+                    .transition(.asymmetric(insertion: .opacity, removal: .screen(calm: calm)))
                     .zIndex(0.8)
             case .home:
                 EmptyView()
@@ -665,6 +666,7 @@ struct HomeScreen: View {
     private var showsHints: Bool {
         !(state.menuOpen || state.quickOpen || state.powerOpen || state.prompt != nil)
             && !(state.libraryOpen && state.page == nil)
+            && !(state.section == .settings && state.page == nil)
             && !(state.section == .home && state.page == nil && !state.showsSignIn(service))
     }
 
