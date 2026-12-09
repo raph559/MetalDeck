@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 extension SideMenuItem {
@@ -158,6 +159,8 @@ struct SideMenu: View {
             Color.clear
             if inGame {
                 header.modifier(entrance(delay: 0.03))
+            } else {
+                account.modifier(entrance(delay: 0.03))
             }
             ZStack(alignment: .topLeading) {
                 if state.powerOpen {
@@ -171,14 +174,22 @@ struct SideMenu: View {
         }
         .offset(x: u.leadingShift)
         .overlay(alignment: .bottomLeading) {
-            if pad.connected {
-                MenuHints(glyphs: pad.glyphs,
-                          hints: [(.a, "Select"), (.b, state.powerOpen ? "Back" : inGame ? "Resume" : "Close")],
-                          measures: .side, layout: u)
-                    .modifier(Entrance(shown: shown, offset: CGSize(width: 0, height: u(50)), delay: 0.12, calm: calm))
-                    .padding(.leading, u(254) + u.leadingShift)
-                    .padding(.bottom, u(97))
+            // The controller's buttons, or without one real figures: the bottom is never empty.
+            ZStack(alignment: .bottomLeading) {
+                if pad.connected {
+                    MenuHints(glyphs: pad.glyphs,
+                              hints: [(.a, "Select"), (.b, state.powerOpen ? "Back" : inGame ? "Resume" : "Close")],
+                              measures: .side, layout: u)
+                        .transition(.opacity)
+                } else {
+                    MenuStatus(items: inGame ? gameStatus : awayStatus, layout: u)
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeOut(duration: 0.2), value: pad.connected)
+            .modifier(Entrance(shown: shown, offset: CGSize(width: 0, height: u(50)), delay: 0.12, calm: calm))
+            .padding(.leading, u(254) + u.leadingShift)
+            .padding(.bottom, u(97))
         }
         .frame(width: u.sideMenuWidth)
         .frame(maxHeight: .infinity)
@@ -271,12 +282,85 @@ struct SideMenu: View {
         .allowsHitTesting(false)
     }
 
+    // Away from a game: the account at the top, where the game stands in one.
+    private var account: some View {
+        let u = layout
+        return ZStack(alignment: .topLeading) {
+            MenuAccount(service: service, layout: u, action: openAccount)
+                .offset(x: u(281), y: u(50))
+            Color.white.opacity(0.115)
+                .frame(width: u(896), height: u.line(3.4))
+                .offset(x: u(281), y: u(193))
+        }
+    }
+
+    private func openAccount() {
+        switch service.storeState {
+        case .error:
+            service.connectStore()
+        case .signedIn where service.engineState == .stopped:
+            service.restartEngine()
+        default:
+            state.actions?.dismissMenus()
+            state.cover = .signIn
+        }
+    }
+
     private func detail(_ item: SideMenuItem) -> String? {
-        guard item == .downloads, let summary = downloadSummary(library: state.library, service: service),
-              !summary.paused else { return nil }
-        let percent = summary.fraction.map { "\(Int(($0 * 100).rounded(.down)))%" }
-        if summary.count > 1 { return [String(summary.count), percent].compactMap { $0 }.joined(separator: " · ") }
-        return percent ?? "…"
+        switch item {
+        case .downloads:
+            guard let summary = downloadSummary(library: state.library, service: service), !summary.paused else {
+                return nil
+            }
+            let percent = summary.fraction.map { "\(Int(($0 * 100).rounded(.down)))%" }
+            if summary.count > 1 { return [String(summary.count), percent].compactMap { $0 }.joined(separator: " · ") }
+            return percent ?? "…"
+        case .library:
+            let count = state.library.all.count
+            return count > 0 ? "\(count) games" : nil
+        case .quickSettings:
+            let session = MetalSessionController.shared
+            let rate = session.frameLimit == 0 ? session.fastestRate : session.frameLimit
+            guard session.generating else { return "\(rate) fps" }
+            return "\(rate) fps · x\(session.multiplier == 0 ? session.autoFactor : session.multiplier)"
+        case .resume, .closeGame, .home, .settings, .power:
+            return nil
+        }
+    }
+
+    // Over a game: how it is made to run, and how the phone bears it.
+    private func gameStatus() -> [MenuStatusItem] {
+        let session = MetalSessionController.shared
+        let thermal: (String, Color?) = {
+            switch ProcessInfo.processInfo.thermalState {
+            case .nominal: return ("Nominal", nil)
+            case .fair: return ("Fair", nil)
+            case .serious: return ("Serious", Palette.waiting)
+            case .critical: return ("Critical", Palette.problem)
+            @unknown default: return ("Unknown", nil)
+            }
+        }()
+        let generation = session.generating
+            ? "x\(session.multiplier == 0 ? session.autoFactor : session.multiplier)" : "Off"
+        return [MenuStatusItem(label: "Generation", value: generation),
+                MenuStatusItem(label: "Thermal", value: thermal.0, tint: thermal.1),
+                MenuStatusItem(label: "Memory left", value: formatSize(bytes: Int64(os_proc_available_memory())))]
+    }
+
+    // Away from a game: the downloads, the room left for games, and what runs.
+    private func awayStatus() -> [MenuStatusItem] {
+        let downloads: String = {
+            guard let summary = downloadSummary(library: state.library, service: service) else { return "None" }
+            if summary.paused { return "Paused" }
+            let percent = summary.fraction.map { "\(Int(($0 * 100).rounded(.down)))%" }
+            return [summary.count > 1 ? "\(summary.count)" : nil, percent].compactMap { $0 }.joined(separator: " · ")
+        }()
+        let key = URLResourceKey.volumeAvailableCapacityForImportantUsageKey
+        let free = (try? MetalSessionController.engine.supportDirectory().resourceValues(forKeys: [key]))?
+            .volumeAvailableCapacityForImportantUsage
+        return [MenuStatusItem(label: "Downloads", value: downloads),
+                MenuStatusItem(label: "Storage", value: free.map { "\(formatSize(bytes: $0)) free" } ?? "Unknown"),
+                MenuStatusItem(label: "MetalDeck", value: appVersion())]
     }
 }
 
