@@ -629,13 +629,16 @@ struct HomeScreen: View {
                     .zIndex(1.5)
             }
             if let show = state.launchShow {
-                LaunchCurtain(show: show, game: state.library.games[show.game], service: service) {
+                LaunchCurtain(show: show, game: state.library.games[show.game], service: service,
+                              openMenu: { state.actions?.openMenu() }) {
                     if state.launchShow?.id == show.id { state.launchShow = nil }
                 }
                 .id(show.id)
                 .zIndex(1.8)
             }
-            MenusOver(state: state, service: service, pad: pad, game: nil, inGame: false, insets: insets)
+            // While a game starts, its menu: Close game stops the start.
+            let starting = state.launchShow.flatMap { $0.back ? nil : state.library.games[$0.game] }
+            MenusOver(state: state, service: service, pad: pad, game: starting, inGame: starting != nil, insets: insets)
                 .zIndex(2)
             if let notice = service.notice {
                 NoticeBanner(notice: notice)

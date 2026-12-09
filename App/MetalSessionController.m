@@ -118,11 +118,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     if (handler) handler();
 }
 
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = UIColor.blackColor;
-    _hud = [[PerformanceHUD alloc] initWithSource:_screen];
-
++ (UIButton *)menuButton {
     // Dark glass like the app's menus, small so the game stays clear: a 36 point disc in a 44 point touch area.
     UIButtonConfiguration *menuConfig = [UIButtonConfiguration plainButtonConfiguration];
     menuConfig.image = [UIImage systemImageNamed:@"ellipsis"
@@ -137,10 +133,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     glass.strokeWidth = 1;
     glass.backgroundInsets = NSDirectionalEdgeInsetsMake(4, 4, 4, 4);
     menuConfig.background = glass;
-    _menuButton = [UIButton buttonWithConfiguration:menuConfig primaryAction:nil];
-    _menuButton.accessibilityLabel = @"Menu";
+    UIButton *button = [UIButton buttonWithConfiguration:menuConfig primaryAction:nil];
+    button.accessibilityLabel = @"Menu";
     // Pressed it sinks and dims; with Reduce Motion it only dims.
-    _menuButton.configurationUpdateHandler = ^(UIButton *button) {
+    button.configurationUpdateHandler = ^(UIButton *button) {
         BOOL down = button.isHighlighted;
         BOOL calm = UIAccessibilityIsReduceMotionEnabled();
         [UIView animateWithDuration:0.14 delay:0
@@ -150,6 +146,26 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
             button.alpha = down ? 0.55 : 0.85;
         } completion:nil];
     };
+    return button;
+}
+
++ (void)placeMenuButton:(UIButton *)button inView:(UIView *)view {
+    button.translatesAutoresizingMaskIntoConstraints = NO;
+    // The disc 16 points down and 20 in from the screen's edges.
+    [NSLayoutConstraint activateConstraints:@[
+        [button.topAnchor constraintEqualToAnchor:view.topAnchor constant:12],
+        [button.trailingAnchor constraintEqualToAnchor:view.trailingAnchor constant:-16],
+        [button.widthAnchor constraintEqualToConstant:44],
+        [button.heightAnchor constraintEqualToConstant:44],
+    ]];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.blackColor;
+    _hud = [[PerformanceHUD alloc] initWithSource:_screen];
+
+    _menuButton = [MetalSessionController menuButton];
     [_menuButton addTarget:self action:@selector(openAppMenu) forControlEvents:UIControlEventPrimaryActionTriggered];
 
     _status = [UIView new];
@@ -213,10 +229,6 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [_hud.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
         [_hud.trailingAnchor constraintLessThanOrEqualToAnchor:_menuButton.leadingAnchor constant:-8],
         hudWidth,
-        [_menuButton.topAnchor constraintEqualToAnchor:safe.topAnchor constant:4],
-        [_menuButton.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-4],
-        [_menuButton.widthAnchor constraintEqualToConstant:44],
-        [_menuButton.heightAnchor constraintEqualToConstant:44],
         [_status.centerXAnchor constraintEqualToAnchor:all.centerXAnchor],
         [_status.centerYAnchor constraintEqualToAnchor:all.centerYAnchor],
         [_status.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor multiplier:0.8],

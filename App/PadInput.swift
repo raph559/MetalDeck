@@ -187,9 +187,14 @@ final class InputRouter: HomeActions {
                      launchShown: state.launchShow.map { !$0.back } ?? false)
     }
 
-    private var menuItems: [SideMenuItem] { sideMenuItems(inGame: inGame) }
-    private var power: [PowerItem] { currentPowerItems(state: state, service: service, inGame: inGame) }
-    private var quickItems: [SettingItem] { state.settings.quickItems(inGame: inGame) { [weak self] in self?.showKeyboard() } }
+    // The menus speak of the game over a game, and of the one starting while its picture fills the screen, so that
+    // Close game stops the start.
+    private var menuOverGame: Bool { inGame || state.launchShow.map { !$0.back } == true }
+    private var menuItems: [SideMenuItem] { sideMenuItems(inGame: menuOverGame) }
+    private var power: [PowerItem] { currentPowerItems(state: state, service: service, inGame: menuOverGame) }
+    private var quickItems: [SettingItem] {
+        state.settings.quickItems(inGame: menuOverGame) { [weak self] in self?.showKeyboard() }
+    }
     private var settingsItems: [SettingItem] { settingsGroups(state: state, service: service).flatMap(\.items) }
     private var downloadIDs: [UInt32] { downloadEntries(library: state.library, service: service).map(\.id) }
 
@@ -504,7 +509,7 @@ final class InputRouter: HomeActions {
         Feedback.play(.select)
         state.quickOpen = false
         state.powerOpen = false
-        state.menuFocus = inGame ? 0 : menuItems.firstIndex(of: sideMenuItem(for: state.section)) ?? 0
+        state.menuFocus = menuOverGame ? 0 : menuItems.firstIndex(of: sideMenuItem(for: state.section)) ?? 0
         state.menuOpen = true
     }
 
