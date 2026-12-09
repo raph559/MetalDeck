@@ -96,6 +96,17 @@ struct LibrarySidebar: View {
     }
 }
 
+// What iOS says is free now, with what the games take at that moment, every few seconds while a screen shows the
+// games' storage. Between two readings the games' own writing is counted (gamesStorage).
+@MainActor
+func readSpaceEvery(_ seconds: UInt64, games: () -> Int64, into reading: (SpaceReading) -> Void) async {
+    while !Task.isCancelled {
+        let taken = games()
+        if let free = await deviceFreeSpace() { reading(SpaceReading(free: free, games: taken)) }
+        try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+    }
+}
+
 // The space left for apps the user installs, as the install question counts it.
 @MainActor
 func deviceFreeSpace() async -> Int64? {

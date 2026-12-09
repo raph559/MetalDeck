@@ -38,7 +38,7 @@ struct DownloadsScreen: View {
     let insets: EdgeInsets
     // The parts come in one after the other once the screen is up.
     @State private var entered = false
-    @State private var freeSpace: Int64?
+    @State private var spaceReading: SpaceReading?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var rowLight
 
@@ -85,11 +85,9 @@ struct DownloadsScreen: View {
                 state.show(.home)
             }
         })
-        // The free space falls as games are written: read it again every few seconds while the screen shows.
         .task {
-            while !Task.isCancelled {
-                freeSpace = await deviceFreeSpace()
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            await readSpaceEvery(5, games: { gamesBytes(state.library, downloads: service.downloads) }) {
+                spaceReading = $0
             }
         }
         .onAppear { follow(shown) }
@@ -113,7 +111,9 @@ struct DownloadsScreen: View {
                           choose: { index in
                               if let filter = DownloadsFilter(rawValue: index) { state.downloadsPlace.show(filter) }
                           }) {
-            StorageFoot(layout: m, storage: LibraryStorage(games: installedBytes(state.library), free: freeSpace),
+            StorageFoot(layout: m,
+                        storage: gamesStorage(games: gamesBytes(state.library, downloads: service.downloads),
+                                              reading: spaceReading),
                         installed: state.library.installed.count)
         }
     }

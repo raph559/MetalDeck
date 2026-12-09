@@ -61,11 +61,29 @@ struct LibraryStorage: Equatable {
     var fraction: Double? { total.flatMap { $0 > 0 ? Double(games) / Double($0) : nil } }
 }
 
-func installedBytes(_ library: Library) -> Int64 {
-    library.installed.reduce(Int64(0)) { sum, game in
-        if case .installed(_, let bytes) = game.install { return sum + bytes }
-        return sum
+// The space the games take: an installed game's size, and what a download has written so far, a running one by its
+// progress and a paused one by what its manifest kept. A game the library reads as installed counts once, though its
+// download is still listed while the library catches up. Steam's runtime is not one of the library's games.
+func gamesBytes(_ library: Library, downloads: [UInt32: StoreDownload]) -> Int64 {
+    library.games.values.reduce(Int64(0)) { sum, game in
+        switch game.install {
+        case .installed(_, let bytes): return sum + max(bytes, 0)
+        case .downloading(let done, _): return sum + max(downloads[game.id]?.done ?? done, 0)
+        case .notInstalled: return sum + max(downloads[game.id]?.done ?? 0, 0)
+        }
     }
+}
+
+// What iOS said was free, and what the games took then.
+struct SpaceReading: Equatable {
+    let free: Int64
+    let games: Int64
+}
+
+// Between two of iOS's readings, what the games wrote since the last one is no longer free, and what was removed is
+// free again: the total the games can have stays as it was.
+func gamesStorage(games: Int64, reading: SpaceReading?) -> LibraryStorage {
+    LibraryStorage(games: games, free: reading.map { max($0.free - (games - $0.games), 0) })
 }
 
 func storageLine(_ storage: LibraryStorage, installed: Int) -> String {

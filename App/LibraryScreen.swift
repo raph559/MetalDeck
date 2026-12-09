@@ -10,7 +10,7 @@ struct LibraryScreen: View {
     @FocusState private var searchFocused: Bool
     // Top of the iOS keyboard, in screen points, while it shows.
     @State private var systemKeyboardTop: CGFloat?
-    @State private var freeSpace: Int64?
+    @State private var spaceReading: SpaceReading?
     // The parts come in one after the other once the screen is up.
     @State private var entered = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -88,8 +88,10 @@ struct LibraryScreen: View {
                 state.closeLibrary()
             }
         })
-        .task(id: [installedBytes(state.library), Int64(service.downloads.count)]) {
-            freeSpace = await deviceFreeSpace()
+        .task {
+            await readSpaceEvery(5, games: { gamesBytes(state.library, downloads: service.downloads) }) {
+                spaceReading = $0
+            }
         }
         .task(id: service.storeState.account) {
             await state.readCollections(signedIn: service.storeState.isSignedIn)
@@ -132,7 +134,8 @@ struct LibraryScreen: View {
                               focused: state.sidebarFocus != nil,
                               counts: [.all: library.all.count, .installed: library.installed.count,
                                        .runsHere: library.all.lazy.filter(\.canRunHere).count],
-                              storage: LibraryStorage(games: installedBytes(library), free: freeSpace),
+                              storage: gamesStorage(games: gamesBytes(library, downloads: service.downloads),
+                                                    reading: spaceReading),
                               installed: library.installed.count,
                               home: { state.closeLibrary() },
                               choose: { state.chooseSidebar($0) })
