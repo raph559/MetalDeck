@@ -33,15 +33,17 @@ struct MenuBlur: UIViewRepresentable {
     let shown: Bool
     // Over a game the home view fades in around it: the blur waits for it.
     let delay: CFTimeInterval
+    // How far into UIKit's dark blur: the menus' light blur is 0.11, a question's is the whole of it.
+    var strength: CGFloat = 0.11
 
-    func makeUIView(context: Context) -> BlurView { BlurView() }
+    func makeUIView(context: Context) -> BlurView { BlurView(strength: strength) }
 
     func updateUIView(_ view: BlurView, context: Context) {
         view.set(shown: shown, delay: delay)
     }
 
     final class BlurView: UIView {
-        private static let strength: CGFloat = 0.11
+        private let strength: CGFloat
         private static let length: CGFloat = 0.2
         private var effectView: UIVisualEffectView?
         private var animator: UIViewPropertyAnimator?
@@ -51,8 +53,9 @@ struct MenuBlur: UIViewRepresentable {
         private var startsAt: CFTimeInterval = 0
         private var resets = 0
 
-        override init(frame: CGRect) {
-            super.init(frame: frame)
+        init(strength: CGFloat) {
+            self.strength = strength
+            super.init(frame: .zero)
             isUserInteractionEnabled = false
             // A paused animator does not survive the app leaving the screen.
             NotificationCenter.default.addObserver(self, selector: #selector(restore),
@@ -117,8 +120,8 @@ struct MenuBlur: UIViewRepresentable {
                 if drawn || CACurrentMediaTime() - startsAt > 1.5 { build() }
                 return
             }
-            let target = shown ? Self.strength : 0
-            let move = CGFloat(link.targetTimestamp - link.timestamp) / Self.length * Self.strength
+            let target = shown ? strength : 0
+            let move = CGFloat(link.targetTimestamp - link.timestamp) / Self.length * strength
             amount = amount < target ? min(amount + move, target) : max(amount - move, target)
             animator?.fractionComplete = amount
             if let animator, abs(animator.fractionComplete - amount) > 0.05, resets < 3 {

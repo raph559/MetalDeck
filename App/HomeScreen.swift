@@ -650,13 +650,9 @@ struct HomeScreen: View {
                         .transition(.opacity)
                         .zIndex(4)
                 } else {
-                    Color.black.opacity(0.45)
-                        .onTapGesture { state.answer(nil) }
-                        .transition(.opacity)
+                    PromptPanel(prompt: prompt, state: state, pad: pad, insets: insets)
+                        .transition(.asymmetric(insertion: .identity, removal: .opacity))
                         .zIndex(4)
-                    PromptPanel(prompt: prompt, state: state, pad: pad)
-                        .transition(.scale(scale: 0.95).combined(with: .opacity))
-                        .zIndex(4.1)
                 }
             }
         }
