@@ -293,8 +293,9 @@ struct QuickAccessPanel: View {
             }
         }
         .frame(width: u(QuickRow.width))
-        .padding(.leading, u(40))
+        .padding(.leading, u(MenuMetrics.quickLeading))
         .padding(.trailing, u.trailingMargin)
+        .padding(.top, u.metrics.topShift)
         .frame(maxHeight: .infinity, alignment: .top)
         // Nearly opaque: what is behind, the home's art or the game, made the notes hard to read.
         .background(Color(hex: 0x0b0f18, opacity: 0.95))
@@ -370,7 +371,7 @@ private struct QuickRow: View {
     let focused: Bool
     let layout: MenuLayout
 
-    static let width: CGFloat = 1286
+    static let width: CGFloat = MenuMetrics.quickRowWidth
 
     var body: some View {
         let u = layout
@@ -406,6 +407,7 @@ private struct QuickRow: View {
         .animation(.easeOut(duration: 0.2), value: item.note)
         .padding(.vertical, u(31))
         .frame(width: u(Self.width), alignment: .leading)
+        .frame(minHeight: MenuMetrics.touch)
         .contentShape(Rectangle())
         .onTapGesture {
             if case .action = item.value {
@@ -425,6 +427,7 @@ private struct QuickRow: View {
                 Feedback.play(.toggle(on: !on))
             } label: {
                 QuickToggle(on: on, layout: u)
+                    .touchArea(vertical: u.metrics.touchPadding(96))
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel(item.title)
@@ -494,7 +497,7 @@ private struct QuickSelector: View {
     var body: some View {
         let u = layout
         HStack(spacing: 0) {
-            chevron("chevron.left", enabled: back, by: -1).offset(x: u(3.5))
+            chevron("chevron.left", enabled: back, by: -1, reach: .leading).offset(x: u(3.5))
             ZStack {
                 Text(value)
                     .font(.system(size: u(48), weight: .semibold).monospacedDigit())
@@ -507,20 +510,24 @@ private struct QuickSelector: View {
                         removal: .opacity.combined(with: .offset(y: -u(36)))))
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, u.metrics.touchPadding(96))
             .contentShape(Rectangle())
             .onTapGesture {
                 Feedback.play(.move)
                 item.activate()
             }
-            chevron("chevron.right", enabled: forward, by: 1).offset(x: -u(2))
+            .padding(.vertical, -u.metrics.touchPadding(96))
+            chevron("chevron.right", enabled: forward, by: 1, reach: .trailing).offset(x: -u(2))
         }
         .frame(width: u(549), height: u(96))
         .background(RoundedRectangle(cornerRadius: u(27), style: .continuous).fill(.white.opacity(0.07)))
         .animation(.easeOut(duration: 0.18), value: index)
     }
 
-    private func chevron(_ symbol: String, enabled: Bool, by step: Int) -> some View {
+    // Its touches reach out of the box, past the end it stands at.
+    private func chevron(_ symbol: String, enabled: Bool, by step: Int, reach: HorizontalEdge) -> some View {
         let u = layout
+        let out = u.metrics.touchReach(90)
         return Button {
             Feedback.play(.move)
             item.step(by: step)
@@ -530,7 +537,8 @@ private struct QuickSelector: View {
                 .foregroundStyle(Color(hex: 0x898e9a))
                 .opacity(enabled ? 1 : 0.35)
                 .frame(width: u(90), height: u(96))
-                .contentShape(Rectangle())
+                .touchArea(vertical: u.metrics.touchPadding(96), leading: reach == .leading ? out : 0,
+                           trailing: reach == .trailing ? out : 0)
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)
@@ -557,10 +565,12 @@ private struct QuickLevel: View {
                     .offset(x: travel * level)
             }
             .frame(width: track, height: u(96))
+            .padding(.vertical, u.metrics.touchPadding(96))
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged { drag in
                 set(min(max(Double((drag.location.x - knob / 2) / travel), 0), 1))
             })
+            .padding(.vertical, -u.metrics.touchPadding(96))
             .animation(.easeOut(duration: 0.12), value: level)
             .padding(.horizontal, u(14))
             Image(systemName: "sun.max").frame(width: u(90))

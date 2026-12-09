@@ -64,10 +64,10 @@ private struct MenuRow: View {
     let layout: MenuLayout
     let action: () -> Void
 
-    static let height: CGFloat = 170.5
-    static let spacing: CGFloat = 14.17
-    static let pitch = height + spacing
-    static let width: CGFloat = 977
+    static let height: CGFloat = MenuMetrics.rowHeight
+    static let spacing: CGFloat = MenuMetrics.rowSpacing
+    static let pitch: CGFloat = MenuMetrics.rowPitch
+    static let width: CGFloat = MenuMetrics.rowWidth
 
     var body: some View {
         let u = layout
@@ -154,7 +154,7 @@ struct SideMenu: View {
         let u = layout
         let items = sideMenuItems(inGame: inGame)
         // Over a game the rows follow the game; on the home, with no header, they end where those do.
-        let top: CGFloat = inGame ? 397.75 : 1122.25 - CGFloat(items.count) * MenuRow.pitch + MenuRow.spacing
+        let top: CGFloat = MenuMetrics.rowsTop(inGame: inGame, count: items.count)
         ZStack(alignment: .topLeading) {
             Color.clear
             if inGame {
@@ -171,8 +171,16 @@ struct SideMenu: View {
             }
             .animation(.spring(response: 0.34, dampingFraction: 0.86), value: state.powerOpen)
             .offset(x: u(254), y: u(top))
+            ZStack(alignment: .topLeading) {
+                if !state.powerOpen {
+                    extra.transition(.opacity)
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: state.powerOpen)
+            .modifier(entrance(delay: 0.2))
+            .offset(x: u(MenuMetrics.headerX), y: u(MenuMetrics.rowsEnd + MenuMetrics.extraGap))
         }
-        .offset(x: u.leadingShift)
+        .offset(x: u.leadingShift, y: u.metrics.topShift)
         .overlay(alignment: .bottomLeading) {
             // The controller's buttons, or without one real figures: the bottom is never empty.
             ZStack(alignment: .bottomLeading) {
@@ -189,7 +197,7 @@ struct SideMenu: View {
             .animation(.easeOut(duration: 0.2), value: pad.connected)
             .modifier(Entrance(shown: shown, offset: CGSize(width: 0, height: u(50)), delay: 0.12, calm: calm))
             .padding(.leading, u(254) + u.leadingShift)
-            .padding(.bottom, u(97))
+            .padding(.bottom, u.metrics.pillPadding)
         }
         .frame(width: u.sideMenuWidth)
         .frame(maxHeight: .infinity)
@@ -238,6 +246,60 @@ struct SideMenu: View {
                 .frame(width: u(MenuRow.width - 178), alignment: .leading)
                 .padding(.leading, u(178))
         }
+    }
+
+    // What a taller screen shows under the rows: over a game, more about it; away from one, the games played last.
+    @ViewBuilder
+    private var extra: some View {
+        let u = layout
+        if inGame {
+            if let game, let size = u.metrics.gameCard(facts: gameFacts(game).count, hasArt: game.art.hero != nil) {
+                GameCard(game: game, size: size, facts: { gameFacts(game) }, layout: u)
+            }
+        } else {
+            let recent = state.library.recent.filter(\.canRunHere)
+            if let grid = u.metrics.recentGrid(games: recent.count) {
+                RecentCovers(games: Array(recent.prefix(grid.count)), grid: grid, service: service, layout: u) { game in
+                    Feedback.play(.select)
+                    state.menuOpen = false
+                    state.page = game.id
+                }
+            }
+        }
+    }
+
+    private static let releaseFormat: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_GB")
+        formatter.dateFormat = "d MMM yyyy"
+        return formatter
+    }()
+
+    // With a controller the pill below holds its buttons, so how the game runs comes here first.
+    private func gameFacts(_ game: Game) -> [MenuStatusItem] {
+        var facts: [MenuStatusItem] = []
+        if game.playtimeMinutes > 0 {
+            facts.append(MenuStatusItem(label: "Play time", value: formatPlaytime(minutes: game.playtimeMinutes)))
+        }
+        if pad.connected { facts += gameStatus() }
+        switch game.details.controller {
+        case .full: facts.append(MenuStatusItem(label: "Controller", value: "Full support"))
+        case .partial: facts.append(MenuStatusItem(label: "Controller", value: "Partial support"))
+        case nil: facts.append(MenuStatusItem(label: "Controller", value: "Keyboard and mouse"))
+        }
+        if case .installed(_, let bytes) = game.install, bytes > 0 {
+            facts.append(MenuStatusItem(label: "Size on disk", value: formatSize(bytes: bytes)))
+        }
+        if let developer = game.details.developer {
+            facts.append(MenuStatusItem(label: "Developer", value: developer))
+        }
+        if let released = game.details.released {
+            facts.append(MenuStatusItem(label: "Released", value: Self.releaseFormat.string(from: released)))
+        }
+        if let review = game.details.review {
+            facts.append(MenuStatusItem(label: "Steam reviews", value: review.summary))
+        }
+        return facts
     }
 
     // The game being played, its cover and for how long.
@@ -359,6 +421,118 @@ struct SideMenu: View {
     }
 }
 
+private struct SectionTitle: View {
+    let title: String
+    let layout: MenuLayout
+
+    var body: some View {
+        let u = layout
+        Text(title.uppercased())
+            .font(.system(size: u(31), weight: .semibold))
+            .tracking(u(2.2))
+            .foregroundStyle(Color(hex: 0x7d8393))
+            .frame(height: u(44))
+            .padding(.bottom, u(MenuMetrics.extraTitle - 44))
+    }
+}
+
+// Away from a game, on a screen with room: the games played last, a touch from their page.
+private struct RecentCovers: View {
+    let games: [Game]
+    let grid: MenuRecentGrid
+    @ObservedObject var service: SteamService
+    let layout: MenuLayout
+    let open: (Game) -> Void
+
+    var body: some View {
+        let u = layout
+        VStack(alignment: .leading, spacing: 0) {
+            SectionTitle(title: "Recently played", layout: u)
+            VStack(alignment: .leading, spacing: u(MenuMetrics.coverSpacing)) {
+                ForEach(0..<grid.rows, id: \.self) { row in
+                    HStack(spacing: u(MenuMetrics.coverSpacing)) {
+                        ForEach(Array(games.dropFirst(row * grid.columns).prefix(grid.columns))) { game in
+                            Button {
+                                open(game)
+                            } label: {
+                                cover(game)
+                            }
+                            .buttonStyle(PressStyle())
+                            .accessibilityLabel(game.name)
+                        }
+                    }
+                }
+            }
+        }
+        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: games.map(\.id))
+    }
+
+    private func cover(_ game: Game) -> some View {
+        let u = layout
+        let shape = RoundedRectangle(cornerRadius: u(20), style: .continuous)
+        return ArtView(url: game.art.cover, game: game, side: u(grid.coverHeight))
+            .frame(width: u(grid.coverWidth), height: u(grid.coverHeight))
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: u.line(2)))
+            .overlay(alignment: .topTrailing) {
+                if service.hasUpdate(game) && service.downloads[game.id] == nil {
+                    UpdateBadge(side: u(49)).padding(u(12))
+                }
+            }
+            .contentShape(shape)
+    }
+}
+
+// Over a game, on a screen with room: its wide picture and what is known of it, read again every few seconds.
+private struct GameCard: View {
+    let game: Game
+    let size: MenuGameCardSize
+    let facts: () -> [MenuStatusItem]
+    let layout: MenuLayout
+
+    var body: some View {
+        let u = layout
+        VStack(alignment: .leading, spacing: 0) {
+            SectionTitle(title: "This game", layout: u)
+            if size.art {
+                ArtView(url: game.art.hero, game: game, side: u(MenuMetrics.headerWidth))
+                    .frame(width: u(MenuMetrics.headerWidth), height: u(MenuMetrics.artHeight))
+                    .clipShape(RoundedRectangle(cornerRadius: u(24), style: .continuous))
+                    .padding(.bottom, u(MenuMetrics.artSpacing))
+            }
+            TimelineView(.periodic(from: .now, by: 3)) { _ in
+                let list = Array(facts().prefix(size.facts))
+                VStack(spacing: 0) {
+                    ForEach(list.indices, id: \.self) { index in
+                        HStack(spacing: u(20)) {
+                            Text(list[index].label)
+                                .foregroundStyle(Color(hex: 0x91969f))
+                            Spacer(minLength: u(20))
+                            Text(list[index].value)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(list[index].tint ?? Color(hex: 0xe3e6eb))
+                                .minimumScaleFactor(0.8)
+                        }
+                        .font(.system(size: u(43)))
+                        .lineLimit(1)
+                        .padding(.horizontal, u(34))
+                        .frame(height: u(MenuMetrics.factHeight))
+                        .overlay(alignment: .top) {
+                            if index > 0 {
+                                Color.white.opacity(0.08).frame(height: u.line(2)).padding(.horizontal, u(34))
+                            }
+                        }
+                    }
+                }
+                .background(RoundedRectangle(cornerRadius: u(32), style: .continuous)
+                    .fill(Color(hex: 0xe2e8f6, opacity: 0.06)))
+            }
+        }
+        .frame(width: u(MenuMetrics.headerWidth), alignment: .leading)
+        .allowsHitTesting(false)
+    }
+}
+
 // The side menu and quick settings over what is under them, the game or the home, blurred and dimmed.
 struct MenusOver: View {
     @ObservedObject var state: HomeState
@@ -388,9 +562,10 @@ struct MenusOver: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .transition(calm ? .opacity : .offset(x: -layout.sideMenuWidth))
                 }
-                // The home's status capsule, where it stands on the home: over a game it only shows.
-                if menu {
-                    let home = HomeLayout(size: geometry.size, insets: insets)
+                // The home's status capsule, where it stands on the home: over a game it only shows. A window too
+                // narrow to hold it beside the menu goes without.
+                let home = HomeLayout(size: geometry.size, insets: insets)
+                if menu && layout.metrics.statusCapsuleFits(homeUnit: home.unit, barTrailing: home.barTrailing) {
                     StatusCapsule(service: service, padConnected: pad.connected, layout: home,
                                   quick: { state.actions?.openQuick() },
                                   openSignIn: {
@@ -408,7 +583,7 @@ struct MenusOver: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                         .transition(calm ? .opacity : .offset(x: layout.quickWidth))
                 }
-                if quick && pad.connected {
+                if quick && pad.connected && layout.metrics.quickHintsFit {
                     MenuHints(glyphs: pad.glyphs, hints: [(.a, "Select"), (.b, "Close")], measures: .panel, layout: layout)
                         .padding(.leading, layout(41))
                         .padding(.bottom, layout(42))

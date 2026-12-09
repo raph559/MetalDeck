@@ -1,32 +1,41 @@
 import SwiftUI
 import UIKit
 
-// What the PS menu and quick settings draw with. Sizes are in pixels of the 2991 by 1376 mockups they follow, a
-// landscape phone's shape.
+// What the PS menu and quick settings draw with. Sizes are in units of the 2991 by 1376 mockups they follow; how large
+// a unit is and where things stand come from MenuMetrics.
 struct MenuLayout {
-    let unit: CGFloat
+    let metrics: MenuMetrics
     let insets: EdgeInsets
-    // How far the side menu's content moves from the mockup's 254 units in, to stand just clear of the sensor housing
-    // on its side, or beside the corners without one: its panel narrows or widens with it.
-    let leadingShift: CGFloat
-    // How far quick settings' rows keep from the right edge.
-    let trailingMargin: CGFloat
 
     init(size: CGSize, insets: EdgeInsets) {
-        unit = min(size.height / 1376, size.width / 2991)
+        metrics = MenuMetrics(width: size.width, height: size.height, top: insets.top, leading: insets.leading,
+                              bottom: insets.bottom, trailing: insets.trailing)
         self.insets = insets
-        let homeUnit = min(size.height / 1125, size.width / 2000)
-        leadingShift = menuMargin(room: insets.leading, homeUnit: homeUnit) - 254 * unit
-        trailingMargin = quickTrailing(room: insets.trailing, homeUnit: homeUnit, menuUnit: unit)
     }
+
+    var unit: CGFloat { metrics.unit }
+    // How far the side menu's content moves from the mockup's 254 units in, to stand just clear of the sensor housing
+    // on its side, or beside the corners without one: its panel narrows or widens with it.
+    var leadingShift: CGFloat { metrics.margin - MenuMetrics.contentX * unit }
+    // How far quick settings' rows keep from the right edge.
+    var trailingMargin: CGFloat { metrics.trailingMargin }
 
     func callAsFunction(_ units: CGFloat) -> CGFloat { units * unit }
 
     // A rule, never thinner than two pixels.
     func line(_ units: CGFloat) -> CGFloat { max(units * unit, 0.67) }
 
-    var sideMenuWidth: CGFloat { 1272 * unit + leadingShift }
-    var quickWidth: CGFloat { (1286 + 40) * unit + trailingMargin }
+    var sideMenuWidth: CGFloat { metrics.sideWidth }
+    var quickWidth: CGFloat { metrics.quickWidth }
+}
+
+extension View {
+    // Takes touches this far past what is drawn, without taking more room.
+    func touchArea(vertical: CGFloat = 0, leading: CGFloat = 0, trailing: CGFloat = 0) -> some View {
+        padding(EdgeInsets(top: vertical, leading: leading, bottom: vertical, trailing: trailing))
+            .contentShape(Rectangle())
+            .padding(EdgeInsets(top: -vertical, leading: -leading, bottom: -vertical, trailing: -trailing))
+    }
 }
 
 // A light blur of what is behind, the game or the home, without the grey tint SwiftUI's materials lay over theirs:
@@ -320,7 +329,7 @@ struct MenuAccount: View {
                 Spacer(minLength: 0)
             }
             .frame(width: u(896), height: u(120), alignment: .leading)
-            .contentShape(Rectangle())
+            .touchArea(vertical: u.metrics.touchPadding(120))
         }
         .buttonStyle(PressStyle())
         .animation(.easeOut(duration: 0.2), value: line.text)
