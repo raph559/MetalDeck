@@ -345,18 +345,23 @@ enum HomeArt {
             let radius = corner.map { $0 + (11 - 2.25) * unit } ?? 30 * unit
             let path = UIBezierPath(roundedRect: ring, cornerRadius: radius).cgPath
             if colors.count > 1 {
-                for (blur, alpha) in [(70.0, 0.75), (24.0, 0.95)] {
-                    context.saveGState()
-                    context.setShadow(offset: .zero, blur: blur * unit, color: color(colors[1], alpha).cgColor)
-                    context.addPath(path)
-                    context.setLineWidth(4.5 * unit)
-                    context.setStrokeColor(color(colors[0]).cgColor)
-                    context.strokePath()
-                    context.restoreGState()
+                // The light's own stroke lies under the shape's, which covers it exactly.
+                if part != .shape {
+                    for (blur, alpha) in [(70.0, 0.75), (24.0, 0.95)] {
+                        context.saveGState()
+                        context.setShadow(offset: .zero, blur: blur * unit, color: color(colors[1], alpha).cgColor)
+                        context.addPath(path)
+                        context.setLineWidth(4.5 * unit)
+                        context.setStrokeColor(color(colors[0]).cgColor)
+                        context.strokePath()
+                        context.restoreGState()
+                    }
                 }
-                stroke(context, path, width: 4.5 * unit, from: CGPoint(x: ring.minX, y: ring.midY),
-                       to: CGPoint(x: ring.maxX, y: ring.midY),
-                       colors: colors.enumerated().map { (CGFloat($0) / CGFloat(colors.count - 1), color($1)) })
+                if part != .light {
+                    stroke(context, path, width: 4.5 * unit, from: CGPoint(x: ring.minX, y: ring.midY),
+                           to: CGPoint(x: ring.maxX, y: ring.midY),
+                           colors: colors.enumerated().map { (CGFloat($0) / CGFloat(colors.count - 1), color($1)) })
+                }
             } else {
                 if part != .shape {
                     light(context, around: ring.insetBy(dx: -2.25 * unit, dy: -2.25 * unit),

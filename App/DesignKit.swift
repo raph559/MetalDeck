@@ -76,14 +76,18 @@ struct SelectionFrame: View {
     let unit: CGFloat
     var corner: CGFloat?
     var colors: [UInt32] = []
+    // How low a ring in `colors` lets its light fall as it breathes; nil keeps it still. The home's always breathes.
+    var breathing: Float?
 
     var body: some View {
         Group {
-            if colors.isEmpty {
+            if colors.isEmpty || breathing != nil {
                 ZStack {
-                    BreathingImage(image: HomeArt.selection(cover: cover, unit: unit, corner: corner, part: .light),
-                                   low: 0.74)
-                    Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, part: .shape))
+                    BreathingImage(image: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors,
+                                                            part: .light),
+                                   low: colors.isEmpty ? 0.74 : breathing ?? 1)
+                    Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors,
+                                                     part: .shape))
                         .resizable()
                 }
             } else {
