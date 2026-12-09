@@ -26,6 +26,15 @@ final class TouchControls: ObservableObject {
     private var shown = false
     private var shownScope: TouchLayoutScope?
     private var cancellables: Set<AnyCancellable> = []
+    // The layout editor, over everything while it is open.
+    @Published private(set) var editing = false
+    private var editor: TouchEditorView?
+    weak var root: UIViewController?
+    // After the editor opens or closes, for the controller's way and the controls over the game.
+    var editorChanged: (() -> Void)?
+    var gameName: ((UInt32) -> String?)?
+    // Quick settings' Edit over a game: the menus go and the editor comes.
+    var editRequested: (() -> Void)?
 
     private init() {
         layouts = TouchLayouts.read(Self.layoutsURL)
@@ -85,7 +94,7 @@ final class TouchControls: ObservableObject {
 
     func update() {
         let show = touchControlsShown(mode: mode, controllerConnected: controllerConnected, gameInFront: gameFree,
-                                      covered: false)
+                                      covered: editing)
         guard show else {
             if shown { disappear() }
             return
@@ -133,6 +142,84 @@ final class TouchControls: ObservableObject {
         } completion: { _ in
             if !self.shown { self.overlay.isHidden = true }
         }
+    }
+
+    // Over a game: the layout it plays with, kept for it alone or for its whole family.
+    func editInGame() {
+        guard let game else { return }
+        openEditor(game: game, family: family)
+    }
+
+    // From Settings: a family's default.
+    func edit(_ family: TouchFamily) {
+        openEditor(game: nil, family: family)
+    }
+
+    // The controller's B: Done.
+    func finishEditing() {
+        editor?.model.done()
+    }
+
+    private func openEditor(game: UInt32?, family: TouchFamily) {
+        guard editor == nil, let root, let host = root.view else { return }
+        let layout = game.map { layouts.inUse(game: $0, family: family).layout } ?? layouts.layout(for: family)
+        let model = TouchEditorModel(layout: layout, family: family, familyLayout: layouts.layout(for: family),
+                                     gameID: game, gameName: game.flatMap { gameName?($0) })
+        model.finish = { [weak self] keep in self?.closeEditor(keeping: keep) }
+        let view = TouchEditorView(model: model)
+        view.frame = host.bounds
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        root.addChild(view.host)
+        host.addSubview(view)
+        view.host.didMove(toParent: root)
+        editor = view
+        editing = true
+        log?("MetalDeck: on-screen controls editor opened for \(game.map { "game \($0)" } ?? family.title.lowercased())")
+        editorChanged?()
+        view.alpha = 0
+        if !UIAccessibility.isReduceMotionEnabled { view.canvas.transform = CGAffineTransform(scaleX: 0.97, y: 0.97) }
+        UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
+            view.alpha = 1
+            view.canvas.transform = .identity
+        }
+    }
+
+    private func closeEditor(keeping keep: Bool) {
+        guard let view = editor else { return }
+        if keep { keepEdited(view.model) }
+        editor = nil
+        view.isUserInteractionEnabled = false
+        view.endEditing(true)
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseIn]) {
+            view.alpha = 0
+        } completion: { _ in
+            view.host.willMove(toParent: nil)
+            view.removeFromSuperview()
+            view.host.removeFromParent()
+        }
+        editing = false
+        editorChanged?()
+        update()
+    }
+
+    // Done: the layout goes where the editor says. One the same as what it would fall back to isn't kept, so a game
+    // follows its family's default and a default MetalDeck's own; a game's layout kept for its family is its own no
+    // more.
+    private func keepEdited(_ model: TouchEditorModel) {
+        let layout = model.layout
+        if model.forGame, let game = model.gameID {
+            if layout == layouts.layout(for: model.family) { layouts.reset(.game(game)) } else { layouts.save(layout, for: .game(game)) }
+        } else {
+            if layout == .builtIn(model.family) {
+                layouts.reset(.family(model.family))
+            } else {
+                layouts.save(layout, for: .family(model.family))
+            }
+            if let game = model.gameID { layouts.reset(.game(game)) }
+        }
+        log?("MetalDeck: on-screen controls kept for \(model.forGame ? "the game" : model.family.title.lowercased()), "
+             + "\(layout.controls.count) controls")
+        store()
     }
 
     func save(_ layout: TouchLayout, for scope: TouchLayoutScope) {

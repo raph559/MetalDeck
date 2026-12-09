@@ -216,6 +216,26 @@ func newControl(_ kind: TouchControlKind, id: Int, family: TouchFamily, center: 
     return movingControl(control, to: center, area: area, bounds: bounds)
 }
 
+// Where the editor's bar stands, by its middle: across the safe area's middle, at the top, the bottom, the middle or
+// the thirds between, the first place no control is under; else where the least of them is.
+func barCenter(size: CGSize, area: CGRect, controls: [CGRect]) -> CGPoint {
+    let half = Double(size.height) / 2, x = Double(area.midX)
+    let top = Double(area.minY), height = Double(area.height)
+    let places = [top + 10 + half, top + height - 10 - half, top + height / 2, top + height / 3, top + height * 2 / 3]
+    var best: (y: Double, covered: Double)?
+    for y in places {
+        let bar = CGRect(x: x - Double(size.width) / 2, y: y - half, width: Double(size.width),
+                         height: Double(size.height)).insetBy(dx: -6, dy: -6)
+        let covered = controls.reduce(0.0) { sum, frame in
+            let common = bar.intersection(frame)
+            return common.isNull ? sum : sum + Double(common.width * common.height)
+        }
+        if covered == 0 { return CGPoint(x: x, y: y) }
+        if best.map({ covered < $0.covered }) ?? true { best = (y, covered) }
+    }
+    return CGPoint(x: x, y: best?.y ?? places[0])
+}
+
 // What a d-pad's arms send, as a whole: the controller's d-pad, the arrow keys, W, A, S and D, or arms of the player's
 // own choosing.
 enum ArmsMapping: CaseIterable {

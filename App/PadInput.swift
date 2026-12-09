@@ -189,7 +189,7 @@ final class InputRouter: HomeActions {
                      menuOpen: state.menuOpen, pageOpen: state.page != nil, section: state.section,
                      keyboardOpen: state.keyboardOpen, signInShown: state.showsSignIn(service),
                      quitting: state.quitting, promptOpen: state.prompt != nil,
-                     launchShown: state.launchShow.map { !$0.back } ?? false)
+                     launchShown: state.launchShow.map { !$0.back } ?? false, editorOpen: TouchControls.shared.editing)
     }
 
     // The menus speak of the game over a game, and of the one starting while its picture fills the screen, so that
@@ -281,7 +281,7 @@ final class InputRouter: HomeActions {
                 state.keyboardOpen = false
                 pad.blockDirection()
             }
-        case .guest, .ignore, .boot, .modal, .signIn:
+        case .guest, .ignore, .boot, .modal, .signIn, .editor:
             break
         }
     }
@@ -299,6 +299,8 @@ final class InputRouter: HomeActions {
         switch inputTarget(context) {
         case .guest, .ignore:
             break
+        case .editor:
+            if button == .b { TouchControls.shared.finishEditing() }
         case .boot:
             state.endBoot()
         case .modal:

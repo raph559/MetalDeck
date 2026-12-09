@@ -132,6 +132,7 @@ final class EngineSettings: ObservableObject {
 
     func quickItems(inGame: Bool, keyboard: @escaping () -> Void) -> [SettingItem] {
         var items = [hud, frameLimit, scaling, fullScreen] + quickGeneration + [rumbleItem, touchModeItem()]
+        if inGame { items.append(touchEditItem()) }
         items.append(SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
                                  value: .level(brightness) { [weak self] in self?.setBrightness($0) }))
         if inGame {
