@@ -12,15 +12,6 @@ func downloadSummary(library: Library, service: SteamService) -> DownloadSummary
 }
 
 extension DownloadEntry {
-    // X on the entry: a running download stops where it is and waits under Paused.
-    var action: (title: String, symbol: String) {
-        switch status {
-        case .active: return ("Pause", "pause.fill")
-        case .paused: return ("Resume", "arrow.down")
-        case .installed: return ("Play", "play.fill")
-        }
-    }
-
     // Play waits for the library to read the finished install: until then the game's page would install it again.
     @MainActor
     func canAct(_ service: SteamService) -> Bool {
@@ -272,7 +263,7 @@ struct DownloadsScreen: View {
             case .all: return ("No downloads", "Games you install show here, with their speed and the time left.")
             case .downloading: return ("Nothing downloading", "Install a game from the Library or from its page.")
             case .paused: return ("Nothing paused", "A download you pause waits here, ready to go on.")
-            case .installed: return ("Nothing installed yet", "Games installed since MetalDeck opened show here.")
+            case .installed: return ("Nothing completed yet", "Games installed since MetalDeck opened show here.")
             }
         }()
         return VStack(spacing: s(22)) {
@@ -313,15 +304,19 @@ struct DownloadsScreen: View {
         let filter = PadHint(buttons: [.leftShoulder, .rightShoulder], label: "Filter")
         let back = PadHint(buttons: [.b], label: "Back")
         guard !place.inColumn, let entry = shown.first(where: { $0.id == state.downloadsFocus.id }) else {
+            if downloadEntries(library: state.library, service: service).isEmpty {
+                return [PadHint(buttons: [.a], label: "Library"), back, filter]
+            }
             return (shown.isEmpty ? [] : [PadHint(buttons: [.a], label: "Select")]) + [back, filter]
         }
-        var hints = [PadHint(buttons: [.a], label: "Details")]
+        var hints: [PadHint] = entry.hasPage ? [PadHint(buttons: [.a], label: "Details")] : []
         if entry.canAct(service) { hints.append(PadHint(buttons: [.x], label: entry.action.title)) }
         return hints + [PadHint(buttons: [.menu], label: "Options"), back, filter]
     }
 
-    // A tap opens the game's page as A does.
+    // A tap opens the game's page as A does; Steam's runtime has none.
     private func open(_ entry: DownloadEntry) {
+        guard entry.hasPage else { return }
         Feedback.play(.select)
         state.page = entry.id
     }

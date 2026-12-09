@@ -9,7 +9,7 @@ enum DownloadsFilter: Int, CaseIterable, Equatable {
         case .all: return "All Downloads"
         case .downloading: return "Downloading"
         case .paused: return "Paused"
-        case .installed: return "Installed"
+        case .installed: return "Completed"
         }
     }
 
@@ -39,12 +39,25 @@ enum DownloadGroup: Equatable {
         switch self {
         case .downloading: return "Downloading"
         case .paused: return "Paused"
-        case .installed: return "Installed"
+        case .installed: return "Completed"
         }
     }
 }
 
 extension DownloadEntry {
+    // X on the entry: a game's download stops where it is and waits under Paused. Steam's runtime has no paused state
+    // and isn't started again this launch, so stopping it is cancelling it.
+    var action: (title: String, symbol: String) {
+        switch status {
+        case .active: return hasPage ? ("Pause", "pause.fill") : ("Cancel", "xmark")
+        case .paused: return ("Resume", "arrow.down")
+        case .installed: return ("Play", "play.fill")
+        }
+    }
+
+    // Steam's runtime is not a game of the library: it has no page.
+    var hasPage: Bool { game.id != steamRuntimeAppID }
+
     var group: DownloadGroup {
         switch status {
         case .active: return .downloading
@@ -155,11 +168,12 @@ func downloadLines(_ entry: DownloadEntry, rate: Double?) -> DownloadLines {
 }
 
 enum DownloadOption: Equatable {
-    case pause, resume, remove, play, page
+    case pause, cancel, resume, remove, play, page
 
     var title: String {
         switch self {
         case .pause: return "Pause"
+        case .cancel: return "Cancel download"
         case .resume: return "Resume"
         case .remove: return "Remove download"
         case .play: return "Play"
@@ -170,6 +184,7 @@ enum DownloadOption: Equatable {
     var symbol: String {
         switch self {
         case .pause: return "pause.fill"
+        case .cancel: return "xmark"
         case .resume: return "arrow.down"
         case .remove: return "trash"
         case .play: return "play.fill"
@@ -180,9 +195,11 @@ enum DownloadOption: Equatable {
 
 // Options' answers for an entry: what X does when it can, removing a paused download, and the game's page.
 func downloadOptions(_ entry: DownloadEntry, canAct: Bool) -> [DownloadOption] {
+    let options: [DownloadOption]
     switch entry.status {
-    case .active: return [.pause, .page]
-    case .paused: return (canAct ? [.resume] : []) + [.remove, .page]
-    case .installed: return (canAct ? [.play] : []) + [.page]
+    case .active: options = [entry.hasPage ? .pause : .cancel, .page]
+    case .paused: options = (canAct ? [.resume] : []) + [.remove, .page]
+    case .installed: options = (canAct ? [.play] : []) + [.page]
     }
+    return entry.hasPage ? options : options.filter { $0 != .page }
 }

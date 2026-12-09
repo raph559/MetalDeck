@@ -15,7 +15,7 @@ extension HomeState {
 
     private func runDownloadOption(_ option: DownloadOption, _ entry: DownloadEntry, service: SteamService) {
         switch option {
-        case .pause, .resume, .play:
+        case .pause, .cancel, .resume, .play:
             actions?.downloadAction(entry.id)
         case .remove:
             ask(uninstallPrompt(entry.game) { service.uninstall(entry.game) })
@@ -65,8 +65,14 @@ extension InputRouter {
         switch button {
         case .a:
             if state.downloadsPlace.inColumn {
-                if state.downloadsPlace.enter(count: shown.count) { Feedback.play(.move) }
-            } else if let focused {
+                if state.downloadsPlace.enter(count: shown.count) {
+                    Feedback.play(.move)
+                } else if downloadEntries(library: state.library, service: service).isEmpty {
+                    // Nothing downloads anywhere: A goes where games are installed from.
+                    Feedback.play(.select)
+                    state.openLibrary()
+                }
+            } else if let focused, focused.hasPage {
                 Feedback.play(.select)
                 state.page = focused.id
             }
