@@ -474,7 +474,12 @@ struct LibraryScreen: View {
         }
         .padding(10)
         .padding(.horizontal, 6)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        // The hint bar's dark glass: a SwiftUI material would lay a grey veil over the games.
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            shape.fill(Color(hex: 0x161c28, opacity: 0.96))
+                .overlay(Glass(shape: shape, rim: 1, fill: 0.05))
+        }
         .padding(.bottom, max(insets.bottom, 10))
     }
 }
