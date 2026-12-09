@@ -671,9 +671,7 @@ struct HomeScreen: View {
                         .transition(.opacity)
                         .zIndex(4)
                 } else {
-                    // A question that takes another's place arrives as one asked over the screen does.
                     PromptPanel(prompt: prompt, state: state, pad: pad, insets: insets)
-                        .id(prompt.id)
                         .transition(.asymmetric(insertion: .identity, removal: .opacity))
                         .zIndex(4)
                 }

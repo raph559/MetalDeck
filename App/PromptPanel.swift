@@ -1,9 +1,45 @@
 import SwiftUI
 
-// A question over the screen it came from, blurred and darkened: what it is about, the question and its answers, side
-// by side, in a list, or under a keypad. Sizes are in the units of the 2000 by 920 mockup the launch options follow
-// too.
+// A question over the screen it came from, blurred and darkened. A question that takes another's place keeps the blur
+// and the veil: only the question itself arrives again.
 struct PromptPanel: View {
+    let prompt: Prompt
+    @ObservedObject var state: HomeState
+    @ObservedObject var pad: PadInput
+    let insets: EdgeInsets
+    @State private var entered = false
+
+    // A light blur and a veil that lets the screen it came from be told: its page, not its colours.
+    private static let blur: CGFloat = 0.3
+    private static let veil: Double = 0.6
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            MenuBlur(shown: true, delay: 0, strength: Self.blur)
+                .allowsHitTesting(false)
+            Color(hex: 0x050812, opacity: Self.veil)
+                .opacity(entered ? 1 : 0)
+                .animation(.easeOut(duration: 0.25), value: entered)
+                .contentShape(Rectangle())
+                .onTapGesture(perform: cancel)
+            PromptCard(prompt: prompt, state: state, pad: pad, insets: insets)
+                .id(prompt.id)
+                .transition(.asymmetric(insertion: .identity, removal: .opacity))
+        }
+        .ignoresSafeArea()
+        .onAppear { entered = true }
+    }
+
+    private func cancel() {
+        guard prompt.cancel != nil else { return }
+        Feedback.play(.back)
+        state.answer(nil)
+    }
+}
+
+// What the question is about, the question and its answers, side by side, in a list, or under a keypad. Sizes are in
+// the units of the 2000 by 920 mockup the launch options follow too.
+private struct PromptCard: View {
     let prompt: Prompt
     @ObservedObject var state: HomeState
     @ObservedObject var pad: PadInput
@@ -15,9 +51,6 @@ struct PromptPanel: View {
     private static let height: CGFloat = 99.5
     private static let gap: CGFloat = 27
     private static let reach: CGFloat = 10.5
-    // A light blur and a veil that lets the screen it came from be told: its page, not its colours.
-    private static let blur: CGFloat = 0.3
-    private static let veil: Double = 0.6
     // The keypad, beside the title so its keys stay a finger wide, and the field left of it.
     private static let key = CGSize(width: 186, height: 104)
     private static let keyGap: CGFloat = 14
@@ -28,13 +61,6 @@ struct PromptPanel: View {
         GeometryReader { geometry in
             let p = PageLayout(size: geometry.size, insets: insets)
             ZStack(alignment: .topLeading) {
-                MenuBlur(shown: true, delay: 0, strength: Self.blur)
-                    .allowsHitTesting(false)
-                Color(hex: 0x050812, opacity: Self.veil)
-                    .opacity(entered ? 1 : 0)
-                    .animation(.easeOut(duration: 0.25), value: entered)
-                    .contentShape(Rectangle())
-                    .onTapGesture { cancel() }
                 heading(p)
                 if let game = prompt.game { cover(game, p) }
                 switch prompt.layout {
@@ -71,12 +97,6 @@ struct PromptPanel: View {
     private func answer(_ index: Int) {
         Feedback.play(.select)
         state.answer(index)
-    }
-
-    private func cancel() {
-        guard prompt.cancel != nil else { return }
-        Feedback.play(.back)
-        state.answer(nil)
     }
 
     // What the question is about, as the launch options say it.
