@@ -40,6 +40,9 @@ pub struct DepotWriteRequest<'a> {
     pub ca_bundle_path: &'a str,
     pub max_workers: usize,
     pub process_workers: usize,
+    /// The free space the platform gives the install, checked instead of statvfs. iOS frees purgeable space as
+    /// an app writes, which statvfs doesn't count, so it can report far less than the install will get.
+    pub free_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -308,7 +311,10 @@ fn prepare(
         .map(|(f, len)| (*len).min(f.size))
         .sum();
     let needed = total.saturating_sub(present);
-    if let Some(available) = available_space_bytes(request.target_dir) {
+    let available = request
+        .free_bytes
+        .or_else(|| available_space_bytes(request.target_dir));
+    if let Some(available) = available {
         if available > 0 && available.saturating_add(FREE_SPACE_MARGIN_BYTES) < needed {
             return Err(DepotWriteOutcome::fail(format!(
                 "not_enough_space: need {} MiB, have {} MiB",
@@ -775,6 +781,69 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    fn space_dir(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "droiddeck_steam_space_{name}_{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    fn one_file(size: u64) -> ContentManifest {
+        ContentManifest {
+            files: vec![FileMapping {
+                filename: "game.bin".into(),
+                size,
+                chunks: vec![chunk(b"hello", 0)],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn space_check_takes_the_platform_free_space_over_statvfs() {
+        let dir = space_dir("more");
+        let manifest = one_file(1 << 50);
+        let request = DepotWriteRequest {
+            manifest: &manifest,
+            depot_key: &[3u8; 32],
+            servers: &[],
+            target_dir: &dir,
+            ca_bundle_path: "",
+            max_workers: 1,
+            process_workers: 1,
+            free_bytes: Some(1 << 51),
+        };
+        let refused = prepare(&request, &AtomicBool::new(false)).err().and_then(|o| o.error);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(refused, None);
+    }
+
+    #[test]
+    fn space_check_refuses_past_the_platform_free_space() {
+        let dir = space_dir("less");
+        let manifest = one_file(300 << 20);
+        let request = DepotWriteRequest {
+            manifest: &manifest,
+            depot_key: &[3u8; 32],
+            servers: &[],
+            target_dir: &dir,
+            ca_bundle_path: "",
+            max_workers: 1,
+            process_workers: 1,
+            free_bytes: Some(100 << 20),
+        };
+        let refused = prepare(&request, &AtomicBool::new(false)).err().and_then(|o| o.error);
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(
+            refused.as_deref(),
+            Some("not_enough_space: need 300 MiB, have 100 MiB")
+        );
+    }
+
     fn zip_stored(payload: &[u8]) -> Vec<u8> {
         let mut zip = Vec::new();
         zip.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
@@ -853,6 +922,7 @@ mod tests {
             ca_bundle_path: "",
             max_workers: 4,
             process_workers: 2,
+            free_bytes: None,
         };
         let cancel = AtomicBool::new(false);
         let prepared = prepare(&request, &cancel).unwrap();

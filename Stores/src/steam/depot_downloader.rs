@@ -145,6 +145,7 @@ pub fn download_prepared(
     ca_bundle_path: &str,
     max_workers: usize,
     process_workers: usize,
+    free_bytes: Option<u64>,
     cancel: &AtomicBool,
     progress: &(dyn Fn(u64) + Sync),
     log: &(dyn Fn(&str) + Sync),
@@ -157,6 +158,7 @@ pub fn download_prepared(
         ca_bundle_path,
         max_workers,
         process_workers,
+        free_bytes,
     };
     write_depot(&request, cancel, progress, log)
 }
