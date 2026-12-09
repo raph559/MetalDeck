@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 
 // A line over the home for a few seconds: something that went wrong, or a download that finished.
@@ -102,6 +103,10 @@ final class SteamService: ObservableObject {
     // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
     private var steamPlaying: Task<Void, Never>?
     private var steamRuntimeTried = false
+    private var sessionWatch: Task<Void, Never>?
+    private var sessionTriggers: Set<AnyCancellable> = []
+    // When the session was last opened again by itself, on the uptime clock.
+    private var lastReopen: TimeInterval?
     // The library as the home last read it: the installed games the check asks about.
     private var lastLibrary: Library?
     private var checkingUpdates = false
@@ -146,7 +151,46 @@ final class SteamService: ObservableObject {
         StoreBridge.setDownloadLimit(bytesPerSecond: downloadLimit)
         traffic.follow($downloads.map { $0.keys.sorted() })
         connectStore()
+        watchSession()
         startSession()
+    }
+
+    // Looked at every 15 s, which costs a lock and a short string, and when the network comes back or MetalDeck becomes
+    // active again.
+    private func watchSession() {
+        sessionWatch?.cancel()
+        sessionWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                self?.checkSession(.timer)
+            }
+        }
+        guard sessionTriggers.isEmpty else { return }
+        network.$online.removeDuplicates().dropFirst().filter { $0 }
+            .sink { [weak self] _ in self?.checkSession(.networkBack) }
+            .store(in: &sessionTriggers)
+        NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
+            .sink { [weak self] _ in self?.checkSession(.active) }
+            .store(in: &sessionTriggers)
+    }
+
+    private func checkSession(_ check: SteamSessionCheck) {
+        let step = steamSessionStep(state: storeState, loggedOn: StoreBridge.loggedOn(), online: network.online,
+                                    gameRunning: launching != nil || playing != nil, check: check,
+                                    sinceLastTry: lastReopen.map { now - $0 })
+        switch step {
+        case .none:
+            return
+        case .lost:
+            storeRun += 1
+            storeState = .error("connection lost")
+            log?("MetalDeck: the Steam session dropped (network \(network.online ? "on" : "off"), "
+                 + "\(launching != nil || playing != nil ? "a game runs" : "no game runs")); Steam reads as offline")
+        case .reopen:
+            lastReopen = now
+            log?("MetalDeck: opening the Steam session again: \(storeState.isSignedIn ? "it dropped" : check.logText)")
+            connectStore()
+        }
     }
 
     private func startSession() {
@@ -496,6 +540,7 @@ final class SteamService: ObservableObject {
         onGameEnded?(game.id)
         queueFoundUpdates()
         startNextUpdate()
+        checkSession(.gameEnded)
     }
 
     func install(_ game: Game) {

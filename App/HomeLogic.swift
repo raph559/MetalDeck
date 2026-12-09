@@ -547,6 +547,36 @@ enum StoreState: Equatable {
     }
 }
 
+// When MetalDeck looks at its Steam session again: every few seconds, and on what may have brought the session back.
+enum SteamSessionCheck: Equatable {
+    case timer, networkBack, active, gameEnded
+
+    var logText: String {
+        switch self {
+        case .timer: return "the session is back"
+        case .networkBack: return "the network is back"
+        case .active: return "MetalDeck is active again"
+        case .gameEnded: return "the game ended"
+        }
+    }
+}
+
+enum SteamSessionStep: Equatable { case none, lost, reopen }
+
+// Steam drops a session MetalDeck still reads as signed in when the network goes or the phone sleeps; nothing else
+// notices. A dropped session is said to be lost, and opened again with the saved login once the network is up and no
+// game runs: signing in during a game would load the library under it. A failed one is tried again only when something
+// may have changed, and at least a minute apart, so a Steam that keeps refusing isn't asked again and again.
+func steamSessionStep(state: StoreState, loggedOn: Bool, online: Bool, gameRunning: Bool, check: SteamSessionCheck,
+                      sinceLastTry: Double?) -> SteamSessionStep {
+    let canTry = online && !gameRunning && (sinceLastTry ?? .infinity) >= 60
+    switch state {
+    case .signedIn: return loggedOn ? .none : canTry ? .reopen : .lost
+    case .error: return canTry && (loggedOn || check != .timer) ? .reopen : .none
+    case .connecting, .notSignedIn: return .none
+    }
+}
+
 // A saved login Steam refused, or one that no longer decrypts: only signing in again helps. The EResults are Steam's
 // InvalidPassword, AccessDenied, AccountNotFound, Revoked, Expired and AccountLogonDenied.
 func savedLoginRefused(_ error: String) -> Bool {
