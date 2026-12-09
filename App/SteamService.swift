@@ -117,6 +117,8 @@ final class SteamService: ObservableObject {
     private var sessionStale = false
     private var plays = SteamService.readPlays()
     private var playWatch: Task<Void, Never>?
+    // One writer, so an older history never lands over a newer one.
+    private static let playsWriter = DispatchQueue(label: "metaldeck.plays", qos: .utility)
 
     private var guestRoot: URL { engine.supportDirectory().appendingPathComponent("NativeRoot") }
     private var steamRootURL: URL { guestRoot.appendingPathComponent("home/deck/.local/share/Steam") }
@@ -498,9 +500,11 @@ final class SteamService: ObservableObject {
         library.adding(plays)
     }
 
+    // Written before going on: MetalDeck may be closed right after.
     private func savePlays() {
+        let (kept, url) = (plays, Self.playsURL)
         do {
-            try plays.write(Self.playsURL)
+            try Self.playsWriter.sync { try kept.write(url) }
         } catch {
             log?("MetalDeck: what was played could not be saved: \(error.localizedDescription)")
         }
@@ -523,7 +527,9 @@ final class SteamService: ObservableObject {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
                 guard let self, !Task.isCancelled else { return }
                 self.plays.stillRunning(at: Date())
-                self.savePlays()
+                // Off the main thread while the game runs.
+                let (kept, url) = (self.plays, Self.playsURL)
+                Self.playsWriter.async { try? kept.write(url) }
             }
         }
     }

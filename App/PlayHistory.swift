@@ -8,8 +8,9 @@ struct SteamPlayed: Codable, Equatable {
 
 // What MetalDeck saw played of a game on this device.
 struct PlayedHere: Codable, Equatable {
-    // A session Steam was told about, through Steam for games, that its figure as last asked may not hold yet.
+    // A session Steam was told about, through Steam for games, that its figure isn't known to hold yet.
     struct Told: Codable, Equatable {
+        var started: Date
         var ended: Date
         var seconds: Int
     }
@@ -48,8 +49,10 @@ struct PlayHistory: Codable, Equatable {
 
     // A longer gap between two sightings of the game is MetalDeck suspended, not the game played.
     static let longestGap: TimeInterval = 60
-    // How long after a session ends Steam's figure surely holds it, when Steam was told about it.
+    // How long after a session ends Steam has had time to count it in its figure, when it was told about it.
     static let steamSettles: TimeInterval = 60
+    // How far apart the phone's clock and Steam's may be.
+    static let clockSlack: TimeInterval = 30
 
     mutating func use(account next: String) {
         guard next != account else { return }
@@ -94,7 +97,7 @@ struct PlayHistory: Codable, Equatable {
         here.lastPlayed = [here.lastPlayed, session.seen].compactMap { $0 }.max()
         here.seconds += seconds
         if session.told {
-            here.awaiting.append(PlayedHere.Told(ended: session.seen, seconds: seconds))
+            here.awaiting.append(PlayedHere.Told(started: session.started, ended: session.seen, seconds: seconds))
         } else {
             here.untold += seconds
         }
@@ -107,14 +110,18 @@ struct PlayHistory: Codable, Equatable {
         running = nil
     }
 
-    // Steam's answer for the account, asked for at `asked`. A session it was told about that had ended well before is in
-    // its figures now.
+    // Steam's answer for the account, asked for at `asked`. A session it was told about is in its figure once that figure
+    // was asked well after the session ended and shows the game played since the session started. One Steam never
+    // registered stays counted here, like one it wasn't told about.
     mutating func steamAnswered(_ games: [UInt32: SteamPlayed], asked: Date) {
         var mine = accounts[account] ?? Account()
         mine.steam = games
-        let held = asked.addingTimeInterval(-Self.steamSettles)
         for (appid, here) in mine.here where !here.awaiting.isEmpty {
-            mine.here[appid]?.awaiting = here.awaiting.filter { $0.ended > held }
+            guard let last = games[appid]?.lastPlayed else { continue }
+            mine.here[appid]?.awaiting = here.awaiting.filter { session in
+                session.ended > asked.addingTimeInterval(-Self.steamSettles)
+                    || last < session.started.addingTimeInterval(-Self.clockSlack)
+            }
         }
         accounts[account] = mine
     }
@@ -122,7 +129,7 @@ struct PlayHistory: Codable, Equatable {
     // A game's last played date and play time, given what localconfig.vdf has for it.
     // Last played is the latest of Steam's, localconfig.vdf's and MetalDeck's, a session running now included.
     // Play time is Steam's when it has the game, plus MetalDeck's sessions that figure doesn't hold: the ones Steam
-    // wasn't told about, and the told ones it hasn't answered with yet. Without Steam's figure it is localconfig.vdf's
+    // wasn't told about, and the told ones it isn't known to hold yet. Without Steam's figure it is localconfig.vdf's
     // plus every session MetalDeck saw. A session's time counts once it ends.
     func figures(_ appid: UInt32, lastPlayed: Date?, minutes: Int) -> (lastPlayed: Date?, minutes: Int) {
         let steam = accounts[account]?.steam[appid]
