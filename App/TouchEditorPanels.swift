@@ -74,7 +74,7 @@ struct TouchEditorChrome: View {
                        value: model.adding)
             .animation(calm ? .easeOut(duration: 0.15) : .spring(response: 0.4, dampingFraction: 0.86), value: center)
         }
-        .ignoresSafeArea()
+        .ignoresSafeArea(.container)
         .coordinateSpace(name: Self.space)
         .foregroundStyle(.white)
     }
@@ -275,18 +275,25 @@ private struct ControlPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            ScrollView(.vertical, showsIndicators: false) {
-                ZStack {
-                    if let slot = model.slot {
-                        OutputList(model: model, slot: slot)
-                            .transition(calm ? .opacity : .opacity.combined(with: .offset(x: 30)))
-                    } else {
-                        rows
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    ZStack {
+                        if let slot = model.slot {
+                            OutputList(model: model, slot: slot)
+                                .transition(calm ? .opacity : .opacity.combined(with: .offset(x: 30)))
+                        } else {
+                            rows { typed in
+                                // Once the number pad is up, the row being typed in comes above it.
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(typed, anchor: .bottom) }
+                                }
+                            }
                             .transition(calm ? .opacity : .opacity.combined(with: .offset(x: -30)))
+                        }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 14)
             }
         }
         .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(EditorLook.panel))
@@ -344,7 +351,7 @@ private struct ControlPanel: View {
     }
 
     @ViewBuilder
-    private var rows: some View {
+    private func rows(typing: @escaping (TouchValue) -> Void) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             switch control.kind {
             case .button, .trigger:
@@ -394,7 +401,9 @@ private struct ControlPanel: View {
                 }
             }
             ForEach(touchValues(for: control), id: \.self) { value in
-                TouchValueRow(value: value, current: value.value(of: control)) { model.set(value, $0) }
+                TouchValueRow(value: value, current: value.value(of: control), set: { model.set(value, $0) },
+                              typing: { typing(value) })
+                    .id(value)
             }
             Text(note)
                 .font(.system(size: 12))
@@ -571,13 +580,16 @@ private struct OutputChip: View {
     }
 }
 
-// A number set freely: a finger dragged sideways along its pill turns it, a tap types it on the number pad.
+// A number set freely: a finger dragged sideways along its pill turns it, a tap types it on the number pad. What is
+// typed takes effect as it is typed, so Done keeps it; Cancel puts back the value from before.
 private struct TouchValueRow: View {
     let value: TouchValue
     let current: Double
     let set: (Double) -> Void
-    @State private var typing = false
+    let typing: () -> Void
+    @State private var editing = false
     @State private var text = ""
+    @State private var before: Double?
     @State private var dragStart: Double?
     @FocusState private var focused: Bool
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -586,7 +598,7 @@ private struct TouchValueRow: View {
         HStack(spacing: 8) {
             Text(value.title).font(.system(size: 14, weight: .semibold))
             Spacer(minLength: 8)
-            if typing {
+            if editing {
                 field
                     .transition(.opacity)
             } else {
@@ -595,9 +607,9 @@ private struct TouchValueRow: View {
             }
         }
         .frame(height: 42)
-        .animation(calm ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.85), value: typing)
+        .animation(calm ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.85), value: editing)
         .onChange(of: focused) { focused in
-            if !focused && typing { commit() }
+            if !focused && editing { commit() }
         }
     }
 
@@ -615,7 +627,8 @@ private struct TouchValueRow: View {
         .background(Capsule().fill(dragStart == nil ? EditorLook.well : EditorLook.lit.opacity(0.5)))
         .overlay(Capsule().strokeBorder(dragStart == nil ? Color.clear : EditorLook.ring, lineWidth: 1.5))
         .contentShape(Capsule())
-        .gesture(DragGesture(minimumDistance: 3)
+        // Before the panel's scrolling, which would take a drag that strays from the horizontal.
+        .highPriorityGesture(DragGesture(minimumDistance: 3)
             .onChanged { drag in
                 let start = dragStart ?? current
                 if dragStart == nil { dragStart = start }
@@ -627,8 +640,10 @@ private struct TouchValueRow: View {
             })
         .onTapGesture {
             text = "\(value.number(current))"
-            typing = true
+            before = current
+            editing = true
             Feedback.play(.select)
+            typing()
             DispatchQueue.main.async { focused = true }
         }
         .accessibilityLabel(value.title)
@@ -648,7 +663,11 @@ private struct TouchValueRow: View {
                 .frame(width: 54)
                 .onChange(of: text) { typed in
                     let kept = value.fieldText(typed)
-                    if kept != typed { text = kept }
+                    if kept != typed {
+                        text = kept
+                    } else if let number = value.parse(kept) {
+                        set(number)
+                    }
                 }
             Text(value.unit)
                 .font(.system(size: 13, weight: .semibold))
@@ -673,17 +692,23 @@ private struct TouchValueRow: View {
         .overlay(Capsule().strokeBorder(EditorLook.ring, lineWidth: 2))
     }
 
-    // A number typed sets the value, held to its range; nothing typed leaves it as it was.
+    // The number typed stays, held to its range; with nothing typed the value goes back to what it was.
     private func commit() {
-        typing = false
+        editing = false
         focused = false
-        guard let typed = value.parse(text) else { return }
-        set(typed)
-        Feedback.play(.confirm)
+        if let typed = value.parse(text) {
+            set(typed)
+            Feedback.play(.confirm)
+        } else if let before {
+            set(before)
+        }
+        before = nil
     }
 
     private func cancel() {
-        typing = false
+        if let before { set(before) }
+        before = nil
+        editing = false
         focused = false
     }
 }
