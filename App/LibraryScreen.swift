@@ -1,6 +1,7 @@
 import SwiftUI
 
-// Every game, in tabs, sorted and searched; the controller moves over the grid and types with its own keyboard.
+// Every game, from the column's tabs, sorted, filtered and searched; the controller moves over the column and the
+// grid, and types with its own keyboard.
 struct LibraryScreen: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
@@ -9,9 +10,14 @@ struct LibraryScreen: View {
     @FocusState private var searchFocused: Bool
     // Top of the iOS keyboard, in screen points, while it shows.
     @State private var systemKeyboardTop: CGFloat?
+    @State private var freeSpace: Int64?
 
     private static let keyHeight: CGFloat = 32
     private static let keySpacing: CGFloat = 5
+    // In the mockup's pixels: where the scrolled games are cut under the header, and where the first row stands.
+    private static let shelfTop: CGFloat = 150
+    private static let firstRow: CGFloat = 222
+
     private var keyboardHeight: CGFloat {
         CGFloat(PadKeyboard.rows.count) * Self.keyHeight + CGFloat(PadKeyboard.rows.count - 1) * Self.keySpacing + 20
             + max(insets.bottom, 10)
@@ -20,43 +26,35 @@ struct LibraryScreen: View {
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            let spacing: CGFloat = 14
-            let leading = insets.leading + 24, trailing = insets.trailing + 24
-            let top = insets.top + 104
+            let m = LibraryLayout(size: size, insets: insets)
             let systemKeyboard = systemKeyboardTop.map { max(0, geometry.frame(in: .global).maxY - $0) } ?? 0
             let keyboardTaken = state.keyboardOpen ? keyboardHeight : systemKeyboard
-            let coverHeight = keyboardTaken > 0
-                ? min(max(size.height - top - keyboardTaken - 44, 64), 140)
-                : min(max(size.height * 0.36, 120), 220)
-            let coverWidth = coverHeight * 2 / 3
-            let columns = max(3, Int((size.width - leading - trailing + spacing) / (coverWidth + spacing)))
-            ZStack(alignment: .bottom) {
-                Palette.background
-                LinearGradient(colors: [Palette.accent.opacity(0.12), .clear], startPoint: .top, endPoint: .center)
-                VStack(alignment: .leading, spacing: 0) {
-                    Group {
-                        header
-                            .padding(.top, insets.top + 10)
-                        tabs
-                            .padding(.top, 12)
-                    }
-                    .padding(.leading, edgeRowMargin(insets.leading) + 24)
-                    .padding(.trailing, edgeRowMargin(insets.trailing) + 24)
-                    grid(columns: columns, coverHeight: coverHeight, spacing: spacing, keyboardTaken: keyboardTaken)
-                        .padding(.leading, leading)
-                        .padding(.trailing, trailing)
+            // With a keyboard up the covers shrink, so a row with its names stays above it.
+            let fit = keyboardTaken > 0
+                ? min(max((size.height - keyboardTaken - m(Self.firstRow + 70)) / m(LibraryLayout.cover.height), 0.45), 1)
+                : 1
+            ZStack(alignment: .topLeading) {
+                LibraryBackground()
+                games(m, width: size.width - m.sidebarWidth, height: size.height - m(Self.shelfTop), fit: fit,
+                      keyboardTaken: keyboardTaken)
+                    .place(x: m.sidebarWidth, y: m(Self.shelfTop), width: size.width - m.sidebarWidth,
+                           height: size.height - m(Self.shelfTop), alignment: .topLeading)
+                header(m, screen: size)
+                sidebar(m)
+                if pad.connected && keyboardTaken == 0 {
+                    LibraryHints(layout: m, glyphs: pad.glyphs, hints: hints)
+                        .offset(x: m.sidebarWidth, y: size.height - m(LibraryLayout.hintBar))
+                        .allowsHitTesting(false)
                 }
                 if state.keyboardOpen {
                     keyboard
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.keyboardOpen)
-            .onAppear {
-                state.setGridColumns(columns)
-                focusFieldIfWanted()
-            }
-            .onChange(of: columns) { state.setGridColumns($0) }
+            .onAppear { focusFieldIfWanted() }
         }
         .ignoresSafeArea()
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
@@ -65,10 +63,19 @@ struct LibraryScreen: View {
                 state.closeLibrary()
             }
         })
+        .task(id: [installedBytes(state.library), Int64(service.downloads.count)]) {
+            freeSpace = await Self.deviceFreeSpace()
+        }
         .onChange(of: state.wantsSearchField) { _ in focusFieldIfWanted() }
         .onChange(of: state.keyboardOpen) { open in if open { searchFocused = false } }
-        .onChange(of: searchFocused) { focused in if focused { state.keyboardOpen = false } }
+        .onChange(of: searchFocused) { focused in
+            if focused {
+                state.keyboardOpen = false
+                state.sidebarFocus = nil
+            }
+        }
         .onChange(of: state.page) { page in if page != nil { searchFocused = false } }
+        .onChange(of: state.prompt?.id) { prompt in if prompt != nil { searchFocused = false } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
             systemKeyboardTop = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY
         }
@@ -83,180 +90,244 @@ struct LibraryScreen: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { searchFocused = true }
     }
 
-    private var header: some View {
-        HStack(spacing: 12) {
-            Button {
-                Feedback.play(.back)
-                state.closeLibrary()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.backward")
-                    Text("Home")
-                }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Palette.primary.opacity(0.85))
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(.ultraThinMaterial, in: Capsule())
+    // The space left for apps the user installs, as the install question counts it.
+    private static func deviceFreeSpace() async -> Int64? {
+        let folder: URL = MetalSessionController.engine.supportDirectory()
+        return await Task.detached(priority: .utility) { () -> Int64? in
+            let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            return values?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
+        }.value
+    }
+
+    private func sidebar(_ m: LibraryLayout) -> some View {
+        let library = state.library
+        return LibrarySidebar(layout: m,
+                              selected: state.sidebarFocus ?? .tab(state.libraryTab),
+                              counts: [.all: library.all.count, .installed: library.installed.count,
+                                       .runsHere: library.all.lazy.filter(\.canRunHere).count],
+                              storage: LibraryStorage(games: installedBytes(library), free: freeSpace),
+                              installed: library.installed.count,
+                              home: { state.closeLibrary() },
+                              choose: { state.chooseSidebar($0) })
+    }
+
+    private func header(_ m: LibraryLayout, screen: CGSize) -> some View {
+        ZStack(alignment: .topLeading) {
+            Text(state.libraryTab == .collections ? state.extras.opened?.name ?? "Library" : "Library")
+                .font(.system(size: m(73), weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .place(x: m(776) + m.shift, y: m(55), width: m(375), height: m(89), alignment: .leading)
+            HStack(spacing: m(49)) {
+                searchField(m)
+                sortPill(m)
+                StatusCapsule(service: service, padConnected: pad.connected,
+                              layout: HomeLayout(size: screen, insets: insets),
+                              quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn },
+                              style: .library)
             }
-            .buttonStyle(.plain)
-            Text("Library")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(Palette.primary)
-            Spacer(minLength: 8)
-            searchField
-            Menu {
-                ForEach(LibrarySort.allCases, id: \.self) { sort in
-                    Button {
-                        state.setSort(sort)
-                    } label: {
-                        if sort == state.librarySort {
-                            Label(sort.title, systemImage: "checkmark")
-                        } else {
-                            Text(sort.title)
-                        }
-                    }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    if pad.connected, let glyph = pad.glyphs[.x] { Image(systemName: glyph) }
-                    Image(systemName: "arrow.up.arrow.down")
-                    Text(state.librarySort.title)
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Palette.primary.opacity(0.9))
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(.ultraThinMaterial, in: Capsule())
-            }
+            .place(x: m(1179) + m.shift, y: m(55), width: max(screen.width - m(1179 + 121) - m.shift, 0),
+                   height: m(89), alignment: .trailing)
         }
     }
 
-    private var searchField: some View {
-        HStack(spacing: 8) {
+    private func searchField(_ m: LibraryLayout) -> some View {
+        let grey = Color(hex: 0x9099aa)
+        return HStack(spacing: 0) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(Palette.secondary)
-            TextField("Search", text: $state.query)
+                .resizable()
+                .scaledToFit()
+                .frame(width: m(40), height: m(40))
+                .foregroundStyle(grey)
+                .padding(.leading, m(38))
+                .padding(.trailing, m(25))
+            TextField("", text: $state.query, prompt: Text("Search games…").foregroundColor(grey))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused($searchFocused)
-                .foregroundStyle(Palette.primary)
+                .foregroundStyle(.white)
             if !state.query.isEmpty {
                 Button {
                     Feedback.play(.select)
                     state.query = ""
                 } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Palette.secondary)
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(grey)
+                        .padding(.horizontal, m(30))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear the search")
-            } else if pad.connected, let glyph = pad.glyphs[.y] {
-                Image(systemName: glyph).foregroundStyle(Palette.secondary)
             }
         }
-        .font(.system(size: 15))
-        .padding(.horizontal, 12)
-        .frame(width: 250, height: 34)
-        .background(Color.white.opacity(state.keyboardOpen || searchFocused ? 0.16 : 0.08), in: Capsule())
+        .font(.system(size: m(40)))
+        .frame(maxWidth: .infinity)
+        .frame(height: m(89))
+        .background(Glass(shape: Capsule(), rim: m.line(3), fill: 0.065))
         .overlay {
-            Capsule().strokeBorder(Palette.accent.opacity(state.keyboardOpen ? 0.8 : 0), lineWidth: 1.5)
+            Capsule().strokeBorder(Palette.glow.opacity(state.keyboardOpen || searchFocused ? 0.85 : 0),
+                                   lineWidth: m.line(4))
         }
+        .contentShape(Capsule())
+        .onTapGesture { searchFocused = true }
     }
 
-    private var tabs: some View {
-        HStack(spacing: 8) {
-            if pad.connected, let glyph = pad.glyphs[.leftShoulder] {
-                Image(systemName: glyph).foregroundStyle(Palette.secondary)
+    // The order in use; it opens Filter's panel, and a dot says when the filter hides games.
+    private func sortPill(_ m: LibraryLayout) -> some View {
+        Button {
+            Feedback.play(.select)
+            state.askFilter()
+        } label: {
+            HStack(spacing: m(20)) {
+                Image(systemName: "arrow.up.arrow.down")
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.semibold)
+                    .frame(width: m(43), height: m(40))
+                Text(state.librarySort.title)
+                    .font(.system(size: m(40), weight: .semibold))
             }
-            ForEach(LibraryTab.allCases, id: \.self) { tab in
-                let selected = tab == state.libraryTab
-                Button {
-                    Feedback.play(.move)
-                    state.switchTab(tab)
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(tab.title)
-                        Text("\(count(tab))")
-                            .foregroundStyle(selected ? .white.opacity(0.75) : Palette.secondary)
-                    }
-                    .font(.system(size: 14, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(selected ? .white : Palette.primary.opacity(0.85))
-                    .padding(.horizontal, 14)
-                    .frame(height: 32)
-                    .background(selected ? Palette.accent : Color.white.opacity(0.07), in: Capsule())
+            .foregroundStyle(.white)
+            .padding(.horizontal, m(38))
+            .frame(height: m(87))
+            .background(Glass(shape: Capsule(), rim: m.line(3), fill: 0.09))
+            .overlay(alignment: .topTrailing) {
+                if state.extras.controllerOnly {
+                    Circle().fill(Palette.glow).frame(width: m(24), height: m(24))
                 }
-                .buttonStyle(.plain)
             }
-            if pad.connected, let glyph = pad.glyphs[.rightShoulder] {
-                Image(systemName: glyph).foregroundStyle(Palette.secondary)
-            }
+            .contentShape(Rectangle().inset(by: -8))
         }
-        .font(.system(size: 17))
-        .animation(.easeOut(duration: 0.2), value: state.libraryTab)
+        .buttonStyle(PressStyle())
+        .fixedSize()
+        .accessibilityLabel("Sort and filter")
     }
 
-    private func count(_ tab: LibraryTab) -> Int {
-        let library = state.library
-        switch tab {
-        case .installed: return library.installed.count
-        case .runsHere: return library.all.lazy.filter(\.canRunHere).count
-        case .all: return library.all.count
-        }
+    private var hints: [(PadButton, String)] {
+        if state.sidebarFocus != nil { return [(.a, "Select"), (.b, "Back")] }
+        var hints: [(PadButton, String)] = [(.a, "Select"), (.b, "Back"), (.x, "Filter"), (.y, "Search")]
+        if state.shelfGame != nil { hints.append((.menu, "Options")) }
+        return hints
     }
 
     @ViewBuilder
-    private func grid(columns: Int, coverHeight: CGFloat, spacing: CGFloat, keyboardTaken: CGFloat) -> some View {
-        let coverWidth = coverHeight * 2 / 3
-        let shelf = state.shelf
-        if shelf.isEmpty {
-            Text(emptyText)
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.secondary)
-                .padding(.top, 28)
-            Spacer()
-        } else {
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(coverWidth), spacing: spacing), count: columns),
-                              alignment: .leading, spacing: 16) {
-                        ForEach(Array(shelf.enumerated()), id: \.element.id) { index, game in
-                            VStack(alignment: .leading, spacing: 6) {
-                                CoverCard(game: game, download: service.downloads[game.id], height: coverHeight,
-                                          focused: pad.connected && !state.keyboardOpen && index == state.grid.index)
-                                Text(game.name)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .foregroundStyle(Palette.secondary)
-                                    .lineLimit(1)
-                                    .frame(width: coverWidth, alignment: .leading)
-                            }
-                            .id(game.id)
-                            .contentShape(Rectangle())
-                            .onTapGesture { state.openShelf(index) }
+    private func games(_ m: LibraryLayout, width: CGFloat, height: CGFloat, fit: CGFloat,
+                       keyboardTaken: CGFloat) -> some View {
+        let area = ShelfArea(layout: m, width: width, height: height, fit: fit, keyboardTaken: keyboardTaken)
+        let focused = state.sidebarFocus == nil && !state.keyboardOpen
+        if state.extras.listsCollections(state.libraryTab) {
+            let listed = state.extras.shownCollections(query: state.query)
+            if listed.isEmpty {
+                emptyText(m)
+            } else {
+                shelf(listed, in: area) { index, collection in
+                    CollectionCell(collection: collection, games: collectionGames(state.library, collection),
+                                   selected: focused && index == state.grid.index, layout: m, fit: fit)
+                        .zIndex(focused && index == state.grid.index ? 1 : 0)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            Feedback.play(.select)
+                            state.sidebarFocus = nil
+                            state.openShelf(index)
                         }
-                    }
-                    .padding(.top, 16)
-                    .padding(.bottom, keyboardTaken > 0 ? keyboardTaken + 12 : max(insets.bottom, 16) + 54)
                 }
-                .onChange(of: state.grid.index) { index in
-                    guard shelf.indices.contains(index) else { return }
-                    withAnimation(state.focusAnimation) {
-                        proxy.scrollTo(shelf[index].id, anchor: .center)
+            }
+        } else if state.shelf.isEmpty {
+            emptyText(m)
+        } else {
+            shelf(state.shelf, in: area) { index, game in
+                let selected = focused && index == state.grid.index
+                LibraryCell(game: game, download: service.downloads[game.id], selected: selected,
+                            play: selected && game.canRunHere ? homePlay(game, service: service) : nil,
+                            layout: m, fit: fit) { state.playFromLibrary(game, service: service) }
+                    .zIndex(selected ? 1 : 0)
+                    .contentShape(Rectangle())
+                    .onTapGesture { tap(index) }
+                    .onLongPressGesture {
+                        Feedback.play(.select)
+                        state.sidebarFocus = nil
+                        state.grid.focus(index)
+                        state.askOptions(game, service: service)
                     }
-                }
             }
         }
     }
 
-    private var emptyText: String {
-        if !state.query.trimmingCharacters(in: .whitespaces).isEmpty {
-            return "No game in \(state.libraryTab.title) matches \u{201C}\(state.query)\u{201D}."
+    // A first tap picks a cover; a tap on the picked one opens its page.
+    private func tap(_ index: Int) {
+        searchFocused = false
+        if state.sidebarFocus == nil && !state.keyboardOpen && state.grid.index == index {
+            Feedback.play(.select)
+            state.openShelf(index)
+        } else {
+            Feedback.play(.move)
+            state.keyboardOpen = false
+            state.sidebarFocus = nil
+            state.grid.focus(index)
         }
-        switch state.libraryTab {
-        case .installed: return "No game is installed yet. Install one from Runs here."
-        case .runsHere: return "None of your games has a Linux build yet."
-        case .all: return "No games in Steam's library yet."
+    }
+
+    private struct ShelfArea {
+        let layout: LibraryLayout
+        let width: CGFloat
+        let height: CGFloat
+        let fit: CGFloat
+        let keyboardTaken: CGFloat
+    }
+
+    // The grid of covers or collections; the controller's row is brought to where the first one stands.
+    private func shelf<Item: Identifiable, Cell: View>(_ items: [Item], in area: ShelfArea,
+                                                       @ViewBuilder cell: @escaping (Int, Item) -> Cell) -> some View {
+        let m = area.layout
+        let coverWidth = m(LibraryLayout.cover.width) * area.fit
+        let pitch = m(LibraryLayout.pitch.width) * area.fit
+        let leading = m(776 - LibraryLayout.sidebar)
+        let columns = max(1, Int((area.width - leading - m(68) + pitch - coverWidth) / pitch))
+        // A cover, the gap to its name and the name's line.
+        let cellHeight = m(LibraryLayout.cover.height + 19) * area.fit + max(m(39) * area.fit, 9) * 1.2
+        let rowSpacing = max(m(LibraryLayout.pitch.height) * area.fit - cellHeight, 6)
+        let top = m(Self.firstRow - Self.shelfTop)
+        let anchor = UnitPoint(x: 0.5, y: min(max(top / max(area.height - cellHeight, 1), 0), 1))
+        let bottom = area.keyboardTaken > 0 ? area.keyboardTaken + 12 : m(LibraryLayout.hintBar + 40)
+        return ScrollViewReader { proxy in
+            let bringRow = { (animation: Animation?) in
+                let start = state.grid.index / columns * columns
+                guard pad.connected, items.indices.contains(start) else { return }
+                withAnimation(animation) { proxy.scrollTo(items[start].id, anchor: anchor) }
+            }
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(coverWidth), spacing: pitch - coverWidth,
+                                                             alignment: .top), count: columns),
+                          alignment: .leading, spacing: rowSpacing) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        cell(index, item).id(item.id)
+                    }
+                }
+                .padding(.leading, leading)
+                .padding(.top, top)
+                .padding(.bottom, bottom)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .onAppear {
+                state.setGridColumns(columns)
+                if state.grid.index >= columns { bringRow(nil) }
+            }
+            .onChange(of: columns) { state.setGridColumns($0) }
+            .onChange(of: state.grid.index / columns) { _ in bringRow(state.focusAnimation) }
         }
+        // Another tab or collection starts from its top.
+        .id("\(state.libraryTab) \(state.extras.openCollection ?? "")")
+    }
+
+    private func emptyText(_ m: LibraryLayout) -> some View {
+        Text(libraryEmptyText(state.libraryTab, extras: state.extras, query: state.query,
+                              signedIn: service.storeState.isSignedIn))
+            .font(.system(size: m(42)))
+            .foregroundStyle(Color(hex: 0x9aa3b5))
+            .padding(.leading, m(776 - LibraryLayout.sidebar))
+            .padding(.top, m(Self.firstRow - Self.shelfTop))
+            .padding(.trailing, m(68))
     }
 
     private var keyboard: some View {

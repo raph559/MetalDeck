@@ -260,7 +260,7 @@ final class InputRouter: HomeActions {
                 Feedback.play(.move)
             }
         case .library:
-            if state.grid.move(direction) { Feedback.play(.move) }
+            moveLibrary(direction)
         case .keyboard:
             if state.keyboard.move(direction) {
                 Feedback.play(.move)
@@ -372,21 +372,7 @@ final class InputRouter: HomeActions {
             default: break
             }
         case .library:
-            switch button {
-            case .a:
-                Feedback.play(.select)
-                state.openShelf(state.grid.index)
-            case .b:
-                Feedback.play(.back)
-                state.closeLibrary()
-            case .x:
-                Feedback.play(.select)
-                state.cycleSort()
-            case .y: state.keyboardOpen = true
-            case .leftShoulder, .rightShoulder: switchTab(button)
-            case .menu: openMenu()
-            default: break
-            }
+            pressLibrary(button)
         case .downloads:
             switch button {
             case .a:
@@ -412,7 +398,7 @@ final class InputRouter: HomeActions {
                 }
             case .b:
                 Feedback.play(.back)
-                state.show(.home)
+                state.leaveSettings()
             case .menu: openMenu()
             default: break
             }

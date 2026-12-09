@@ -47,7 +47,7 @@ final class HomeState: ObservableObject {
     @Published private(set) var store: [UInt32: StoreDetails] = [:]
     @Published private(set) var storeLoading: Set<UInt32> = []
     @Published private(set) var section = HomeSection.home
-    @Published private(set) var libraryTab = LibraryTab.installed
+    @Published private(set) var libraryTab = LibraryTab.all
     @Published private(set) var librarySort = LibrarySort.name
     @Published var query = "" { didSet { if query != oldValue { refreshShelf(resetFocus: true) } } }
     @Published var keyboardOpen = false
@@ -56,6 +56,13 @@ final class HomeState: ObservableObject {
     @Published private(set) var shelf: [Game] = []
     // Asks the library screen to put the search field's cursor in, for touch.
     @Published var wantsSearchField = false
+    @Published var extras = LibraryExtras(favorites: HomeState.savedFavorites) {
+        didSet { extrasChanged(from: oldValue) }
+    }
+    // The place in the library's left column the controller is on; nil while it is on the games.
+    @Published var sidebarFocus: LibrarySidebarItem?
+    // Where Back goes from Settings.
+    private var settingsReturn = HomeSection.home
     // PS: the side menu; PS held: quick access; Power over the side menu.
     @Published var menuOpen = false
     @Published var menuFocus = 0
@@ -327,10 +334,13 @@ final class HomeState: ObservableObject {
         if section != .library && !query.isEmpty { query = "" }
         switch section {
         case .library:
-            if libraryTab == .installed && library.installed.isEmpty { libraryTab = .runsHere }
+            sidebarFocus = nil
             refreshShelf(resetFocus: false)
         case .settings:
-            if self.section != .settings { settingsFocus = 0 }
+            if self.section != .settings {
+                settingsFocus = 0
+                settingsReturn = self.section == .library ? .library : .home
+            }
         case .home, .downloads:
             break
         }
@@ -358,10 +368,32 @@ final class HomeState: ObservableObject {
         show(.home)
     }
 
+    func leaveSettings() {
+        show(settingsReturn)
+    }
+
+    var settingsBackTitle: String { settingsReturn.title }
+
     func switchTab(_ tab: LibraryTab) {
-        guard tab != libraryTab else { return }
+        guard tab != libraryTab || extras.openCollection != nil else { return }
         libraryTab = tab
+        extras.openCollection = nil
         refreshShelf(resetFocus: true)
+    }
+
+    private static let favoritesKey = "libraryFavorites"
+
+    private static var savedFavorites: Set<UInt32> {
+        let saved = UserDefaults.standard.array(forKey: favoritesKey) as? [Int] ?? []
+        return Set(saved.compactMap { UInt32(exactly: $0) })
+    }
+
+    private func extrasChanged(from old: LibraryExtras) {
+        guard extras != old else { return }
+        if extras.favorites != old.favorites {
+            UserDefaults.standard.set(extras.favorites.sorted().map { Int($0) }, forKey: Self.favoritesKey)
+        }
+        refreshShelf(resetFocus: extras.openCollection != old.openCollection || extras.controllerOnly != old.controllerOnly)
     }
 
     func setSort(_ sort: LibrarySort) {
@@ -370,19 +402,29 @@ final class HomeState: ObservableObject {
         refreshShelf(resetFocus: true)
     }
 
-    func cycleSort() {
-        setSort(librarySort.next)
-    }
-
     func type(_ key: KeyboardKey) {
         Feedback.play(.move)
         query = PadKeyboard.apply(key, to: query)
     }
 
+    // A game opens its page; a collection in the list opens onto its games.
     func openShelf(_ index: Int) {
+        if extras.listsCollections(libraryTab) {
+            let listed = extras.shownCollections(query: query)
+            if listed.indices.contains(index) { extras.openCollection = listed[index].id }
+            return
+        }
         guard shelf.indices.contains(index) else { return }
         grid.focus(index)
         page = shelf[index].id
+    }
+
+    // Back to the list, on the collection just left.
+    func closeCollection() {
+        guard let id = extras.openCollection else { return }
+        query = ""
+        extras.openCollection = nil
+        if let index = extras.shownCollections(query: query).firstIndex(where: { $0.id == id }) { grid.focus(index) }
     }
 
     func setGridColumns(_ columns: Int) {
@@ -392,8 +434,8 @@ final class HomeState: ObservableObject {
     // The library screen's games, the focused one kept across install refreshes.
     private func refreshShelf(resetFocus: Bool) {
         let focused = resetFocus ? nil : shelfGame?.id
-        shelf = libraryGames(library, tab: libraryTab, sort: librarySort, query: query)
-        grid.setCount(shelf.count)
+        shelf = libraryGames(library, tab: libraryTab, sort: librarySort, query: query, extras: extras)
+        grid.setCount(extras.listsCollections(libraryTab) ? extras.shownCollections(query: query).count : shelf.count)
         if resetFocus {
             grid.focus(0)
         } else if let focused, let index = shelf.firstIndex(where: { $0.id == focused }) {
@@ -559,10 +601,10 @@ struct HomeScreen: View {
         }
     }
 
-    // The panels carry their own hints; the pad's keyboard covers the bar; the home's games have theirs under Play.
+    // The panels carry their own hints; the library draws its own bar; the home's games have theirs under Play.
     private var showsHints: Bool {
         !(state.menuOpen || state.quickOpen || state.powerOpen || state.prompt != nil)
-            && !(state.keyboardOpen && state.libraryOpen && state.page == nil)
+            && !(state.libraryOpen && state.page == nil)
             && !(state.section == .home && state.page == nil && !state.showsSignIn(service))
     }
 
@@ -589,8 +631,7 @@ struct HomeScreen: View {
         }
         switch state.section {
         case .library:
-            if state.keyboardOpen { return [(.a, "Type"), (.x, "Delete"), (.y, "Space"), (.b, "Done")] }
-            return [(.a, "Open"), (.y, "Search"), (.x, "Sort"), (.b, "Back")]
+            return []
         case .downloads:
             let entries = downloadEntries(library: state.library, service: service)
             guard let id = state.downloadsFocus.id, let entry = entries.first(where: { $0.id == id }) else {

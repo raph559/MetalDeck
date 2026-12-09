@@ -138,7 +138,7 @@ struct SettingsScreen: View {
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
             if value.startLocation.x < insets.leading + 30 && value.translation.width > 80
                 && abs(value.translation.height) < 60 {
-                state.show(.home)
+                state.leaveSettings()
             }
         })
     }
@@ -147,11 +147,11 @@ struct SettingsScreen: View {
         HStack(spacing: 12) {
             Button {
                 Feedback.play(.back)
-                state.show(.home)
+                state.leaveSettings()
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.backward")
-                    Text("Home")
+                    Text(state.settingsBackTitle)
                 }
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Palette.primary.opacity(0.85))

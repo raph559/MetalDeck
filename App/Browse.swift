@@ -40,13 +40,15 @@ func searchRank(_ name: String, query: String) -> Int? {
 }
 
 enum LibraryTab: CaseIterable {
-    case installed, runsHere, all
+    case all, installed, runsHere, favorites, collections
 
     var title: String {
         switch self {
+        case .all: return "All Games"
         case .installed: return "Installed"
-        case .runsHere: return "Runs here"
-        case .all: return "All games"
+        case .runsHere: return "Runs Here"
+        case .favorites: return "Favorites"
+        case .collections: return "Collections"
         }
     }
 
@@ -71,13 +73,17 @@ enum LibrarySort: CaseIterable {
 }
 
 // The library screen's games: the tab's, in the chosen order; with a query, the best matches first.
-func libraryGames(_ library: Library, tab: LibraryTab, sort: LibrarySort, query: String) -> [Game] {
-    let pool: [Game]
+func libraryGames(_ library: Library, tab: LibraryTab, sort: LibrarySort, query: String,
+                  extras: LibraryExtras = LibraryExtras()) -> [Game] {
+    var pool: [Game]
     switch tab {
+    case .all: pool = library.all
     case .installed: pool = library.all.filter { $0.install != .notInstalled }
     case .runsHere: pool = library.all.filter(\.canRunHere)
-    case .all: pool = library.all
+    case .favorites: pool = library.all.filter { extras.favorites.contains($0.id) }
+    case .collections: pool = extras.opened.map { collectionGames(library, $0) } ?? []
     }
+    if extras.controllerOnly { pool = pool.filter { $0.details.controller == .full } }
     let ordered: [Game]
     switch sort {
     case .name:
