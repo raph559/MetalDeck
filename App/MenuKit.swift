@@ -114,7 +114,7 @@ struct MenuBlur: UIViewRepresentable {
             guard CACurrentMediaTime() >= startsAt else { return }
             // UIKit finishes at once an animation in a view it is not drawing, which leaves the blur at full strength.
             if shown && effectView == nil {
-                if drawn { build() }
+                if drawn || CACurrentMediaTime() - startsAt > 1.5 { build() }
                 return
             }
             let target = shown ? Self.strength : 0
@@ -272,6 +272,153 @@ struct MenuClock: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryLevelDidChangeNotification)) { _ in
             battery = UIDevice.current.batteryLevel
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+// The account's picture, with the runtime's state on it.
+private struct MenuAvatar: View {
+    let avatar: URL?
+    let dot: Color
+    let size: CGFloat
+    @State private var image: CGImage?
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        ZStack {
+            Circle().fill(.white.opacity(0.1))
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size, height: size)
+                    .clipShape(Circle())
+                    .transition(.opacity)
+            } else {
+                Image(systemName: "person.fill")
+                    .font(.system(size: size * 0.45))
+                    .foregroundStyle(Color(hex: 0x91969f))
+            }
+        }
+        .frame(width: size, height: size)
+        .overlay(Circle().strokeBorder(.white.opacity(0.14), lineWidth: max(size * 0.02, 0.67)))
+        .overlay(alignment: .bottomTrailing) {
+            Circle()
+                .fill(dot)
+                .frame(width: size * 0.24, height: size * 0.24)
+                .padding(size * 0.05)
+                .background(Circle().fill(Color(hex: 0x12161f)))
+                .offset(x: size * 0.03, y: size * 0.03)
+        }
+        .task(id: avatar) {
+            guard let avatar, let file = await RemoteImages.shared.file(for: avatar) else {
+                image = nil
+                return
+            }
+            let loaded = await ArtLoader.shared.image(file, maxPixel: Int(size * scale))
+            withAnimation(.easeOut(duration: 0.25)) { image = loaded }
+        }
+    }
+}
+
+// Away from a game the side menu opens on the account: its picture, its name and what the runtime is doing. A touch
+// signs in, reconnects, restarts the runtime or opens the account, as the top bar's account does.
+struct MenuAccount: View {
+    @ObservedObject var service: SteamService
+    let layout: MenuLayout
+    let action: () -> Void
+
+    var body: some View {
+        let u = layout
+        let line = status
+        Button(action: action) {
+            HStack(spacing: u(35)) {
+                MenuAvatar(avatar: service.storeState.isSignedIn ? service.avatar : nil, dot: line.color, size: u(116))
+                VStack(alignment: .leading, spacing: u(2)) {
+                    Text(name)
+                        .font(.system(size: u(54), weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text(line.text)
+                        .font(.system(size: u(41)))
+                        .foregroundStyle(Color(hex: 0x91969f))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .frame(width: u(896), height: u(120), alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .animation(.easeOut(duration: 0.2), value: line.text)
+    }
+
+    private var name: String {
+        switch service.storeState {
+        case .signedIn(let account): return account
+        case .notSignedIn: return "Not signed in"
+        case .connecting, .error: return "Steam"
+        }
+    }
+
+    private var status: (text: String, color: Color) {
+        switch service.storeState {
+        case .connecting: return ("Connecting…", Palette.waiting)
+        case .notSignedIn: return ("Sign in to Steam", Palette.problem)
+        case .error: return ("Offline · tap to reconnect", Palette.problem)
+        case .signedIn:
+            switch service.engineState {
+            case .ready: return ("Online · runtime ready", Palette.ready)
+            case .starting, .checkingJIT: return ("Starting the runtime…", Palette.waiting)
+            case .noJIT: return ("Launch with JIT", Palette.idle)
+            case .stopped: return ("Runtime stopped · tap to restart", Palette.problem)
+            case .stopping: return ("Stopping the runtime…", Palette.idle)
+            }
+        }
+    }
+}
+
+struct MenuStatusItem {
+    let label: String
+    let value: String
+    var tint: Color?
+}
+
+// Real figures under the rows, where the hint pill stands when no controller is connected: they are read again every
+// few seconds.
+struct MenuStatus: View {
+    let items: () -> [MenuStatusItem]
+    let layout: MenuLayout
+
+    var body: some View {
+        let u = layout
+        TimelineView(.periodic(from: .now, by: 3)) { _ in
+            let list = items()
+            HStack(spacing: 0) {
+                ForEach(list.indices, id: \.self) { index in
+                    if index > 0 {
+                        Rectangle().fill(.white.opacity(0.1)).frame(width: u.line(2), height: u(56))
+                    }
+                    VStack(alignment: .leading, spacing: u(3)) {
+                        Text(list[index].label.uppercased())
+                            .font(.system(size: u(31), weight: .semibold))
+                            .tracking(u(2.2))
+                            .foregroundStyle(Color(hex: 0x7d8393))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        Text(list[index].value)
+                            .font(.system(size: u(44), weight: .semibold))
+                            .foregroundStyle(list[index].tint ?? Color(hex: 0xe3e6eb))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    .padding(.leading, u(index == 0 ? 52 : 34))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .frame(width: u(977), height: u(116))
+            .background(Capsule().fill(Color(hex: 0xe2e8f6, opacity: 0.09)))
         }
         .allowsHitTesting(false)
     }
