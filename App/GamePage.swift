@@ -546,7 +546,8 @@ private struct PageToolButton: View {
     }
 }
 
-// The page's tabs: the shown one on a glass pill with a line of light under it, both gliding to the next.
+// The page's tabs: the shown one has a line of light under it that glides to the next; with the controller on the
+// tabs, the line brightens and glows.
 private struct PageTabs: View {
     let tabs: [PageTab]
     let selected: PageTab
@@ -566,28 +567,28 @@ private struct PageTabs: View {
             HStack(spacing: p(9)) {
                 ForEach(tabs, id: \.self) { tab in
                     let on = tab == selected
+                    let lit = focused == tab
                     Button {
                         choose(tab)
                     } label: {
                         Text(tab.title)
                             .font(.system(size: p(32), weight: .medium))
                             .tracking(-p(0.8))
-                            .foregroundStyle(on ? .white : Color(hex: 0x9ca8b1))
+                            .foregroundStyle(on ? .white.opacity(lit ? 1 : 0.92) : Color(hex: 0x9ca8b1))
                             .padding(.horizontal, p(28))
                             .frame(height: p(58))
-                            .background {
-                                if on {
-                                    Glass(shape: Capsule(), rim: p.line(2), fill: 0.16)
-                                        .overlay(Capsule().strokeBorder(.white.opacity(focused == tab ? 0.9 : 0),
-                                                                        lineWidth: p.line(3)))
-                                        .matchedGeometryEffect(id: "pill", in: glide)
-                                }
-                            }
                             .overlay(alignment: .bottom) {
                                 if on {
                                     Capsule()
-                                        .fill(Color(hex: 0x4fb3e0))
-                                        .frame(height: p(4.5))
+                                        .fill(Color(hex: lit ? 0x8fe4ff : 0x4fb3e0))
+                                        .frame(height: p(lit ? 5.5 : 4.5))
+                                        .background {
+                                            EllipticalGradient(colors: [Color(hex: 0x4fd0f6, opacity: 0.5),
+                                                                        Color(hex: 0x4fd0f6, opacity: 0)])
+                                                .frame(height: p(30))
+                                                .padding(.horizontal, -p(18))
+                                                .opacity(lit ? 1 : 0)
+                                        }
                                         .offset(y: p(8))
                                         .matchedGeometryEffect(id: "line", in: glide)
                                 }
