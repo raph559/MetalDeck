@@ -1,9 +1,10 @@
 import SwiftUI
 
+// A cancelled download leaves the list at once; its files go behind it.
 @MainActor
 func downloadEntries(library: Library, service: SteamService) -> [DownloadEntry] {
     downloadEntries(games: withSteamRuntime(library.games), downloads: service.downloads, order: service.downloadOrder,
-                    completed: service.completed)
+                    completed: service.completed).filter { !service.cancelling.contains($0.id) }
 }
 
 @MainActor
@@ -17,7 +18,7 @@ extension DownloadEntry {
     func canAct(_ service: SteamService) -> Bool {
         switch status {
         case .active: return true
-        case .paused: return service.canInstall && game.canRunHere
+        case .paused: return service.canInstall && game.canRunHere && !service.uninstalling.contains(game.id)
         case .installed:
             return service.canPlay && game.canRunHere && game.isInstalled && !service.uninstalling.contains(game.id)
         }
@@ -231,7 +232,8 @@ struct DownloadsScreen: View {
             if let large {
                 DownloadHero(entry: large, lines: downloadLines(large, rate: service.rate(of: large.id, at: now)),
                              canAct: large.canAct(service), focused: focusedID == large.id, layout: s, light: rowLight,
-                             act: { act(large) }, open: { open(large) }, options: { options(large) })
+                             act: { act(large) }, cancel: large.cancellable ? { askCancel(large) } : nil,
+                             open: { open(large) }, options: { options(large) })
                     .id(large.id)
                     .transition(.opacity)
             }
@@ -240,7 +242,8 @@ struct DownloadsScreen: View {
                     ForEach(Array(rest.enumerated()), id: \.element.id) { index, entry in
                         DownloadRow(entry: entry, lines: downloadLines(entry, rate: service.rate(of: entry.id, at: now)),
                                     canAct: entry.canAct(service), focused: focusedID == entry.id, layout: s,
-                                    light: rowLight, act: { act(entry) }, open: { open(entry) },
+                                    light: rowLight, act: { act(entry) },
+                                    cancel: entry.cancellable ? { askCancel(entry) } : nil, open: { open(entry) },
                                     options: { options(entry) })
                             .id(entry.id)
                             .transition(reduceMotion ? .opacity : .settingRow)
@@ -311,6 +314,7 @@ struct DownloadsScreen: View {
         }
         var hints: [PadHint] = entry.hasPage ? [PadHint(buttons: [.a], label: "Details")] : []
         if entry.canAct(service) { hints.append(PadHint(buttons: [.x], label: entry.action.title)) }
+        if entry.cancellable { hints.append(PadHint(buttons: [.y], label: "Cancel")) }
         return hints + [PadHint(buttons: [.menu], label: "Options"), back, filter]
     }
 
@@ -323,6 +327,11 @@ struct DownloadsScreen: View {
 
     private func act(_ entry: DownloadEntry) {
         state.actions?.downloadAction(entry.id)
+    }
+
+    private func askCancel(_ entry: DownloadEntry) {
+        Feedback.play(.select)
+        state.askCancelDownload(entry, service: service)
     }
 
     private func options(_ entry: DownloadEntry) {
@@ -340,6 +349,7 @@ private struct DownloadHero: View {
     let layout: SettingsLayout
     let light: Namespace.ID
     let act: () -> Void
+    let cancel: (() -> Void)?
     let open: () -> Void
     let options: () -> Void
 
@@ -390,8 +400,7 @@ private struct DownloadHero: View {
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: s.line(2)))
         .overlay(alignment: .topTrailing) {
-            ActionPill(title: entry.action.title, symbol: entry.action.symbol, enabled: canAct, layout: s, act: act)
-                .padding(s(32))
+            pills.padding(s(32))
         }
         .background {
             if focused {
@@ -407,6 +416,17 @@ private struct DownloadHero: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(focused ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, open)
+        .accessibilityActions { pillActions }
+    }
+
+    private var pills: some View {
+        DownloadPills(action: entry.action, canAct: canAct, layout: layout, act: act, cancel: cancel)
+    }
+
+    @ViewBuilder
+    private var pillActions: some View {
+        if canAct { Button(entry.action.title, action: act) }
+        if let cancel { Button("Cancel download", action: cancel) }
     }
 }
 
@@ -419,6 +439,7 @@ private struct DownloadRow: View {
     let layout: SettingsLayout
     let light: Namespace.ID
     let act: () -> Void
+    let cancel: (() -> Void)?
     let open: () -> Void
     let options: () -> Void
 
@@ -448,8 +469,7 @@ private struct DownloadRow: View {
                 }
             }
             Spacer(minLength: s(24))
-            ActionPill(title: entry.action.title, symbol: entry.action.symbol, enabled: canAct, layout: s, act: act)
-                .padding(.trailing, s(32))
+            pills.padding(.trailing, s(32))
         }
         .padding(.vertical, s(21))
         .frame(minHeight: s(150))
@@ -467,10 +487,40 @@ private struct DownloadRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(focused ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, open)
+        .accessibilityActions { pillActions }
+    }
+
+    private var pills: some View {
+        DownloadPills(action: entry.action, canAct: canAct, layout: layout, act: act, cancel: cancel)
+    }
+
+    @ViewBuilder
+    private var pillActions: some View {
+        if canAct { Button(entry.action.title, action: act) }
+        if let cancel { Button("Cancel download", action: cancel) }
     }
 }
 
-// What X does, as a pill a finger can press too.
+// What X does and, on a game's download, Cancel: pills a finger can press too.
+private struct DownloadPills: View {
+    let action: (title: String, symbol: String)
+    let canAct: Bool
+    let layout: SettingsLayout
+    let act: () -> Void
+    let cancel: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: layout(16)) {
+            ActionPill(title: action.title, symbol: action.symbol, enabled: canAct, layout: layout, act: act)
+            if let cancel {
+                ActionPill(title: "Cancel", symbol: "xmark", enabled: true, layout: layout, act: cancel)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: cancel == nil)
+    }
+}
+
 private struct ActionPill: View {
     let title: String
     let symbol: String

@@ -58,6 +58,16 @@ extension DownloadEntry {
     // Steam's runtime is not a game of the library: it has no page.
     var hasPage: Bool { game.id != steamRuntimeAppID }
 
+    // A game's download, running or paused, can be cancelled: it stops and what it wrote is removed. The runtime's X
+    // already cancels it.
+    var cancellable: Bool {
+        guard hasPage else { return false }
+        switch status {
+        case .active, .paused: return true
+        case .installed: return false
+        }
+    }
+
     var group: DownloadGroup {
         switch status {
         case .active: return .downloading
@@ -167,15 +177,15 @@ func downloadLines(_ entry: DownloadEntry, rate: Double?) -> DownloadLines {
     }
 }
 
+// Stop is the runtime's cancel, which only stops it; Cancel stops a game's download and removes what it wrote.
 enum DownloadOption: Equatable {
-    case pause, cancel, resume, remove, play, page
+    case pause, stop, resume, cancel, play, page
 
     var title: String {
         switch self {
         case .pause: return "Pause"
-        case .cancel: return "Cancel download"
+        case .stop, .cancel: return "Cancel download"
         case .resume: return "Resume"
-        case .remove: return "Remove download"
         case .play: return "Play"
         case .page: return "Game page"
         }
@@ -184,22 +194,31 @@ enum DownloadOption: Equatable {
     var symbol: String {
         switch self {
         case .pause: return "pause.fill"
-        case .cancel: return "xmark"
+        case .stop, .cancel: return "xmark"
         case .resume: return "arrow.down"
-        case .remove: return "trash"
         case .play: return "play.fill"
         case .page: return "info.circle"
         }
     }
 }
 
-// Options' answers for an entry: what X does when it can, removing a paused download, and the game's page.
+// Options' answers for an entry: what X does when it can, cancelling a game's download, and the game's page.
 func downloadOptions(_ entry: DownloadEntry, canAct: Bool) -> [DownloadOption] {
-    let options: [DownloadOption]
+    guard entry.hasPage else { return entry.group == .downloading ? [.stop] : [] }
     switch entry.status {
-    case .active: options = [entry.hasPage ? .pause : .cancel, .page]
-    case .paused: options = (canAct ? [.resume] : []) + [.remove, .page]
-    case .installed: options = (canAct ? [.play] : []) + [.page]
+    case .active: return [.pause, .cancel, .page]
+    case .paused: return (canAct ? [.resume] : []) + [.cancel, .page]
+    case .installed: return (canAct ? [.play] : []) + [.page]
     }
-    return entry.hasPage ? options : options.filter { $0 != .page }
+}
+
+// Cancel's question. Keep download is the answer the controller starts on.
+func cancelDownloadPrompt(_ entry: DownloadEntry, cancel: @escaping () -> Void) -> Prompt {
+    let name = entry.game.name
+    let written = entry.progress.map { "The \(formatSize(bytes: $0.done)) already downloaded" } ?? "What it has downloaded"
+    return Prompt(title: name, message: "\(written) will be removed from this device.",
+                  choices: [PromptChoice(title: "Keep download", role: .cancel, run: {}),
+                            PromptChoice(title: "Cancel download", role: .destructive, run: cancel)],
+                  question: "Are you sure you want to cancel the download of \(name)?", eyebrow: "Cancel download",
+                  layout: .row, game: entry.game)
 }

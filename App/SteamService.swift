@@ -27,6 +27,8 @@ final class SteamService: ObservableObject {
     @Published private(set) var downloadOrder: [UInt32] = []
     @Published private(set) var completed: [UInt32] = []
     @Published private(set) var uninstalling: Set<UInt32> = []
+    // Downloads the player cancelled, from the question until their files are gone.
+    @Published private(set) var cancelling: Set<UInt32> = []
     @Published var notice: Notice?
     // Games started from MetalDeck find Steam signed in as the player: off until the player turns it on.
     @Published private(set) var steamForGames = UserDefaults.standard.bool(forKey: SteamService.steamForGamesKey)
@@ -533,6 +535,11 @@ final class SteamService: ObservableObject {
                 self.downloadOrder.removeAll { $0 == appid }
                 self.meters.removeValue(forKey: appid)
                 ScreenAwake.keep(.downloads, !self.downloads.isEmpty)
+                // However a cancelled download ended, even finished just before the stop reached it, its files go.
+                if self.cancelling.contains(appid) {
+                    self.uninstall(appid, name: name)
+                    return
+                }
                 switch outcome {
                 case .ok:
                     if listedWhenDone { self.completed.insert(appid, at: 0) }
@@ -557,26 +564,50 @@ final class SteamService: ObservableObject {
         log?("MetalDeck: cancelling install \(appid)")
     }
 
+    // Cancel: a game's download stops if it runs, then its files go as an uninstalled game's do.
+    func cancelDownload(_ game: Game) {
+        let appid = game.id
+        guard appid != steamRuntimeAppID, !cancelling.contains(appid), !uninstalling.contains(appid) else { return }
+        cancelling.insert(appid)
+        if downloads[appid] != nil {
+            cancelInstall(appid)
+        } else {
+            uninstall(appid, name: game.name)
+        }
+    }
+
     func uninstall(_ game: Game) {
-        guard playing != game.id, launching != game.id, downloads[game.id] == nil, !uninstalling.contains(game.id)
-        else { return }
-        let appid = game.id, name = game.name
+        uninstall(game.id, name: game.name)
+    }
+
+    private func uninstall(_ appid: UInt32, name: String) {
+        guard playing != appid, launching != appid, downloads[appid] == nil, !uninstalling.contains(appid) else {
+            cancelling.remove(appid)
+            return
+        }
         uninstalling.insert(appid)
         let steamRoot = steamRootPath
         let guestLib = "/home/deck/.local/share/Steam"
+        // Stores keeps a download's resume journal in a folder per app under the journal directory. A new install
+        // skips what the journal has as written, so it goes before the files do.
+        let journal = journalDirURL.appendingPathComponent(String(appid))
         Task { [weak self] in
+            await Task.detached { _ = try? FileManager.default.removeItem(at: journal) }.value
             let result = await StoreBridge.uninstallApp(appId: appid, steamRoot: steamRoot,
                                                         libraryHost: steamRoot, libraryGuest: guestLib)
             guard let self else { return }
             switch result {
-            case .success:
+            // No app manifest: a download stopped while it prepared left nothing on disk.
+            case .success, .failure(.message("not_installed")):
                 self.log?("MetalDeck: uninstalled \(name)")
                 self.libraryChanged { [weak self] in
                     self?.uninstalling.remove(appid)
+                    self?.cancelling.remove(appid)
                     self?.completed.removeAll { $0 == appid }
                 }
             case .failure(let err):
                 self.uninstalling.remove(appid)
+                self.cancelling.remove(appid)
                 self.log?("MetalDeck: uninstall failed for \(name): \(err.localizedDescription)")
                 self.notice = .problem("Could not uninstall \(name): \(err.localizedDescription)")
             }

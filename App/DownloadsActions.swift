@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension HomeState {
-    // Options for a download: what X does, removing a paused download, and the game's page.
+    // Options for a download: what X does, cancelling a game's download, and the game's page.
     func askDownloadOptions(_ entry: DownloadEntry, service: SteamService) {
         let choices = downloadOptions(entry, canAct: entry.canAct(service)).map { option in
             PromptChoice(title: option.title, role: .normal, symbol: option.symbol) { [weak self] in
@@ -13,20 +13,26 @@ extension HomeState {
                    eyebrow: "Download", layout: .list, game: entry.game))
     }
 
+    // Cancel's question; its answer stops the download if it runs, then removes what it wrote.
+    func askCancelDownload(_ entry: DownloadEntry, service: SteamService) {
+        guard entry.cancellable else { return }
+        ask(cancelDownloadPrompt(entry) { service.cancelDownload(entry.game) })
+    }
+
     private func runDownloadOption(_ option: DownloadOption, _ entry: DownloadEntry, service: SteamService) {
         switch option {
-        case .pause, .cancel, .resume, .play:
+        case .pause, .stop, .resume, .play:
             actions?.downloadAction(entry.id)
-        case .remove:
-            ask(uninstallPrompt(entry.game) { service.uninstall(entry.game) })
+        case .cancel:
+            askCancelDownload(entry, service: service)
         case .page:
             page = entry.id
         }
     }
 }
 
-// What the controller does on Downloads: it moves over the column and the list, X pauses, resumes or plays, A opens
-// the game's page, and LB and RB go round the filters.
+// What the controller does on Downloads: it moves over the column and the list, X pauses, resumes or plays, Y cancels,
+// A opens the game's page, and LB and RB go round the filters.
 extension InputRouter {
     private var downloadsShown: [DownloadEntry] {
         downloadSections(downloadEntries(library: state.library, service: service), state.downloadsPlace.filter)
@@ -91,7 +97,12 @@ extension InputRouter {
         case .leftShoulder, .rightShoulder:
             Feedback.play(.move)
             state.downloadsPlace.cycle(by: button == .leftShoulder ? -1 : 1)
-        case .y, .guide:
+        case .y:
+            if let focused, focused.cancellable {
+                Feedback.play(.select)
+                state.askCancelDownload(focused, service: service)
+            }
+        case .guide:
             break
         }
     }
