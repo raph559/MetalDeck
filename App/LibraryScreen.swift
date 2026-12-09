@@ -133,6 +133,7 @@ struct LibraryScreen: View {
             .place(x: m(1179) + m.shift, y: m(55), width: max(screen.width - m(1179 + 121) - m.shift, 0),
                    height: m(89), alignment: .trailing)
         }
+        .frame(width: screen.width, height: m(144), alignment: .topLeading)
     }
 
     private func searchField(_ m: LibraryLayout) -> some View {

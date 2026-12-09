@@ -76,11 +76,17 @@ struct LibrarySidebar: View {
                 .place(x: left + m(120), y: m(55), width: m(236), height: m(89))
             BrandMark(color: .white)
                 .place(x: left + m(125), y: m(223), width: m(68), height: m(74))
+            // A gradient for the name's light: a shadow here would be composited again on every frame the games scroll.
             Text("MetalDeck")
                 .font(.system(size: m(60), weight: .bold))
                 .foregroundStyle(.white)
-                .shadow(color: Color(hex: 0x1f9ee8, opacity: 0.55), radius: m(22))
                 .fixedSize()
+                .background {
+                    Ellipse()
+                        .fill(EllipticalGradient(colors: [Color(hex: 0x1f9ee8, opacity: 0.22), .clear]))
+                        .padding(.horizontal, -m(50))
+                        .padding(.vertical, -m(26))
+                }
                 .place(x: left + m(229), y: m(220), width: m(420), height: m(80), alignment: .leading)
             rule.place(x: left + m(120), y: m(348), width: m(489), height: m.line(3))
             highlight
