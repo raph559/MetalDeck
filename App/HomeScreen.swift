@@ -240,6 +240,9 @@ final class HomeState: ObservableObject {
 
     // A held direction scrolls at an even pace from cover to cover, each move running into the next; a single move
     // or a tap settles on its cover.
+    // The game a finger is moving through the focused place, which the room's lights follow before it is picked.
+    @Published var passing: UInt32?
+
     // A held direction is running through the games.
     var gliding: Bool {
         guard let glideAt else { return false }
@@ -548,7 +551,7 @@ struct HomeScreen: View {
         let layout = HomeLayout(size: size, insets: insets)
         ZStack {
             Palette.background
-            Backdrop(game: state.focusedGame, layout: layout)
+            Backdrop(game: state.passing.flatMap { state.library.games[$0] } ?? state.focusedGame, layout: layout)
             // The home steps back while another screen or a game's page is in front of it; its room stays.
             let covered = state.section != .home || state.page != nil
             ZStack {
@@ -779,14 +782,21 @@ private struct ScrollTargets: ViewModifier {
 private struct SettlesOnRelease<ID: Hashable>: ViewModifier {
     @Binding var position: ID?
     let anchor: UnitPoint
+    var passing: (ID?) -> Void = { _ in }
     let settle: (ID?) -> Void
+    // The finger is moving the view, or it still runs on from a throw.
+    @State private var moving = false
 
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content
                 .scrollPosition(id: $position, anchor: anchor)
                 .onScrollPhaseChange { old, new in
+                    moving = new == .tracking || new == .interacting || new == .decelerating
                     if new == .idle && (old == .interacting || old == .decelerating) { settle(position) }
+                }
+                .onChange(of: position) { _, id in
+                    if moving { passing(id) }
                 }
         } else {
             content
@@ -825,13 +835,12 @@ private struct LibraryRows: View {
                     }
                     Color.clear.frame(height: max(u.size.height - u(RowHeight.above + RowHeight.open) - u.top, 0))
                 }
-                .animation(.spring(response: 0.4, dampingFraction: 0.9), value: state.focus.row)
                 .modifier(ScrollTargets())
+                .animation(.spring(response: 0.4, dampingFraction: 0.9), value: state.focus.row)
             }
             .modifier(SettlesOnRelease(position: $under, anchor: UnitPoint(
-                x: 0.5, y: (u(RowHeight.above + 25) + u.top) / max(u.size.height, 1))) { id in
-                settle(on: id, proxy: proxy)
-            })
+                x: 0.5, y: (u(RowHeight.above + 25) + u.top) / max(u.size.height, 1)),
+                settle: { id in settle(on: id, proxy: proxy) }))
             .onAppear { show(state.focus.row, with: proxy, animation: nil) }
             .onChange(of: state.focus.row) { row in
                 show(row, with: proxy, animation: .spring(response: 0.4, dampingFraction: 0.9))
@@ -929,8 +938,9 @@ private struct CoverRow: View {
                             card(game, at: position, open: open, focused: position == column)
                         }
                     }
-                    .frame(height: u(open ? RowHeight.openCovers : CoverSize.other.height), alignment: .top)
+                    // On the stack itself: the covers are what the scroll view reports.
                     .modifier(ScrollTargets())
+                    .frame(height: u(open ? RowHeight.openCovers : CoverSize.other.height), alignment: .top)
                     .padding(.leading, leading(open))
                     // Scrolling ends with the last cover at the content's right margin.
                     .padding(.trailing, u.column - u(open ? 16.5 : 15.8))
@@ -940,9 +950,9 @@ private struct CoverRow: View {
                 .padding(.top, -u(Self.roomAbove))
                 .padding(.bottom, -u(Self.roomBelow))
                 .modifier(SettlesOnRelease(position: $under, anchor: UnitPoint(
-                    x: (leading(true) + slot(open: true, focused: true) / 2) / max(u.size.width, 1), y: 0.5)) { id in
-                    settle(on: id, proxy: proxy)
-                })
+                    x: (leading(true) + slot(open: true, focused: true) / 2) / max(u.size.width, 1), y: 0.5),
+                    passing: { id in if state.focus.row == index { state.passing = id } },
+                    settle: { id in settle(on: id, proxy: proxy) }))
                 .animation(.spring(response: 0.34, dampingFraction: 0.86), value: column)
                 .onAppear {
                     kept = column ?? kept
@@ -967,6 +977,7 @@ private struct CoverRow: View {
     // Swiped by hand, the focused row selects the cover left at the focused place and settles it there.
     private func settle(on id: UInt32?, proxy: ScrollViewProxy) {
         guard state.focus.row == index else { return }
+        state.passing = nil
         if let id, let column = games.firstIndex(where: { $0.id == id }), column != state.focus.column {
             Feedback.play(.move)
             state.focus.focus(row: index, column: column)
