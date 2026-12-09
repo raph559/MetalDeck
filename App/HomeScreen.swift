@@ -421,13 +421,15 @@ struct HomeScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let insets = homeInsets(geometry.safeAreaInsets, housing: state.housing)
+            let safe = geometry.safeAreaInsets
+            let insets = homeInsets(safe, housing: state.housing)
             ZStack {
                 if state.overlay != nil {
                     MenusOver(state: state, service: service, pad: pad, game: state.overlayGame, inGame: true,
                               insets: insets)
                 } else {
-                    home(insets: insets, height: geometry.size.height + insets.top + insets.bottom)
+                    home(insets: insets, size: CGSize(width: geometry.size.width + safe.leading + safe.trailing,
+                                                      height: geometry.size.height + safe.top + safe.bottom))
                 }
                 if state.booting {
                     BootScreen(committed: { state.bootCommitted(start: $0) }) { state.endBoot() }
@@ -486,17 +488,19 @@ struct HomeScreen: View {
     }
 
     @ViewBuilder
-    private func home(insets: EdgeInsets, height: CGFloat) -> some View {
+    private func home(insets: EdgeInsets, size: CGSize) -> some View {
+        let layout = HomeLayout(size: size, insets: insets)
         ZStack {
             Palette.background
-            Backdrop(game: state.focusedGame)
+            Backdrop(game: state.focusedGame, layout: layout)
             if state.showsSignIn(service) {
                 SignInPanel { state.cover = .signIn }
             } else {
-                LibraryRows(state: state, service: service, pad: pad, height: height, insets: insets)
+                LibraryRows(state: state, service: service, pad: pad, layout: layout)
             }
             VStack(spacing: 0) {
-                TopBar(service: service, insets: insets,
+                TopBar(service: service, layout: layout,
+                       scrim: state.focus.row > (state.rows.firstIndex { !$0.isEmpty } ?? 0),
                        downloads: downloadSummary(library: state.library, service: service),
                        openDownloads: { state.show(.downloads) },
                        openSignIn: { state.cover = .signIn },
@@ -557,10 +561,11 @@ struct HomeScreen: View {
         }
     }
 
-    // The panels carry their own hints; the pad's keyboard covers the bar.
+    // The panels carry their own hints; the pad's keyboard covers the bar; the home's games have theirs under Play.
     private var showsHints: Bool {
         !(state.menuOpen || state.quickOpen || state.powerOpen || state.prompt != nil)
             && !(state.keyboardOpen && state.libraryOpen && state.page == nil)
+            && !(state.section == .home && state.page == nil && !state.showsSignIn(service))
     }
 
     private var hints: [(PadButton, String)] {
@@ -598,49 +603,77 @@ struct HomeScreen: View {
         case .settings:
             return [(.a, "Select"), (.b, "Back")]
         case .home:
-            if state.showsSignIn(service) { return [(.a, "Sign in"), (.menu, "Menu")] }
-            return [(.x, "Details"), (.y, "Search"), (.menu, "Menu")]
+            return [(.a, "Sign in"), (.menu, "Menu")]
         }
     }
 }
 
-// The room behind the home: deep blue, the focused game's art faint in it, and a light the colour of its cover falling
-// from behind the covers. While a held direction runs through the games it waits for the focus to rest: each change
-// loads and blurs a whole-screen image.
+// Where things go on the home, in the units of the 2000 by 1125 mockup it follows. The screen's height sets the unit;
+// what the mockup holds to the left or right edge stays there, and a wider screen's extra room goes between.
+struct HomeLayout {
+    let size: CGSize
+    let unit: CGFloat
+    // Where the content starts and, from the right edge, ends.
+    let column: CGFloat
+    // Added above everything where the top of the screen is taken.
+    let top: CGFloat
+
+    init(size: CGSize, insets: EdgeInsets) {
+        self.size = size
+        unit = min(size.height / 1125, size.width / 2000)
+        column = max(198 * unit, max(insets.leading, insets.trailing) + 4)
+        top = max(insets.top - 30 * unit, 0)
+    }
+
+    func callAsFunction(_ units: CGFloat) -> CGFloat { units * unit }
+
+    func callAsFunction(_ units: CGSize) -> CGSize {
+        CGSize(width: units.width * unit, height: units.height * unit)
+    }
+
+    // A rule or a rim, never thinner than two pixels.
+    func line(_ units: CGFloat) -> CGFloat { max(units * unit, 0.67) }
+}
+
+// The covers: the focused one, those beside it in its row, and those of the other rows.
+private enum CoverSize {
+    static let focused = CGSize(width: 324.7, height: 487)
+    static let beside = CGSize(width: 256.7, height: 385)
+    static let other = CGSize(width: 241, height: 362)
+}
+
+// The focused row is laid out as the mockup's first one, with its game under it; the others are a name and covers.
+private enum RowHeight {
+    static let title: CGFloat = 50
+    static let open: CGFloat = 836.5
+    static let openCovers: CGFloat = 509.5
+    static let detail: CGFloat = 267.5
+    // From the top of the screen to the top of the focused row.
+    static let above: CGFloat = 173.5
+}
+
+// The room behind the home: night blue, a cold light towards the right and a warm one, the colour of the focused cover,
+// behind its place. While a held direction runs through the games it waits for the focus to rest.
 private struct Backdrop: View {
     let game: Game?
+    let layout: HomeLayout
     @State private var shown: Game?
-    @State private var light = Palette.glow
+    @State private var light = Color(hex: 0xbf6739)
 
     var body: some View {
-        GeometryReader { geometry in
-            let reach = max(geometry.size.width, geometry.size.height)
-            ZStack {
-                LinearGradient(colors: [Color(red: 0.07, green: 0.10, blue: 0.17), Palette.night,
-                                        Color(red: 0.03, green: 0.04, blue: 0.07)],
-                               startPoint: .top, endPoint: .bottom)
-                if let game = shown {
-                    let blurred = game.art.heroBlur != nil
-                    ArtView(url: game.art.heroBlur ?? game.art.hero ?? game.art.cover, game: game, side: 640,
-                            placeholder: false)
-                        .blur(radius: blurred ? 0 : 30)
-                        .scaleEffect(blurred ? 1 : 1.15)
-                        .opacity(0.3)
-                        .id(game.id)
-                        .transition(.opacity)
-                }
-                RadialGradient(colors: [light.opacity(0.42), light.opacity(0.12), .clear],
-                               center: UnitPoint(x: 0.24, y: 0.3), startRadius: 0, endRadius: reach * 0.5)
-                RadialGradient(colors: [.clear, .black.opacity(0.5)], center: UnitPoint(x: 0.45, y: 0.4),
-                               startRadius: reach * 0.25, endRadius: reach * 0.75)
-                LinearGradient(stops: [.init(color: .clear, location: 0.5),
-                                       .init(color: Palette.night.opacity(0.9), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
+        let u = layout
+        ZStack {
+            LinearGradient(stops: [.init(color: Color(hex: 0x131b27), location: 0),
+                                   .init(color: Color(hex: 0x141a29), location: 0.3),
+                                   .init(color: Color(hex: 0x11141e), location: 0.68),
+                                   .init(color: Color(hex: 0x0e131d), location: 0.9)],
+                           startPoint: .top, endPoint: .bottom)
+            glow(Color(hex: 0x1c3c66), 0.55, x: u.size.width - u(450), y: u(300), radius: u(520))
+            glow(Color(hex: 0x1d4866), 0.45, x: u.column - u(30), y: u(250), radius: u(380))
+            glow(light, 0.46, x: u.column + u(330), y: u(250), radius: u(490))
         }
+        .frame(width: u.size.width, height: u.size.height)
         .clipped()
-        .animation(.easeInOut(duration: 0.45), value: shown?.id)
         .allowsHitTesting(false)
         .task(id: game) {
             if shown != nil && game != nil && game?.id != shown?.id { try? await Task.sleep(nanoseconds: 250_000_000) }
@@ -653,47 +686,58 @@ private struct Backdrop: View {
             withAnimation(.easeInOut(duration: 0.6)) { light = color }
         }
     }
+
+    private func glow(_ color: Color, _ opacity: Double, x: CGFloat, y: CGFloat, radius: CGFloat) -> some View {
+        RadialGradient(colors: [color.opacity(opacity), color.opacity(opacity * 0.5), color.opacity(0)],
+                       center: .center, startRadius: 0, endRadius: radius)
+            .frame(width: radius * 2, height: radius * 2)
+            .position(x: x, y: y)
+    }
 }
 
 private struct LibraryRows: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
-    let height: CGFloat
-    let insets: EdgeInsets
+    let layout: HomeLayout
 
     var body: some View {
+        let u = layout
         let rows = state.rows
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Color.clear.frame(height: insets.top + 52)
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear.frame(height: u(RowHeight.above) + u.top)
                     ForEach(rows.indices, id: \.self) { index in
                         if !rows[index].isEmpty {
-                            CoverRow(index: index, games: rows[index], state: state, service: service, height: height,
-                                     insets: insets)
+                            CoverRow(index: index, games: rows[index], state: state, service: service, pad: pad,
+                                     layout: u)
+                                .opacity(index < state.focus.row ? 0.35 : 1)
                                 .id("row\(index)")
-                            if index == 0, let shown = state.focus.row == 0 ? state.focusedGame : rows[0].first {
-                                HomeInfo(game: shown, state: state, service: service, pad: pad, insets: insets)
-                                    .padding(.bottom, 14)
-                            }
                         }
                     }
                     if state.loaded && rows.allSatisfy(\.isEmpty) {
                         Text("No games in Steam's library yet.")
-                            .font(.system(size: 15))
+                            .font(.system(size: u(30)))
                             .foregroundStyle(Palette.secondary)
-                            .padding(.leading, insets.leading + 24)
+                            .padding(.leading, u.column)
                     }
-                    Color.clear.frame(height: max(insets.bottom, 16) + 24)
+                    Color.clear.frame(height: max(u.size.height - u(RowHeight.above + RowHeight.open) - u.top, 0))
                 }
+                .animation(.spring(response: 0.4, dampingFraction: 0.9), value: state.focus.row)
             }
+            .onAppear { show(state.focus.row, with: proxy, animation: nil) }
             .onChange(of: state.focus.row) { row in
-                withAnimation(.spring(response: 0.4, dampingFraction: 0.9)) {
-                    proxy.scrollTo("row\(row)", anchor: UnitPoint(x: 0.5, y: row == 0 ? 0 : 0.3))
-                }
+                show(row, with: proxy, animation: .spring(response: 0.4, dampingFraction: 0.9))
             }
         }
+    }
+
+    // The focused row's name comes where the first row's is.
+    private func show(_ row: Int, with proxy: ScrollViewProxy, animation: Animation?) {
+        let u = layout
+        let anchor = (u(RowHeight.above) + u.top) / max(u.size.height - u(RowHeight.open), 1)
+        withAnimation(animation) { proxy.scrollTo("row\(row)", anchor: UnitPoint(x: 0.5, y: anchor)) }
     }
 }
 
@@ -701,107 +745,142 @@ private struct LibraryRows: View {
 private struct RowTitle: View {
     let title: String
     let focused: Bool
+    let layout: HomeLayout
 
     var body: some View {
-        HStack(spacing: 10) {
+        let u = layout
+        HStack(spacing: 0) {
             Text(title)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(focused ? Palette.primary : Palette.secondary)
+                .font(.system(size: u(focused ? 35 : 36), weight: .semibold))
+                .foregroundStyle(Color(hex: focused ? 0xdcf0ff : 0xafb4bd))
             if focused {
                 Circle()
-                    .fill(Palette.glow)
-                    .frame(width: 7, height: 7)
-                    .shadow(color: Palette.glow, radius: 4)
+                    .fill(Color(hex: 0x48e0fa))
+                    .frame(width: u(15.3), height: u(15.3))
+                    .background {
+                        Circle()
+                            .fill(EllipticalGradient(colors: [Color(hex: 0x48e0fa, opacity: 0.45),
+                                                              Color(hex: 0x48e0fa, opacity: 0)]))
+                            .frame(width: u(46), height: u(46))
+                    }
+                    .padding(.leading, u(16))
                     .transition(.scale.combined(with: .opacity))
                 Spacer(minLength: 0)
             } else {
                 Rectangle()
-                    .fill(.white.opacity(0.1))
-                    .frame(height: 1)
+                    .fill(.white.opacity(0.11))
+                    .frame(height: u.line(2))
+                    .padding(.leading, u(27))
                     .transition(.opacity)
             }
         }
+        .padding(.horizontal, u.column)
+        .frame(height: u(RowHeight.title))
         .animation(.easeInOut(duration: 0.2), value: focused)
     }
 }
 
 private struct CoverRow: View {
-    private static let glowRoom: CGFloat = 40
+    // Room the scroll view keeps above and below the covers for the light and the reflections it would clip.
+    private static let roomAbove: CGFloat = 100
+    private static let roomBelow: CGFloat = 140
     let index: Int
     let games: [Game]
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
-    let height: CGFloat
-    let insets: EdgeInsets
+    @ObservedObject var pad: PadInput
+    let layout: HomeLayout
+    // The column the row was left on, which it stays at once the focus has gone to another row.
+    @State private var kept = 0
 
     var body: some View {
-        let focusedRow = state.focus.row == index
-        let first = index == 0
-        let base = height * (first ? 0.32 : 0.26)
-        let grown = base * (first ? 1.3 : 1.14)
-        VStack(alignment: .leading, spacing: 4) {
-            RowTitle(title: HomeState.rowTitles[index], focused: focusedRow)
-                .padding(.leading, insets.leading + 24)
-                .padding(.trailing, insets.trailing + 24)
+        let u = layout
+        let open = state.focus.row == index
+        let column = open ? state.focus.column : nil
+        VStack(alignment: .leading, spacing: 0) {
+            RowTitle(title: HomeState.rowTitles[index], focused: open, layout: u)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .center, spacing: 16) {
-                        ForEach(Array(games.enumerated()), id: \.element.id) { column, game in
-                            let focused = focusedRow && state.focus.column == column
-                            CoverCard(game: game, download: service.downloads[game.id], height: focused ? grown : base,
-                                      focused: focused, grows: false, badge: focused, reflection: first)
-                                .id(game.id)
-                                .onTapGesture {
-                                    if focused {
-                                        Feedback.play(.select)
-                                        state.open(row: index, column: column)
-                                    } else {
-                                        Feedback.play(.move)
-                                        state.focus.focus(row: index, column: column)
-                                    }
-                                }
+                    LazyHStack(alignment: .top, spacing: 0) {
+                        ForEach(Array(games.enumerated()), id: \.element.id) { position, game in
+                            card(game, at: position, open: open, focused: position == column)
                         }
                     }
-                    .frame(height: grown)
-                    .padding(.leading, insets.leading + 24)
-                    .padding(.trailing, insets.trailing + 24)
-                    .padding(.top, 6 + Self.glowRoom)
-                    .padding(.bottom, 6 + Self.glowRoom + (first ? grown * CoverCard.reflectionShare + 6 : 0))
+                    .frame(height: u(open ? RowHeight.openCovers : CoverSize.other.height), alignment: .top)
+                    .padding(.leading, leading(open))
+                    // The last cover can come to the focused place too.
+                    .padding(.trailing, max(u.size.width - leading(open) - slot(open: open, focused: open), 0))
+                    .padding(.top, u(Self.roomAbove))
+                    .padding(.bottom, u(Self.roomBelow))
                 }
-                // The scroll view clips what it holds: the room lets the focused cover's glow fade out inside it,
-                // and the row keeps its place.
-                .padding(.vertical, -Self.glowRoom)
-                .animation(.spring(response: 0.34, dampingFraction: 0.86), value: focusedRow ? state.focus.column : -1)
-                .onChange(of: focusedRow ? state.focus.column : nil) { column in
-                    guard let column, games.indices.contains(column) else { return }
-                    withAnimation(state.focusAnimation) {
-                        proxy.scrollTo(games[column].id, anchor: UnitPoint(x: 0.3, y: 0.5))
-                    }
+                .padding(.top, -u(Self.roomAbove))
+                .padding(.bottom, -u(Self.roomBelow))
+                .animation(.spring(response: 0.34, dampingFraction: 0.86), value: column)
+                .onAppear {
+                    kept = column ?? kept
+                    scroll(proxy, to: kept, open: open, animation: nil)
+                }
+                .onChange(of: column) { column in
+                    kept = column ?? kept
+                    scroll(proxy, to: kept, open: column != nil, animation: state.focusAnimation)
                 }
             }
-            if first {
-                PageDots(count: games.count, current: focusedRow ? state.focus.column : 0)
-                    .frame(maxWidth: .infinity)
-                    .padding(.top, -4)
+            .padding(.top, u(open ? 9.5 : 20))
+            if open, let game = state.focusedGame {
+                HeroDetail(game: game, count: games.count, current: state.focus.column, state: state, service: service,
+                           pad: pad, layout: u)
             }
         }
+        .padding(.bottom, open ? 0 : u(28))
+    }
+
+    private func leading(_ open: Bool) -> CGFloat { layout.column - layout(open ? 13 : 15.8) }
+
+    private func slot(open: Bool, focused: Bool) -> CGFloat { layout(focused ? 336.7 : open ? 289.7 : 272.6) }
+
+    private func card(_ game: Game, at position: Int, open: Bool, focused: Bool) -> some View {
+        let u = layout
+        let size = focused ? CoverSize.focused : open ? CoverSize.beside : CoverSize.other
+        return HomeCard(game: game, download: service.downloads[game.id], size: u(size), focused: focused,
+                        reflects: open, layout: u)
+            .padding(.top, u(focused ? 11 : open ? 88.5 : 0))
+            .frame(width: slot(open: open, focused: focused), alignment: .top)
+            // The focused cover's light falls behind its neighbours on both sides.
+            .zIndex(focused ? 0 : 1)
+            .id(game.id)
+            .onTapGesture {
+                if focused {
+                    Feedback.play(.select)
+                    state.open(row: index, column: position)
+                } else {
+                    Feedback.play(.move)
+                    state.focus.focus(row: index, column: position)
+                }
+            }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, to column: Int, open: Bool, animation: Animation?) {
+        guard games.indices.contains(column) else { return }
+        let anchor = leading(open) / max(layout.size.width - slot(open: open, focused: open), 1)
+        withAnimation(animation) { proxy.scrollTo(games[column].id, anchor: UnitPoint(x: anchor, y: 0.5)) }
     }
 }
 
-// Where the focus is along the first row, a page of five covers to a dot.
+// Where the focus is along the row, on five dots at most.
 private struct PageDots: View {
     let count: Int
     let current: Int
-    private let perPage = 5
+    let layout: HomeLayout
 
     var body: some View {
-        let pages = min(max((count + perPage - 1) / perPage, 1), 8)
-        let page = min(current / perPage, pages - 1)
-        HStack(spacing: 6) {
+        let u = layout
+        let pages = min(max((count + 1) / 2, 1), 5)
+        let page = min(current * pages / max(count, 1), pages - 1)
+        HStack(spacing: u(11.5)) {
             ForEach(0..<pages, id: \.self) { index in
                 Capsule()
-                    .fill(.white.opacity(index == page ? 0.95 : 0.28))
-                    .frame(width: index == page ? 20 : 6, height: 6)
+                    .fill(.white.opacity(index == page ? 1 : 0.3))
+                    .frame(width: u(index == page ? 29.5 : 10), height: u(10))
             }
         }
         .opacity(pages > 1 ? 1 : 0)
@@ -809,71 +888,132 @@ private struct PageDots: View {
     }
 }
 
+private struct HomeCard: View {
+    let game: Game
+    let download: StoreDownload?
+    let size: CGSize
+    let focused: Bool
+    let reflects: Bool
+    let layout: HomeLayout
+
+    var body: some View {
+        let u = layout
+        let shape = RoundedRectangle(cornerRadius: size.width * 0.075, style: .continuous)
+        ArtView(url: game.art.cover, game: game, side: u(CoverSize.focused.height))
+            .frame(width: size.width, height: size.height)
+            // Light catching the top of the cover, as on glass.
+            .overlay {
+                LinearGradient(stops: [.init(color: .white.opacity(0.08), location: 0),
+                                       .init(color: .white.opacity(0), location: 0.3)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+            .overlay(alignment: .topTrailing) {
+                if !game.canRunHere {
+                    Text("Windows")
+                        .font(.system(size: u(25), weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, u(15))
+                        .frame(height: u(43))
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .padding(u(13))
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if focused && game.canRunHere {
+                    RunsHereBadge(layout: u)
+                        .padding(u(15))
+                        .transition(.opacity)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let fraction = downloadFraction(game, download) {
+                    DownloadBar(fraction: fraction, width: size.width - 16)
+                }
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(focused ? 0.1 : 0.18), lineWidth: u.line(2)))
+            .background {
+                if focused { SelectionFrame(cover: u(CoverSize.focused), unit: u.unit) }
+            }
+            .overlay(alignment: .top) {
+                if reflects {
+                    CoverReflection(url: game.art.cover)
+                        .frame(width: size.width, height: size.height * ArtLoader.reflectionShare)
+                        .opacity(focused ? 0.4 : 1)
+                        .offset(y: size.height + u(focused ? 15 : 6))
+                }
+            }
+            .accessibilityLabel(game.name)
+    }
+}
+
+private struct SelectionFrame: View {
+    let cover: CGSize
+    let unit: CGFloat
+
+    var body: some View {
+        Image(uiImage: HomeArt.selection(cover: cover, unit: unit))
+            .resizable()
+            .padding(-HomeArt.selectionReach * unit)
+            .allowsHitTesting(false)
+    }
+}
+
+private struct CoverReflection: View {
+    let url: URL?
+    @State private var loaded: (url: URL, image: CGImage)?
+
+    var body: some View {
+        let image = url.flatMap { loaded?.url == $0 ? loaded?.image : ArtLoader.shared.cachedReflection($0) }
+        ZStack {
+            Color.clear
+            if let image {
+                Image(decorative: image, scale: 1).resizable()
+            }
+        }
+        .task(id: url) {
+            guard let url, let image = await ArtLoader.shared.reflection(url) else { return }
+            loaded = (url, image)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private func downloadFraction(_ game: Game, _ download: StoreDownload?) -> CGFloat? {
+    if let download {
+        return download.total > 0 ? min(max(CGFloat(download.done) / CGFloat(download.total), 0), 1) : 0
+    }
+    if case .downloading(let done, let total) = game.install {
+        return total > 0 ? min(max(CGFloat(done) / CGFloat(total), 0), 1) : 0
+    }
+    return nil
+}
+
+private struct DownloadBar: View {
+    let fraction: CGFloat
+    let width: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(.black.opacity(0.55))
+            Capsule().fill(Palette.accent)
+                .frame(width: width * fraction)
+        }
+        .frame(width: width, height: 4)
+        .padding(.bottom, 8)
+    }
+}
+
+// A cover in the library's grid: ringed and lit as on the home when the controller is on it.
 struct CoverCard: View {
-    // How much of a cover its reflection shows, below it.
-    static let reflectionShare: CGFloat = 0.12
     let game: Game
     var download: StoreDownload?
     let height: CGFloat
     let focused: Bool
-    // Lists that keep a fixed size grow the focused cover by scaling it; the home sizes it itself.
-    var grows = true
-    var badge = false
-    var reflection = false
-
-    private var downloadFraction: CGFloat? {
-        if let download {
-            return download.total > 0 ? min(max(CGFloat(download.done) / CGFloat(download.total), 0), 1) : 0
-        }
-        if case .downloading(let done, let total) = game.install {
-            return total > 0 ? min(max(CGFloat(done) / CGFloat(total), 0), 1) : 0
-        }
-        return nil
-    }
 
     var body: some View {
         let width = height * 2 / 3
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        face(width: width, shape: shape)
-            .overlay {
-                if focused {
-                    shape.strokeBorder(LinearGradient(colors: [Color(red: 0.72, green: 0.9, blue: 1), Palette.glow,
-                                                               Color(red: 0.2, green: 0.48, blue: 1)],
-                                                      startPoint: .top, endPoint: .bottom), lineWidth: 3)
-                } else {
-                    shape.strokeBorder(.white.opacity(0.08), lineWidth: 1)
-                }
-            }
-            // One glow, on the focused cover only: a shadow on every cover is redrawn each frame a row scrolls.
-            .background {
-                if focused {
-                    shape.fill(Palette.glow)
-                        .blur(radius: 16)
-                        .opacity(0.7)
-                        .padding(-2)
-                }
-            }
-            .background(alignment: .top) {
-                if reflection {
-                    face(width: width, shape: shape)
-                        .scaleEffect(x: 1, y: -1)
-                        .frame(width: width, height: height * Self.reflectionShare, alignment: .top)
-                        .clipped()
-                        .opacity(0.3)
-                        .overlay {
-                            LinearGradient(colors: [Palette.night.opacity(0.2), Palette.night], startPoint: .top,
-                                           endPoint: .bottom)
-                        }
-                        .offset(y: height + 6)
-                        .allowsHitTesting(false)
-                }
-            }
-            .scaleEffect(grows && focused ? 1.08 : 1, anchor: .bottom)
-            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: focused)
-            .accessibilityLabel(game.name)
-    }
-
-    private func face(width: CGFloat, shape: RoundedRectangle) -> some View {
+        let shape = RoundedRectangle(cornerRadius: width * 0.075, style: .continuous)
         ArtView(url: game.art.cover, game: game, side: height)
             .frame(width: width, height: height)
             .saturation(game.canRunHere ? 1 : 0.35)
@@ -888,131 +1028,175 @@ struct CoverCard: View {
                         .padding(7)
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
-                if badge && game.canRunHere {
-                    RunsHereBadge()
-                        .padding(8)
-                        .transition(.opacity)
-                }
-            }
             .overlay(alignment: .bottom) {
-                if let fraction = downloadFraction {
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.black.opacity(0.55))
-                        Capsule().fill(Palette.accent)
-                            .frame(width: (width - 16) * fraction)
-                    }
-                    .frame(width: width - 16, height: 4)
-                    .padding(.bottom, 8)
+                if let fraction = downloadFraction(game, download) {
+                    DownloadBar(fraction: fraction, width: width - 16)
                 }
-            }
-            // Light catching the top of the cover, as on glass.
-            .overlay {
-                LinearGradient(stops: [.init(color: .white.opacity(0.12), location: 0),
-                                       .init(color: .white.opacity(0), location: 0.35)],
-                               startPoint: .top, endPoint: .bottom)
             }
             .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: 1))
+            .background {
+                if focused {
+                    SelectionFrame(cover: CGSize(width: width, height: height), unit: height / CoverSize.focused.height)
+                }
+            }
+            .scaleEffect(focused ? 1.08 : 1, anchor: .bottom)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: focused)
+            .accessibilityLabel(game.name)
     }
 }
 
-// A game MetalDeck can run: the mark, and what it runs.
+// A game MetalDeck can run: the mark on a metal tile, and what it runs.
 private struct RunsHereBadge: View {
+    let layout: HomeLayout
+
     var body: some View {
-        HStack(spacing: 5) {
-            BrandMark(color: .white)
-                .frame(width: 12, height: 13)
+        let u = layout
+        let shape = RoundedRectangle(cornerRadius: u(10), style: .continuous)
+        HStack(spacing: u(8)) {
+            RoundedRectangle(cornerRadius: u(7), style: .continuous)
+                .fill(LinearGradient(colors: [Color(hex: 0xe4e5e8), Color(hex: 0xa2a4a9), Color(hex: 0xd8d8db)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: u(32), height: u(32))
+                .overlay { BrandMark(color: Color(hex: 0x101216)).frame(width: u(20), height: u(21.5)) }
             VStack(alignment: .leading, spacing: 0) {
                 Text("LINUX")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .tracking(0.6)
+                    .font(.system(size: max(u(16), 6), weight: .bold))
                 Text("RUNS HERE")
-                    .font(.system(size: 6.5, weight: .semibold))
-                    .tracking(0.4)
-                    .opacity(0.75)
+                    .font(.system(size: max(u(12.5), 5)))
+                    .opacity(0.85)
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(Glass(shape: RoundedRectangle(cornerRadius: 7, style: .continuous)))
+        .padding(.horizontal, u(10.5))
+        .frame(height: u(47))
+        .background(shape.fill(.black.opacity(0.45)))
+        .overlay(shape.strokeBorder(.white.opacity(0.2), lineWidth: u.line(1.5)))
+        .fixedSize()
     }
 }
 
-// The focused game under the first row: what it is, and Play.
-private struct HomeInfo: View {
+// Under the focused row: where the focus is along it, then the focused game and Play.
+private struct HeroDetail: View {
     let game: Game
+    let count: Int
+    let current: Int
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
-    let insets: EdgeInsets
+    let layout: HomeLayout
 
     var body: some View {
+        let u = layout
         let play = homePlay(game, service: service)
-        let download = service.downloads[game.id]
-        HStack(alignment: .center, spacing: 20) {
-            VStack(alignment: .leading, spacing: 8) {
+        let actions = u.size.width - u.column - u(373)
+        ZStack(alignment: .topLeading) {
+            PageDots(count: count, current: current, layout: u)
+                .frame(width: u.size.width, height: u(10))
+                .offset(y: u(17.5))
+            Group {
                 Text(game.name)
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(Palette.primary)
+                    .font(.system(size: u(50), weight: .bold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
-                HStack(spacing: 8) {
-                    Label(formatLastPlayed(game.lastPlayed, now: Date(), calendar: .current), systemImage: "clock")
-                    Text("·")
-                    Label(formatPlaytime(minutes: game.playtimeMinutes), systemImage: "gamecontroller.fill")
-                    Text("·")
-                    Label(installStatus(game, download: download), systemImage: statusSymbol(download))
-                }
-                .labelStyle(InfoLabelStyle())
-                .font(.system(size: 14).monospacedDigit())
-                .foregroundStyle(Palette.secondary)
-                .lineLimit(1)
-                let chips = facts
-                if !chips.isEmpty {
-                    Text(chips.joined(separator: "  •  "))
-                        .font(.system(size: 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(Palette.secondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 24)
-                        .background {
-                            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            shape.fill(.white.opacity(0.05)).overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 1))
-                        }
-                }
+                    .minimumScaleFactor(0.6)
+                    .frame(width: max(actions - u.column - u(40), 0), height: u(60), alignment: .leading)
+                    .offset(y: u(62.5))
+                status
+                    .frame(height: u(36))
+                    .offset(y: u(127.5))
+                chips
+                    .offset(y: u(178.5))
             }
-            Spacer(minLength: 12)
-            VStack(spacing: 8) {
-                HStack(spacing: 12) {
-                    PlayButton(play: play) { state.actions?.primary(game) }
-                    Button {
-                        Feedback.play(.select)
-                        state.page = game.id
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(Palette.primary)
-                            .frame(width: 50, height: 50)
-                            .background(Glass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityLabel("Details")
+            .offset(x: u.column)
+            .animation(nil, value: game.id)
+            HStack(spacing: u(25)) {
+                PlayButton(play: play, layout: u) { state.actions?.primary(game) }
+                more
+            }
+            .offset(x: actions, y: u(68))
+            if pad.connected && play.enabled {
+                HStack(spacing: u(11.5)) {
+                    Image(systemName: pad.glyphs[.a] ?? "a.circle")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: u(27), height: u(27))
+                    Text(play.title.capitalized)
                 }
-                if pad.connected && play.enabled {
-                    HStack(spacing: 5) {
-                        Image(systemName: pad.glyphs[.a] ?? "a.circle")
-                        Text(play.title.capitalized)
-                    }
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Palette.secondary)
-                    .padding(.trailing, 62)
-                }
+                .font(.system(size: u(23)))
+                .foregroundStyle(Color(hex: 0x959ead))
+                .frame(width: u(265), height: u(30))
+                .offset(x: actions, y: u(181.5))
             }
         }
-        .padding(.leading, insets.leading + 24)
-        .padding(.trailing, insets.trailing + 44)
-        .animation(nil, value: game.id)
+        .frame(width: u.size.width, height: u(RowHeight.detail), alignment: .topLeading)
+    }
+
+    private var status: some View {
+        let u = layout
+        let download = service.downloads[game.id]
+        return HStack(spacing: u(13)) {
+            fact("clock", width: 24, formatLastPlayed(game.lastPlayed, now: Date(), calendar: .current))
+            dot(4.5)
+            fact("gamecontroller.fill", width: 30, formatPlaytime(minutes: game.playtimeMinutes))
+            dot(4.5)
+            fact(statusSymbol(download), width: 26, installStatus(game, download: download))
+        }
+        .font(.system(size: u(26)).monospacedDigit())
+        .foregroundStyle(Color(hex: 0xa6acb3))
+        .lineLimit(1)
+    }
+
+    private var chips: some View {
+        let u = layout
+        let words = known
+        return HStack(spacing: u(12.5)) {
+            ForEach(words.indices, id: \.self) { index in
+                if index > 0 { dot(5) }
+                Text(words[index])
+            }
+        }
+        .font(.system(size: u(22.3)).monospacedDigit())
+        .foregroundStyle(Color(hex: 0xafb4bd))
+        .lineLimit(1)
+        .padding(.horizontal, u(16.5))
+        .frame(height: u(41))
+        .background(Glass(shape: RoundedRectangle(cornerRadius: u(10.5), style: .continuous), rim: u.line(1.5),
+                          fill: 0.08))
+    }
+
+    private var more: some View {
+        let u = layout
+        return Button {
+            Feedback.play(.select)
+            state.page = game.id
+        } label: {
+            HStack(spacing: u(5.6)) {
+                ForEach(0..<3, id: \.self) { _ in dot(8) }
+            }
+            .foregroundStyle(Color(hex: 0xb6bbc4))
+            .frame(width: u(83), height: u(83))
+            .background(Glass(shape: RoundedRectangle(cornerRadius: u(19), style: .continuous), rim: u.line(2.5),
+                              fill: 0.09))
+            .contentShape(Rectangle().inset(by: -8))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Details")
+    }
+
+    private func dot(_ units: CGFloat) -> some View {
+        Circle().frame(width: layout(units), height: layout(units))
+    }
+
+    private func fact(_ symbol: String, width: CGFloat, _ text: String) -> some View {
+        HStack(spacing: layout(11.5)) {
+            Image(systemName: symbol)
+                .resizable()
+                .scaledToFit()
+                .fontWeight(.medium)
+                .frame(width: layout(width), height: layout(26))
+            Text(text)
+        }
     }
 
     private func statusSymbol(_ download: StoreDownload?) -> String {
@@ -1026,25 +1210,16 @@ private struct HomeInfo: View {
     }
 
     // What is known for sure: its size on this device, what it is built for, and Steam's word on controllers.
-    private var facts: [String] {
-        var facts: [String] = []
-        if case .installed(_, let bytes) = game.install, bytes > 0 { facts.append(formatSize(bytes: bytes)) }
-        facts.append(game.canRunHere ? "Linux" : "Windows")
+    private var known: [String] {
+        var known: [String] = []
+        if case .installed(_, let bytes) = game.install, bytes > 0 { known.append(formatSize(bytes: bytes)) }
+        known.append(game.canRunHere ? "Linux" : "Windows")
         switch game.details.controller {
-        case .full: facts.append("Full controller support")
-        case .partial: facts.append("Partial controller support")
+        case .full: known.append("Full controller support")
+        case .partial: known.append("Partial controller support")
         case nil: break
         }
-        return facts
-    }
-}
-
-private struct InfoLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 5) {
-            configuration.icon.font(.system(size: 12, weight: .semibold))
-            configuration.title
-        }
+        return known
     }
 }
 
@@ -1073,50 +1248,47 @@ func homePlay(_ game: Game, service: SteamService) -> HomePlay {
 
 private struct PlayButton: View {
     let play: HomePlay
+    let layout: HomeLayout
     let run: () -> Void
 
     var body: some View {
+        let u = layout
+        let size = u(CGSize(width: 265, height: 101))
         Button(action: run) {
-            HStack(spacing: 10) {
-                if play.busy {
-                    ProgressView().tint(.white)
-                } else {
-                    Image(systemName: play.symbol).font(.system(size: 17, weight: .black))
+            HStack(spacing: u(19)) {
+                Group {
+                    if play.busy {
+                        // The system's spinner is 20 points across.
+                        ProgressView().tint(.white).scaleEffect(u(31) / 20)
+                    } else {
+                        Image(systemName: play.symbol)
+                            .resizable()
+                            .scaledToFit()
+                    }
                 }
+                .frame(width: u(27), height: u(31))
                 Text(play.title)
-                    .font(.system(size: 18, weight: .heavy))
-                    .tracking(0.6)
+                    .font(.system(size: u(36.5), weight: .bold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.5)
             }
             .foregroundStyle(play.enabled ? .white : Palette.secondary)
-            .padding(.horizontal, 26)
-            .frame(minWidth: 150, minHeight: 50)
+            .padding(.horizontal, u(24))
+            .frame(width: size.width, height: size.height)
             .background {
-                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
                 if play.enabled {
-                    shape.fill(LinearGradient(colors: [Color(red: 0.38, green: 0.68, blue: 1),
-                                                       Color(red: 0.12, green: 0.42, blue: 0.96)],
-                                              startPoint: .top, endPoint: .bottom))
-                        .overlay {
-                            shape.fill(LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0)],
-                                                      startPoint: .top, endPoint: .center))
-                                .padding(2)
-                        }
-                        .overlay(shape.strokeBorder(Color(red: 0.74, green: 0.9, blue: 1).opacity(0.9), lineWidth: 1.5))
-                        .background {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .stroke(Palette.glow.opacity(0.55), lineWidth: 1.5)
-                                .padding(-5)
-                        }
-                        .shadow(color: Palette.glow.opacity(0.6), radius: 14)
+                    Image(uiImage: HomeArt.playButton(size: size, unit: u.unit))
+                        .resizable()
+                        .padding(-u(HomeArt.playReach))
                 } else {
-                    Glass(shape: shape)
+                    Glass(shape: RoundedRectangle(cornerRadius: u(21), style: .continuous), rim: u.line(2.5), fill: 0.1)
+                        .padding(u(9))
                 }
             }
+            .contentShape(Rectangle().inset(by: -6))
         }
         .buttonStyle(PressStyle())
         .disabled(!play.enabled)
-        .animation(.easeInOut(duration: 0.2), value: play)
     }
 }
 
@@ -1136,7 +1308,9 @@ func homeInsets(_ safe: EdgeInsets, housing: HousingSide?) -> EdgeInsets {
 
 private struct TopBar: View {
     @ObservedObject var service: SteamService
-    let insets: EdgeInsets
+    let layout: HomeLayout
+    // Darkens behind the bar once rows have scrolled up under it.
+    let scrim: Bool
     let downloads: DownloadSummary?
     let openDownloads: () -> Void
     let openSignIn: () -> Void
@@ -1153,113 +1327,37 @@ private struct TopBar: View {
     @State private var plugPulse = false
     @State private var batteryRead = false
 
+    private var barText: Color { Color(hex: 0xc5ccda) }
+
     var body: some View {
-        HStack(spacing: 12) {
-            Button {
-                menu()
-            } label: {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Palette.primary)
-                    .frame(width: 34, height: 34)
-                    .background(Glass(shape: Circle()))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Menu")
-            HStack(spacing: 8) {
-                BrandMark(color: Palette.primary)
-                    .frame(width: 20, height: 22)
-                Text("MetalDeck")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Palette.primary)
-            }
-            .frame(height: 34)
-            .overlay(alignment: .bottom) { SectionLine(active: section == .home, wide: true).offset(y: 5) }
-            .padding(.leading, 4)
-            .padding(.trailing, 6)
-            BarButton(symbol: "magnifyingglass", label: "Search", active: false, action: search)
-            BarButton(symbol: "square.grid.2x2", label: "Library", active: section == .library, action: library)
-            Spacer()
+        let u = layout
+        HStack(spacing: 0) {
+            menuButton
+            brand
+                .padding(.leading, u(35.5))
+            BarButton(symbol: "magnifyingglass", icon: 29, label: "Search", fill: 0.22, layout: u, action: search)
+                .padding(.leading, u(42))
+            BarButton(symbol: "square.grid.2x2", icon: 27.5, label: "Library", fill: 0.12, layout: u, action: library)
+                .padding(.leading, u(21))
+            Spacer(minLength: u(20))
             if let downloads {
-                Button {
-                    Feedback.play(.select)
-                    openDownloads()
-                } label: {
-                    Chip {
-                        Image(systemName: downloads.paused ? "pause.circle.fill" : "arrow.down.circle.fill")
-                            .foregroundStyle(downloads.paused ? Palette.waiting : Palette.glow)
-                        Text(downloads.name ?? "\(downloads.count) downloads").lineLimit(1).frame(maxWidth: 140)
-                        if let fraction = downloads.fraction { Text("\(Int((fraction * 100).rounded(.down)))%") }
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Downloads")
-                .transition(.opacity)
+                downloadsChip(downloads)
+                    .padding(.trailing, u(21))
+                    .transition(.opacity)
             }
-            HStack(spacing: 14) {
-                if let tap = statusTap {
-                    Button {
-                        Feedback.play(.select)
-                        tap()
-                    } label: {
-                        account
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    account
-                }
-                Button {
-                    quick()
-                } label: {
-                    HStack(spacing: 12) {
-                        TimelineView(.everyMinute) { context in
-                            Text(context.date, format: .dateTime.hour().minute())
-                        }
-                        if battery >= 0 {
-                            HStack(spacing: 5) {
-                                Image(systemName: batterySymbol)
-                                    .foregroundStyle(batteryTint)
-                                    .scaleEffect(plugPulse ? 1.18 : 1)
-                                    .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: plugPulse ? 6 : 0)
-                                if charging {
-                                    Image(systemName: "bolt.fill")
-                                        .font(.system(size: 10, weight: .bold))
-                                        .foregroundStyle(Palette.ready)
-                                        .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: 4)
-                                        .padding(.leading, -3)
-                                        .transition(.scale(scale: 0.1).combined(with: .opacity))
-                                }
-                                Text("\(Int((battery * 100).rounded()))%")
-                            }
-                        }
-                        Image(systemName: network.symbol)
-                            .foregroundStyle(network.online ? Palette.primary.opacity(0.9) : Palette.problem)
-                        if padConnected {
-                            Image(systemName: "gamecontroller.fill")
-                                .transition(.scale.combined(with: .opacity))
-                        }
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Quick settings")
-            }
-            .font(.system(size: 15, weight: .medium).monospacedDigit())
-            .foregroundStyle(Palette.primary.opacity(0.92))
-            .padding(.leading, 6)
-            .padding(.trailing, 16)
-            .frame(height: 38)
-            .background(Glass(shape: Capsule()))
-            .animation(.easeInOut(duration: 0.25), value: padConnected)
+            status
         }
-        .padding(.leading, edgeRowMargin(insets.leading) + 24)
-        .padding(.trailing, edgeRowMargin(insets.trailing) + 24)
-        .padding(.top, insets.top + 10)
-        .padding(.bottom, 10)
+        .frame(height: u(73.5))
+        .padding(.leading, u.column - u(112.5))
+        .padding(.trailing, u.column - u(115))
+        .padding(.top, u(42.3) + u.top)
         .background(alignment: .top) {
-            LinearGradient(colors: [Palette.night.opacity(0.8), Palette.night.opacity(0)],
+            LinearGradient(colors: [Color(hex: 0x0d111b, opacity: 0.92), Color(hex: 0x0d111b, opacity: 0)],
                            startPoint: .top, endPoint: .bottom)
-                .padding(.bottom, -22)
+                .frame(height: u(210) + u.top)
+                .opacity(scrim ? 1 : 0)
+                .animation(.easeInOut(duration: 0.3), value: scrim)
+                .allowsHitTesting(false)
         }
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
@@ -1271,6 +1369,161 @@ private struct TopBar: View {
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
             readBattery()
         }
+    }
+
+    private var menuButton: some View {
+        let u = layout
+        return Button {
+            menu()
+        } label: {
+            VStack(spacing: u(4.5)) {
+                ForEach(0..<3, id: \.self) { _ in
+                    Capsule().fill(Color(hex: 0xbecad3)).frame(width: u(34), height: u(3.4))
+                }
+            }
+            .frame(width: u(77), height: u(74))
+            .background(Glass(shape: Capsule(), rim: u.line(2.5)))
+            .contentShape(Rectangle().inset(by: -10))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Menu")
+    }
+
+    private var brand: some View {
+        let u = layout
+        return HStack(spacing: u(25)) {
+            HomeMark()
+                .frame(width: u(46), height: u(50))
+            Text("MetalDeck")
+                .font(.system(size: u(35.5), weight: .semibold))
+                .foregroundStyle(Color(hex: 0xfcfeff))
+                .overlay {
+                    BarLine(width: u(170), colors: [Color(hex: 0x2fb4ff, opacity: 0), Color(hex: 0x6ff3fc),
+                                                    Color(hex: 0x2fb4ff, opacity: 0)],
+                            glow: Color(hex: 0x35c8f5), layout: u)
+                        .opacity(section == .home ? 1 : 0.25)
+                        .offset(y: u(33))
+                }
+        }
+        .fixedSize()
+    }
+
+    private func downloadsChip(_ downloads: DownloadSummary) -> some View {
+        let u = layout
+        return Button {
+            Feedback.play(.select)
+            openDownloads()
+        } label: {
+            HStack(spacing: u(14)) {
+                Image(systemName: downloads.paused ? "pause.circle.fill" : "arrow.down.circle.fill")
+                    .foregroundStyle(downloads.paused ? Palette.waiting : Palette.glow)
+                Text(downloads.name ?? "\(downloads.count) downloads").lineLimit(1).frame(maxWidth: u(260))
+                if let fraction = downloads.fraction { Text("\(Int((fraction * 100).rounded(.down)))%") }
+            }
+            .font(.system(size: u(29.4)).monospacedDigit())
+            .foregroundStyle(barText)
+            .padding(.horizontal, u(30))
+            .frame(height: u(73.5))
+            .background(Glass(shape: Capsule(), rim: u.line(2.5)))
+            .contentShape(Rectangle().inset(by: -8))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Downloads")
+    }
+
+    private var status: some View {
+        let u = layout
+        return HStack(spacing: 0) {
+            if let tap = statusTap {
+                Button {
+                    Feedback.play(.select)
+                    tap()
+                } label: {
+                    account
+                }
+                .buttonStyle(.plain)
+            } else {
+                account
+            }
+            Button {
+                quick()
+            } label: {
+                HStack(spacing: 0) {
+                    TimelineView(.everyMinute) { context in
+                        Text(context.date, format: .dateTime.hour().minute())
+                    }
+                    .padding(.leading, u(36))
+                    if battery >= 0 {
+                        batteryIcon
+                            .scaleEffect(plugPulse ? 1.18 : 1)
+                            .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: plugPulse ? 6 : 0)
+                            .padding(.leading, u(26))
+                        if charging {
+                            Image(systemName: "bolt.fill")
+                                .font(.system(size: u(22), weight: .bold))
+                                .foregroundStyle(Palette.ready)
+                                .padding(.leading, u(4))
+                                .transition(.scale(scale: 0.1).combined(with: .opacity))
+                        }
+                        Text("\(Int((battery * 100).rounded()))%")
+                            .padding(.leading, u(13))
+                    }
+                    signal
+                        .padding(.leading, u(24))
+                    if padConnected {
+                        Image(systemName: "gamecontroller.fill")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: u(39), height: u(28))
+                            .padding(.leading, u(22))
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                }
+                .frame(height: u(73.5))
+                .contentShape(Rectangle().inset(by: -8))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Quick settings")
+        }
+        .font(.system(size: u(29.4)).monospacedDigit())
+        .foregroundStyle(barText)
+        .padding(.leading, u(10.5))
+        .padding(.trailing, u(25))
+        .frame(height: u(73.5))
+        .background(Glass(shape: Capsule(), rim: u.line(2.5), fill: 0.13))
+        .fixedSize()
+        .animation(.easeInOut(duration: 0.25), value: padConnected)
+    }
+
+    private var batteryIcon: some View {
+        let u = layout
+        let outline = Color(hex: 0x8b94a4)
+        return HStack(spacing: u(1.5)) {
+            RoundedRectangle(cornerRadius: u(7), style: .continuous)
+                .strokeBorder(outline, lineWidth: u.line(2.7))
+                .frame(width: u(42), height: u(22))
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: u(3), style: .continuous)
+                        .fill(batteryTint)
+                        .frame(width: u(34) * CGFloat(min(max(battery, 0.08), 1)), height: u(14))
+                        .padding(.leading, u(4))
+                }
+            Capsule().fill(outline).frame(width: u(3.5), height: u(9))
+        }
+    }
+
+    // Four bars: iOS gives an app no signal strength, only whether the device is online.
+    private var signal: some View {
+        let u = layout
+        return HStack(alignment: .bottom, spacing: u(3.4)) {
+            ForEach([CGFloat(10), 14.5, 19.5, 24.6], id: \.self) { height in
+                RoundedRectangle(cornerRadius: u(1.5))
+                    .fill(network.online ? Color(hex: 0xe0e3ea) : Palette.problem.opacity(0.7))
+                    .frame(width: u(6), height: u(height))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(network.online ? "Online" : "Offline")
     }
 
     private func readBattery() {
@@ -1301,38 +1554,26 @@ private struct TopBar: View {
         case .critical: return Palette.problem
         case .lower: return Color(red: 0.98, green: 0.55, blue: 0.18)
         case .low: return Color(red: 0.98, green: 0.82, blue: 0.25)
-        case .normal: return Palette.primary.opacity(0.9)
-        }
-    }
-
-    private var batterySymbol: String {
-        switch battery {
-        case ..<0.13: return "battery.0"
-        case ..<0.38: return "battery.25"
-        case ..<0.63: return "battery.50"
-        case ..<0.88: return "battery.75"
-        default: return "battery.100"
+        case .normal: return Color(hex: 0xd7d9db)
         }
     }
 
     // The avatar with the engine's state as a dot on it, and the account or what it waits for.
     private var account: some View {
-        HStack(spacing: 8) {
-            AccountBadge(avatar: service.storeState.isSignedIn ? service.avatar : nil, ring: .clear, size: 26)
-                .overlay(alignment: .bottomTrailing) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().strokeBorder(Palette.night, lineWidth: 1.5))
-                        .shadow(color: statusColor.opacity(0.7), radius: 3)
-                }
+        let u = layout
+        let ready = statusColor == Palette.ready
+        return HStack(spacing: u(15)) {
+            BarAvatar(avatar: service.storeState.isSignedIn ? service.avatar : nil,
+                      ring: ready ? Color(hex: 0x64b59b) : statusColor,
+                      dot: ready ? Color(hex: 0x37c657) : statusColor, size: u(53.5))
             Text(statusText)
                 .lineLimit(1)
             if let action = statusAction {
-                Image(systemName: action.symbol).font(.system(size: 11, weight: .bold))
+                Image(systemName: action.symbol).font(.system(size: u(22), weight: .bold))
             }
         }
-        .contentShape(Rectangle())
+        .frame(height: u(73.5))
+        .contentShape(Rectangle().inset(by: -8))
     }
 
     // Signed in, the chip opens the account, as Settings' Steam account does.
@@ -1380,75 +1621,141 @@ private struct TopBar: View {
     }
 }
 
+// The logo in the bar, its M in brushed metal.
+private struct HomeMark: View {
+    var body: some View {
+        GeometryReader { geometry in
+            let unit = geometry.size.width / MarkGeometry.size.width
+            let metal = LinearGradient(stops: [.init(color: Color(hex: 0xf4fafd), location: 0),
+                                               .init(color: Color(hex: 0xe4f1fb), location: 0.3),
+                                               .init(color: Color(hex: 0x9cc6e0), location: 0.65),
+                                               .init(color: Color(hex: 0x557fab), location: 1)],
+                                       startPoint: .top, endPoint: .bottom)
+            ZStack(alignment: .topLeading) {
+                MarkHalf(left: true).fill(metal)
+                MarkHalf(left: false).fill(metal)
+                Circle()
+                    .fill(Brand.ball)
+                    .frame(width: MarkGeometry.ball * 2 * unit, height: MarkGeometry.ball * 2 * unit)
+                    .position(x: MarkGeometry.center.x * unit, y: MarkGeometry.center.y * unit)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct BarAvatar: View {
+    let avatar: URL?
+    let ring: Color
+    let dot: Color
+    let size: CGFloat
+    @State private var image: CGImage?
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        ZStack {
+            Circle().fill(.white.opacity(0.1))
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: size * 0.86, height: size * 0.86)
+                    .clipShape(Circle())
+            } else {
+                Image(systemName: "person.fill")
+                    .font(.system(size: size * 0.45))
+                    .foregroundStyle(Palette.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .overlay(Circle().strokeBorder(ring, lineWidth: size * 0.06))
+        .overlay {
+            Circle()
+                .fill(dot)
+                .frame(width: size * 0.25, height: size * 0.25)
+                .padding(size * 0.055)
+                .background(Circle().fill(Color(hex: 0x252d3b)))
+                .offset(x: size * 0.35, y: size * 0.35)
+        }
+        .task(id: avatar) {
+            guard let avatar, let file = await RemoteImages.shared.file(for: avatar) else {
+                image = nil
+                return
+            }
+            image = await ArtLoader.shared.image(file, maxPixel: Int(size * scale))
+        }
+    }
+}
+
 private struct BarButton: View {
     let symbol: String
+    let icon: CGFloat
     let label: String
-    let active: Bool
+    let fill: Double
+    let layout: HomeLayout
     let action: () -> Void
 
     var body: some View {
+        let u = layout
         Button {
             Feedback.play(.select)
             action()
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: u(19)) {
                 Image(systemName: symbol)
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.semibold)
+                    .frame(width: u(icon), height: u(icon))
                 Text(label)
             }
-            .font(.system(size: 15, weight: .semibold))
-            .foregroundStyle(Palette.primary.opacity(active ? 1 : 0.9))
-            .padding(.horizontal, 16)
-            .frame(height: 34)
-            .background(Glass(shape: Capsule(), lit: active))
-            .overlay(alignment: .bottom) { SectionLine(active: active, wide: false).offset(y: 5) }
+            .font(.system(size: u(31), weight: .medium))
+            .foregroundStyle(Color(hex: 0xfefcfb))
+            .padding(.horizontal, u(30))
+            .frame(height: u(73.5))
+            .background(Glass(shape: Capsule(), rim: u.line(2.5), fill: fill))
+            .overlay {
+                BarLine(width: u(74), colors: [Color(hex: 0xbec6ca), Color(hex: 0xf4fbff), Color(hex: 0xbec6ca)],
+                        glow: Color(hex: 0xdcecf7), layout: u)
+                    .offset(y: u(35))
+            }
+            .contentShape(Rectangle().inset(by: -8))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
+        .fixedSize()
         .accessibilityLabel(label)
     }
 }
 
-// Under the bar's places: lit under the one shown, faint under the others.
-private struct SectionLine: View {
-    let active: Bool
-    let wide: Bool
+// A line of light under a place in the bar, with its glow.
+private struct BarLine: View {
+    let width: CGFloat
+    let colors: [Color]
+    let glow: Color
+    let layout: HomeLayout
 
     var body: some View {
         Capsule()
-            .fill(active ? Palette.glow : .white.opacity(0.16))
-            .frame(width: wide ? 64 : 30, height: 2.5)
-            .shadow(color: Palette.glow.opacity(active ? 0.9 : 0), radius: 5)
-            .animation(.easeInOut(duration: 0.25), value: active)
+            .fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
+            .frame(width: width, height: layout.line(3.5))
+            .background {
+                Ellipse()
+                    .fill(EllipticalGradient(colors: [glow.opacity(0.5), glow.opacity(0)]))
+                    .frame(width: width, height: layout(26))
+            }
+            .allowsHitTesting(false)
     }
 }
 
-struct Chip<Content: View>: View {
-    @ViewBuilder let content: Content
-
-    var body: some View {
-        HStack(spacing: 6) { content }
-            .font(.system(size: 13).monospacedDigit())
-            .foregroundStyle(Palette.primary.opacity(0.9))
-            .padding(.horizontal, 12)
-            .frame(height: 34)
-            .background(Glass(shape: Capsule()))
-    }
-}
-
-// The connection the bar shows: Wi-Fi, mobile data, a cable, or none.
+// Whether the device is online, for the bar's signal.
 final class NetworkStatus: ObservableObject {
-    @Published private(set) var symbol = "wifi"
     @Published private(set) var online = true
     private let monitor = NWPathMonitor()
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
-            let symbol = !online ? "wifi.slash" : path.usesInterfaceType(.wifi) ? "wifi"
-                : path.usesInterfaceType(.cellular) ? "cellularbars" : "network"
-            DispatchQueue.main.async {
-                self?.online = online
-                self?.symbol = symbol
-            }
+            DispatchQueue.main.async { self?.online = online }
         }
         monitor.start(queue: DispatchQueue(label: "MetalDeck.network", qos: .utility))
     }
