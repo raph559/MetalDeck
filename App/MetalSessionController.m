@@ -763,13 +763,13 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 }
 
 + (void)sceneWillResignActive {
-    fprintf(stderr, "MetalDeck: not in front, guest paused\n");
+    fprintf(stderr, "MetalDeck: not in front, guest paused, at %.1f s\n", CACurrentMediaTime());
     pinguin_gamepad_release();
     pinguin_native_set_paused(1);
 }
 
 + (void)sceneDidBecomeActive {
-    fprintf(stderr, "MetalDeck: in front, guest resumed\n");
+    fprintf(stderr, "MetalDeck: in front, guest resumed, at %.1f s\n", CACurrentMediaTime());
     pinguin_native_set_paused(0);
     [existing updateHUDVisibility];
 }
