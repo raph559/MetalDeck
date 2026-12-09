@@ -292,12 +292,14 @@ struct LibraryScreen: View {
         let cellHeight = m(LibraryLayout.cover.height + 19) * area.fit + max(m(39) * area.fit, 9) * 1.2
         let rowSpacing = max(m(LibraryLayout.pitch.height) * area.fit - cellHeight, 6)
         let top = m(Self.firstRow - Self.shelfTop)
-        let anchor = UnitPoint(x: 0.5, y: min(max(top / max(area.height - cellHeight, 1), 0), 1))
         let bottom = area.keyboardTaken > 0 ? area.keyboardTaken + 12 : m(LibraryLayout.hintBar + 40)
         return ScrollViewReader { proxy in
             let bringRow = { (animation: Animation?) in
                 let start = state.grid.index / columns * columns
                 guard pad.connected, items.indices.contains(start) else { return }
+                // A later row stands a little higher, so no sliver of the names above it shows under the header.
+                let wanted = start == 0 ? top : max(min(top, rowSpacing - 2), 0)
+                let anchor = UnitPoint(x: 0.5, y: min(max(wanted / max(area.height - cellHeight, 1), 0), 1))
                 withAnimation(animation) { proxy.scrollTo(items[start].id, anchor: anchor) }
             }
             ScrollView(.vertical, showsIndicators: false) {

@@ -411,7 +411,10 @@ final class HomeState: ObservableObject {
     func openShelf(_ index: Int) {
         if extras.listsCollections(libraryTab) {
             let listed = extras.shownCollections(query: query)
-            if listed.indices.contains(index) { extras.openCollection = listed[index].id }
+            guard listed.indices.contains(index) else { return }
+            // A search for the collection's name would hide its games.
+            query = ""
+            extras.openCollection = listed[index].id
             return
         }
         guard shelf.indices.contains(index) else { return }
