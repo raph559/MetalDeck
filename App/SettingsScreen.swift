@@ -63,6 +63,9 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
                             value: .toggle(service.steamForGames) { on in
                                 if on { state.ask(steamForGamesNotice(service)) } else { service.setSteamForGames(false) }
                             }),
+                SettingItem(id: "autoUpdate", symbol: "arrow.triangle.2.circlepath", title: "Update games automatically",
+                            note: "Install a game's new version when Steam releases it, one game at a time",
+                            value: .toggle(service.autoUpdate) { service.setAutoUpdate($0) }),
             ]),
             SettingsSection(title: "Startup", items: [
                 SettingItem(id: "startup", symbol: "sparkles", title: "Startup animation",

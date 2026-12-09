@@ -312,7 +312,8 @@ struct LibraryScreen: View {
             } else {
                 shelf(state.shelf, in: area, focused: focused) { index, game in
                     let selected = focused && index == state.grid.index
-                    LibraryCell(game: game, download: service.downloads[game.id], selected: selected,
+                    LibraryCell(game: game, download: service.downloads[game.id],
+                                update: service.hasUpdate(game) && service.downloads[game.id] == nil, selected: selected,
                                 play: selected && game.canRunHere ? homePlay(game, service: service) : nil,
                                 layout: m, fit: fit) { state.playFromLibrary(game, service: service) }
                         // The picked cover, for a game started from it to grow from there.

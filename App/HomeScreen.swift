@@ -1217,6 +1217,7 @@ private struct CoverRow: View {
         let u = layout
         let focused = position == column
         return HomeCard(game: game, download: service.downloads[game.id],
+                        update: service.hasUpdate(game) && service.downloads[game.id] == nil,
                         size: u(open ? CoverSize.beside : CoverSize.other), focused: focused, reflects: open, layout: u)
             // Every cover keeps a slot of the same width in the lazy row, so a move of the focus never lays the row
             // out again and the covers it has not drawn yet stand where it reckons them; the focused one only looks
@@ -1477,6 +1478,8 @@ private struct PageDots: View {
 private struct HomeCard: View {
     let game: Game
     let download: StoreDownload?
+    // An update waits for the game: a mark on its cover.
+    var update = false
     let size: CGSize
     let focused: Bool
     let reflects: Bool
@@ -1507,6 +1510,15 @@ private struct HomeCard: View {
                         .scaleEffect(focused ? 1 / CoverRow.grow : 1, anchor: .topTrailing)
                 }
             }
+            .overlay(alignment: .topTrailing) {
+                if update && game.canRunHere {
+                    UpdateBadge(side: u(46))
+                        .padding(u(13))
+                        .scaleEffect(focused ? 1 / CoverRow.grow : 1, anchor: .topTrailing)
+                        .transition(.updateBadge(calm: calm, anchor: .topTrailing))
+                }
+            }
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: update)
             .overlay(alignment: .bottomTrailing) {
                 if focused && game.canRunHere {
                     RunsHereBadge(layout: u)
@@ -1742,7 +1754,9 @@ private struct HeroDetail: View {
             dot(4.5)
             fact("gamecontroller.fill", width: 30, formatPlaytime(minutes: game.playtimeMinutes))
             dot(4.5)
-            fact(statusSymbol(download), width: 26, installStatus(game, download: download))
+            fact(statusSymbol(download), width: 26,
+                 installStatus(game, download: download, update: service.updateRuns.contains(game.id),
+                               outdated: service.hasUpdate(game)))
         }
         .font(.system(size: u(26)).monospacedDigit())
         .tracking(u(-1.4))
@@ -1807,7 +1821,7 @@ private struct HeroDetail: View {
         if download != nil { return "arrow.down.circle.fill" }
         guard game.canRunHere else { return "xmark.octagon.fill" }
         switch game.install {
-        case .installed: return "checkmark.seal.fill"
+        case .installed: return service.hasUpdate(game) ? "arrow.down.circle.fill" : "checkmark.seal.fill"
         case .downloading: return "pause.circle.fill"
         case .notInstalled: return "icloud.and.arrow.down"
         }
@@ -1843,8 +1857,11 @@ func homePlay(_ game: Game, service: SteamService) -> HomePlay {
         let title = download.total > 0 ? "\(Int(min(download.done, download.total) * 100 / download.total))%" : "PREPARING"
         return HomePlay(title: title, symbol: "arrow.down", enabled: false, busy: true)
     }
+    if service.updateQueue.contains(game.id) { return HomePlay(title: "QUEUED", symbol: "clock", enabled: false) }
     switch game.install {
-    case .installed: return HomePlay(title: "PLAY", symbol: "play.fill", enabled: service.canPlay)
+    case .installed:
+        if service.hasUpdate(game) { return HomePlay(title: "UPDATE", symbol: "arrow.triangle.2.circlepath", enabled: service.canInstall) }
+        return HomePlay(title: "PLAY", symbol: "play.fill", enabled: service.canPlay)
     case .downloading: return HomePlay(title: "RESUME", symbol: "arrow.down.to.line", enabled: service.canInstall)
     case .notInstalled: return HomePlay(title: "INSTALL", symbol: "arrow.down.to.line", enabled: service.canInstall)
     }

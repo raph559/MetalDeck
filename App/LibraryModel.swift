@@ -68,7 +68,9 @@ func gamesBytes(_ library: Library, downloads: [UInt32: StoreDownload]) -> Int64
     library.games.values.reduce(Int64(0)) { sum, game in
         switch game.install {
         case .installed(_, let bytes): return sum + max(bytes, 0)
-        case .downloading(let done, _): return sum + max(downloads[game.id]?.done ?? done, 0)
+        // An update runs over the files the game has: they stay counted whatever the update has written.
+        case .downloading(let done, _):
+            return sum + max(downloads[game.id]?.done ?? done, game.updating ? game.installedBytes : 0, 0)
         case .notInstalled: return sum + max(downloads[game.id]?.done ?? 0, 0)
         }
     }

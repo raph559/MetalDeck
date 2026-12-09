@@ -36,6 +36,14 @@ final class SteamService: ObservableObject {
     @Published private(set) var avatar: URL?
     // The launch entry Play takes without asking, by app id, as launchKey gives it.
     @Published private(set) var launchChoices = SteamService.readLaunchChoices()
+    // The public build Steam gave for each installed game it said was out of date, at its last check.
+    @Published private(set) var outdated: [UInt32: UInt64] = [:]
+    // The updates waiting their turn, in order: one runs at a time.
+    @Published private(set) var updateQueue: [UInt32] = []
+    // The games whose latest run is an update, for Downloads to say so.
+    @Published private(set) var updateRuns: Set<UInt32> = []
+    // New versions of the installed games install by themselves, as in Steam: on until the player turns it off.
+    @Published private(set) var autoUpdate = SteamService.readAutoUpdate()
 
     weak var root: RootController?
     var log: ((String) -> Void)?
@@ -49,6 +57,9 @@ final class SteamService: ObservableObject {
     var ask: ((Prompt) -> Void)?
 
     static let steamForGamesKey = "steamForGames"
+    static let autoUpdateKey = "autoUpdate"
+    // How often Steam is asked again about the installed games' builds while MetalDeck is open.
+    private static let updateCheckSeconds: UInt64 = 30 * 60
     private static let launchChoicesKey = "launchChoices"
     // Where the session finds steamclient.so in the guest, and where games reach MetalDeck's Steam service.
     private static let steamClientGuestDirectory = "/opt/metaldeck/steam/linux64"
@@ -73,6 +84,15 @@ final class SteamService: ObservableObject {
     // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
     private var steamPlaying: Task<Void, Never>?
     private var steamRuntimeTried = false
+    // The library as the home last read it: the installed games the check asks about.
+    private var lastLibrary: Library?
+    private var checkingUpdates = false
+    private var checkedUpdates = false
+    private var updateAttempt: Date?
+    private var updateWatch: Task<Void, Never>?
+    // Games their update isn't queued for again by itself this launch: it failed, or the player stopped it. The Update
+    // button still starts it.
+    private var updatesNotRetried: Set<UInt32> = []
     // The game session picks its x86 libraries when it starts; one started before the runtime was installed is stale.
     private var sessionStale = false
 
@@ -146,6 +166,9 @@ final class SteamService: ObservableObject {
         log?("MetalDeck: signed in natively as \(account.account)")
         refreshLibrary()
         readAvatar(steamId: account.steamId)
+        checkedUpdates = false
+        checkUpdates()
+        watchUpdates()
     }
 
     // From the account's public profile, which gives its pictures without a key.
@@ -184,6 +207,11 @@ final class SteamService: ObservableObject {
         downloadOrder = []
         completed = []
         meters = [:]
+        outdated = [:]
+        updateQueue = []
+        updateRuns = []
+        updatesNotRetried = []
+        updateWatch?.cancel()
         ScreenAwake.keep(.downloads, false)
         storeRun += 1
         storeState = .notSignedIn
@@ -239,7 +267,8 @@ final class SteamService: ObservableObject {
     }
 
     func play(_ game: Game) {
-        guard canPlay, !uninstalling.contains(game.id), case .installed = game.install, game.launch != nil
+        guard canPlay, !uninstalling.contains(game.id), case .installed = game.install, game.launch != nil,
+              !updateInProgress(game.id)
         else { return }
         // A session started now would find the runtime half written.
         if downloads[steamRuntimeAppID] != nil {
@@ -397,15 +426,127 @@ final class SteamService: ObservableObject {
             notice = .problem("\(game.name) closed right after it started. The log has the details.")
         }
         onGameEnded?(game.id)
+        queueFoundUpdates()
+        startNextUpdate()
     }
 
     func install(_ game: Game) {
+        if game.updating {
+            update(game)
+            return
+        }
         guard storeState.isSignedIn, game.canRunHere, downloads[game.id] == nil, !uninstalling.contains(game.id)
         else { return }
+        updateRuns.remove(game.id)
         var pending = game
         pending.install = .downloading(done: 0, total: game.details.disk)
         installSteamRuntime(for: [pending])
         download(game.id, name: game.name, total: game.details.disk, listedWhenDone: true)
+    }
+
+    // MARK: Updates
+
+    // Steam has another public build of the installed game than the one on disk, by its last answer.
+    func hasUpdate(_ game: Game) -> Bool {
+        updateAvailable(game, current: outdated[game.id])
+    }
+
+    // The game's update runs or waits its turn: it can't start meanwhile.
+    func updateInProgress(_ appid: UInt32) -> Bool {
+        updateQueue.contains(appid) || (downloads[appid] != nil && updateRuns.contains(appid))
+    }
+
+    private var updatesRunning: Set<UInt32> { Set(downloads.keys).intersection(updateRuns) }
+
+    func setAutoUpdate(_ on: Bool) {
+        guard on != autoUpdate else { return }
+        autoUpdate = on
+        UserDefaults.standard.set(on, forKey: Self.autoUpdateKey)
+        log?("MetalDeck: updating games by themselves \(on ? "on" : "off")")
+        if on { queueFoundUpdates() }
+    }
+
+    private static func readAutoUpdate() -> Bool {
+        UserDefaults.standard.object(forKey: autoUpdateKey) as? Bool ?? true
+    }
+
+    // One request to Steam for all the installed games. Its answer replaces the last one; no answer leaves it, and
+    // nothing is said that Steam didn't say.
+    func checkUpdates() {
+        guard storeState.isSignedIn, !checkingUpdates, let games = lastLibrary?.games.values else { return }
+        let installed = installedBuilds(Array(games))
+        checkingUpdates = true
+        updateAttempt = Date()
+        let run = storeRun
+        Task { [weak self] in
+            let found = await StoreBridge.checkUpdates(installed: installed)
+            guard let self else { return }
+            self.checkingUpdates = false
+            guard self.storeRun == run else { return }
+            guard let found else {
+                self.log?("MetalDeck: Steam gave no answer about the games' updates")
+                return
+            }
+            self.checkedUpdates = true
+            self.outdated = Dictionary(found.map { ($0.appId, $0.current) }, uniquingKeysWith: { $1 })
+            self.log?("MetalDeck: update check: \(installed.count) installed, \(found.count) out of date")
+            self.queueFoundUpdates()
+        }
+    }
+
+    // While MetalDeck is open, and nothing is being played.
+    private func watchUpdates() {
+        updateWatch?.cancel()
+        let run = storeRun
+        updateWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: Self.updateCheckSeconds * 1_000_000_000)
+                guard let self, self.storeRun == run else { return }
+                if self.playing == nil && self.launching == nil { self.checkUpdates() }
+            }
+        }
+    }
+
+    // What a check found goes in the queue by itself when the setting is on, and nothing plays.
+    private func queueFoundUpdates() {
+        guard autoUpdate, playing == nil, launching == nil, let games = lastLibrary?.games else { return }
+        let due = autoUpdates(games: games, current: outdated, skipped: updatesNotRetried, waiting: updateQueue,
+                              running: updatesRunning)
+        guard !due.isEmpty else { return }
+        updateQueue += due
+        log?("MetalDeck: \(due.count) update(s) queued")
+        startNextUpdate()
+    }
+
+    // The Update button, and Resume on an update stopped part way: it takes its turn behind a running one. A game being
+    // played waits for it to end.
+    func update(_ game: Game) {
+        guard storeState.isSignedIn, game.canRunHere, downloads[game.id] == nil, !updateQueue.contains(game.id),
+              !uninstalling.contains(game.id), hasUpdate(game) || game.updating else { return }
+        updatesNotRetried.remove(game.id)
+        notice = nil
+        updateQueue.append(game.id)
+        startNextUpdate()
+    }
+
+    private func dequeueUpdate(_ appid: UInt32) -> Bool {
+        guard updateQueue.contains(appid) else { return false }
+        updateQueue.removeAll { $0 == appid }
+        updatesNotRetried.insert(appid)
+        return true
+    }
+
+    private func startNextUpdate() {
+        let busy = Set([playing, launching].compactMap { $0 })
+        guard let next = nextUpdate(queue: updateQueue, running: updatesRunning, busy: busy) else { return }
+        updateQueue.removeAll { $0 == next }
+        guard let game = lastLibrary?.games[next], game.canRunHere, storeState.isSignedIn, downloads[next] == nil,
+              !uninstalling.contains(next) else {
+            startNextUpdate()
+            return
+        }
+        updateRuns.insert(next)
+        download(next, name: game.name, total: game.details.disk, listedWhenDone: true, update: true)
     }
 
     func keptLaunch(for game: Game) -> LaunchEntry? {
@@ -484,6 +625,9 @@ final class SteamService: ObservableObject {
     // The library as the home read it: a Linux game on disk brings the runtime, as with the Steam client.
     func libraryRead(_ library: Library) {
         installSteamRuntime(for: Array(library.games.values))
+        lastLibrary = library
+        // Until a check is answered, each read of the library tries again, no more than every two minutes.
+        if !checkedUpdates, updateAttempt.map({ Date().timeIntervalSince($0) > 120 }) ?? true { checkUpdates() }
     }
 
     // Once each time MetalDeck opens: a failed or cancelled runtime download is not started again behind the player.
@@ -495,7 +639,7 @@ final class SteamService: ObservableObject {
         download(steamRuntimeAppID, name: steamRuntimeName, total: 0, listedWhenDone: false)
     }
 
-    private func download(_ appid: UInt32, name: String, total: Int64, listedWhenDone: Bool) {
+    private func download(_ appid: UInt32, name: String, total: Int64, listedWhenDone: Bool, update: Bool = false) {
         let free = freeSpace()
         downloads[appid] = StoreDownload(done: 0, total: total, phase: "preparing")
         downloadOrder.removeAll { $0 == appid }
@@ -505,7 +649,7 @@ final class SteamService: ObservableObject {
         ScreenAwake.keep(.downloads, true)
         notice = nil
         let freeText = free.map { formatSize(bytes: $0) } ?? "unknown"
-        log?("MetalDeck: native install started for \(name) (\(appid)), \(freeText) free")
+        log?("MetalDeck: native \(update ? "update" : "install") started for \(name) (\(appid)), \(freeText) free")
         let steamRoot = steamRootPath
         let journal = journalDirURL.path
         let guestLib = "/home/deck/.local/share/Steam"
@@ -523,10 +667,14 @@ final class SteamService: ObservableObject {
                 freeBytes: free, onProgress: reportProgress
             )
             guard let self else { return }
+            let verb = update ? "update" : "install"
             switch outcome {
-            case .ok: self.log?("MetalDeck: installed \(name)")
-            case .cancelled: self.log?("MetalDeck: cancelled install of \(name)")
-            case .failed(let err): self.log?("MetalDeck: install failed for \(name): \(err)")
+            case .ok: self.log?("MetalDeck: \(update ? "updated" : "installed") \(name)")
+            case .cancelled: self.log?("MetalDeck: cancelled \(verb) of \(name)")
+            case .failed(let err): self.log?("MetalDeck: \(verb) failed for \(name): \(err)")
+            }
+            if update {
+                if case .ok = outcome { self.updatesNotRetried.remove(appid) } else { self.updatesNotRetried.insert(appid) }
             }
             // The download stays listed until the library shows what it left on disk.
             self.libraryChanged { [weak self] in
@@ -544,12 +692,13 @@ final class SteamService: ObservableObject {
                 case .ok:
                     if listedWhenDone { self.completed.insert(appid, at: 0) }
                     if appid == steamRuntimeAppID { self.restartStaleSession() }
-                    if self.notice?.kind != .problem { self.notice = .done("\(name) is installed") }
+                    if self.notice?.kind != .problem { self.notice = .done("\(name) is \(update ? "updated" : "installed")") }
                 case .cancelled:
                     break
                 case .failed(let err):
-                    self.notice = .problem(installErrorText(err, name: name))
+                    self.notice = .problem(installErrorText(err, name: name, updating: update))
                 }
+                self.startNextUpdate()
             }
         }
     }
@@ -559,7 +708,9 @@ final class SteamService: ObservableObject {
     }
 
     func cancelInstall(_ appid: UInt32) {
+        if dequeueUpdate(appid) { return }
         guard downloads[appid] != nil else { return }
+        if updateRuns.contains(appid) { updatesNotRetried.insert(appid) }
         StoreBridge.cancelInstall(appId: appid)
         log?("MetalDeck: cancelling install \(appid)")
     }
@@ -568,6 +719,11 @@ final class SteamService: ObservableObject {
     func cancelDownload(_ game: Game) {
         let appid = game.id
         guard appid != steamRuntimeAppID, !cancelling.contains(appid), !uninstalling.contains(appid) else { return }
+        // An update only stops: the game stays installed at the build it has, and the update waits to be resumed.
+        if game.updating || updateInProgress(appid) {
+            cancelInstall(appid)
+            return
+        }
         cancelling.insert(appid)
         if downloads[appid] != nil {
             cancelInstall(appid)
@@ -585,6 +741,8 @@ final class SteamService: ObservableObject {
             cancelling.remove(appid)
             return
         }
+        updateQueue.removeAll { $0 == appid }
+        updateRuns.remove(appid)
         uninstalling.insert(appid)
         let steamRoot = steamRootPath
         let guestLib = "/home/deck/.local/share/Steam"

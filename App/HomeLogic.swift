@@ -45,15 +45,18 @@ func formatSize(bytes: Int64) -> String {
 
 // A partial install with no download running is paused. MetalDeck's manifest keeps the count it started with (none
 // downloaded), so only a count past zero says how far it got.
-func installStatus(_ game: Game, download: StoreDownload?) -> String {
+// `update` says the running download is an update, and `outdated` that an installed game has one to install.
+func installStatus(_ game: Game, download: StoreDownload?, update: Bool = false, outdated: Bool = false) -> String {
     if let download {
-        return download.total > 0 ? "Downloading \(Int(min(download.done, download.total) * 100 / download.total))%"
-            : "Preparing download"
+        return download.total > 0
+            ? "\(update ? "Updating" : "Downloading") \(Int(min(download.done, download.total) * 100 / download.total))%"
+            : "Preparing \(update ? "update" : "download")"
     }
     switch game.install {
-    case .installed: return game.canRunHere ? "Installed" : "Needs Windows support"
+    case .installed: return game.canRunHere ? (outdated ? "Update available" : "Installed") : "Needs Windows support"
     case .downloading(let done, let total):
-        return done > 0 && total > 0 ? "Paused at \(Int(min(done, total) * 100 / total))%" : "Paused"
+        let paused = game.updating ? "Update paused" : "Paused"
+        return done > 0 && total > 0 ? "\(paused) at \(Int(min(done, total) * 100 / total))%" : paused
     case .notInstalled: return game.canRunHere ? "Not installed" : "Needs Windows support"
     }
 }
@@ -681,13 +684,13 @@ func uninstallPrompt(_ game: Game, uninstall: @escaping () -> Void) -> Prompt {
 }
 
 // The installer's refusal for lack of space comes as "not_enough_space:<bytes to write>:<bytes free>".
-func installErrorText(_ error: String, name: String) -> String {
+func installErrorText(_ error: String, name: String, updating: Bool = false) -> String {
     let parts = error.split(separator: ":")
     if parts.count == 3, parts[0] == "not_enough_space", let needed = Int64(parts[1]), let free = Int64(parts[2]) {
         let (needs, has) = (formatSize(bytes: needed), formatSize(bytes: free))
         return "Not enough space for \(name): it needs \(needs) and \(has) is free."
     }
-    return "Could not install \(name): \(error)"
+    return "Could not \(updating ? "update" : "install") \(name): \(error)"
 }
 
 // The library with the runtime in it, so its download lists like a game's. It is not a game the home shows.

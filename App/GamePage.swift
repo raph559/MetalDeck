@@ -271,10 +271,11 @@ struct GamePage: View {
 
     private var stateLine: String {
         guard game.canRunHere else { return "Windows only" }
-        if service.downloads[game.id] != nil { return "Linux · downloading" }
+        if service.downloads[game.id] != nil { return service.updateRuns.contains(game.id) ? "Linux · updating" : "Linux · downloading" }
+        if service.updateQueue.contains(game.id) { return "Linux · update queued" }
         switch game.install {
-        case .installed: return "Linux · runs on MetalDeck"
-        case .downloading: return "Linux · partial download"
+        case .installed: return service.hasUpdate(game) ? "Linux · update available" : "Linux · runs on MetalDeck"
+        case .downloading: return game.updating ? "Linux · update paused" : "Linux · partial download"
         case .notInstalled: return "Linux · not installed"
         }
     }
@@ -399,8 +400,11 @@ func pagePlay(_ game: Game, service: SteamService) -> HomePlay {
         let title = download.total > 0 ? "\(Int(min(download.done, download.total) * 100 / download.total))%" : "Preparing"
         return HomePlay(title: title, symbol: "arrow.down", enabled: false, busy: true)
     }
+    if service.updateQueue.contains(game.id) { return HomePlay(title: "Queued", symbol: "clock", enabled: false) }
     switch game.install {
-    case .installed: return HomePlay(title: "Play", symbol: "play.fill", enabled: service.canPlay)
+    case .installed:
+        if service.hasUpdate(game) { return HomePlay(title: "Update", symbol: "arrow.triangle.2.circlepath", enabled: service.canInstall) }
+        return HomePlay(title: "Play", symbol: "play.fill", enabled: service.canPlay)
     case .downloading: return HomePlay(title: "Resume", symbol: "arrow.down.to.line", enabled: service.canInstall)
     case .notInstalled:
         if needsSignIn(game, service: service) {
@@ -724,7 +728,7 @@ enum PageSecondary: Equatable {
 
 @MainActor
 func pageSecondary(_ game: Game, service: SteamService) -> PageSecondary? {
-    if service.downloads[game.id] != nil { return .pause }
+    if service.downloads[game.id] != nil || service.updateQueue.contains(game.id) { return .pause }
     if game.isInstalled && !service.uninstalling.contains(game.id) && service.playing != game.id
         && service.launching != game.id {
         return .uninstall

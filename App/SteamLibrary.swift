@@ -91,6 +91,12 @@ struct Game: Identifiable, Equatable {
     var details = GameDetails()
     // Every entry Play offers, the plain one first; Play asks which one when there are several.
     var launches: [LaunchEntry] = []
+    // The build the manifest records, 0 when it records none; what an update is checked against.
+    var installedBuild: UInt64 = 0
+    // An installed game whose update runs or stopped part way: its files are on disk, but it can't start.
+    var updating = false
+    // The size the manifest records while it updates, since `install` then counts what was downloaded.
+    var installedBytes: Int64 = 0
 
     var canRunHere: Bool { launch != nil }
 
@@ -175,16 +181,18 @@ enum SteamLibrary {
             let owners = inPackages[appid] ?? []
             let lastPlayed = played[appid]?.lastPlayed
             let launches = launchEntries(info.at("config", "launch"))
+            let read = install(appid: appid, folders: folders, guestRoot: guestRoot)
             guard !owners.subtracting([0]).isEmpty || (owners.contains(0) && lastPlayed != nil) else { continue }
             games[appid] = Game(id: appid,
                                 name: common["name"]?.string ?? "App \(appid)",
                                 art: art(appid: appid, common: common, cache: cache),
                                 lastPlayed: lastPlayed,
                                 playtimeMinutes: played[appid]?.playtime ?? 0,
-                                install: install(appid: appid, folders: folders, guestRoot: guestRoot),
+                                install: read.state,
                                 launch: launches.first,
                                 details: details(info),
-                                launches: launches)
+                                launches: launches,
+                                installedBuild: read.build, updating: read.updating, installedBytes: read.bytes)
         }
         return Library(games: games)
     }
@@ -194,8 +202,11 @@ enum SteamLibrary {
         let folders = libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot)
         var games = library.games
         for (appid, game) in games {
-            let state = install(appid: appid, folders: folders, guestRoot: guestRoot)
-            if state != game.install { games[appid]?.install = state }
+            let read = install(appid: appid, folders: folders, guestRoot: guestRoot)
+            if read.state != game.install { games[appid]?.install = read.state }
+            if read.build != game.installedBuild { games[appid]?.installedBuild = read.build }
+            if read.updating != game.updating { games[appid]?.updating = read.updating }
+            if read.bytes != game.installedBytes { games[appid]?.installedBytes = read.bytes }
         }
         return Library(games: games)
     }
@@ -252,10 +263,11 @@ enum SteamLibrary {
                               hero: cached(["library_hero.jpg"]),
                               heroBlur: nil,
                               logo: cached(["logo.png"]))
+            let read = install(appid: entry.appId, folders: folders, guestRoot: guestRoot)
             games[entry.appId] = Game(id: entry.appId, name: entry.name, art: art, lastPlayed: nil,
-                                      playtimeMinutes: 0,
-                                      install: install(appid: entry.appId, folders: folders, guestRoot: guestRoot),
-                                      launch: launch, details: details, launches: launches)
+                                      playtimeMinutes: 0, install: read.state, launch: launch, details: details,
+                                      launches: launches, installedBuild: read.build, updating: read.updating,
+                                      installedBytes: read.bytes)
         }
         return Library(games: games)
     }
@@ -378,21 +390,38 @@ enum SteamLibrary {
     }
 
     static func installState(appid: UInt32, steamRoot: URL, guestRoot: URL) -> InstallState {
-        install(appid: appid, folders: libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot), guestRoot: guestRoot)
+        install(appid: appid, folders: libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot), guestRoot: guestRoot).state
     }
 
-    private static func install(appid: UInt32, folders: [String], guestRoot: URL) -> InstallState {
+    // What a game's manifest says. An installed game whose update is running or stopped reads as a download, with the
+    // build and size it has until the update ends, so nothing treats it as one that can start.
+    private struct InstallRead {
+        var state = InstallState.notInstalled
+        var build: UInt64 = 0
+        var updating = false
+        var bytes: Int64 = 0
+    }
+
+    private static func install(appid: UInt32, folders: [String], guestRoot: URL) -> InstallRead {
         for folder in folders {
             let manifest = guestRoot.appendingPathComponent("\(folder)/steamapps/appmanifest_\(appid).acf")
             guard let data = try? Data(contentsOf: manifest), let state = (try? VDF.text(data))?["AppState"] else { continue }
-            let flags = state["StateFlags"]?.int ?? 0
-            if flags & 4 != 0, let dir = state["installdir"]?.string {
-                return .installed(guestDir: "\(folder)/steamapps/common/\(dir)", sizeOnDisk: state["SizeOnDisk"]?.int ?? 0)
+            let kind = manifestKind(flags: state["StateFlags"]?.int ?? 0)
+            let size = state["SizeOnDisk"]?.int ?? 0
+            let build = UInt64(max(state["buildid"]?.int ?? 0, 0))
+            if kind == .installed, let dir = state["installdir"]?.string {
+                return InstallRead(state: .installed(guestDir: "\(folder)/steamapps/common/\(dir)", sizeOnDisk: size),
+                                   build: build, bytes: size)
             }
             // A fresh install's manifest has no byte counts until the client has the depot manifests.
-            return .downloading(done: state["BytesDownloaded"]?.int ?? 0, total: state["BytesToDownload"]?.int ?? 0)
+            let downloading = InstallState.downloading(done: state["BytesDownloaded"]?.int ?? 0,
+                                                       total: state["BytesToDownload"]?.int ?? 0)
+            if kind == .updating {
+                return InstallRead(state: downloading, build: build, updating: true, bytes: size)
+            }
+            return InstallRead(state: downloading)
         }
-        return .notInstalled
+        return InstallRead()
     }
 
     // The Linux entries Steam's Play offers for the public branch, default ones first, in Steam's order. Servers,

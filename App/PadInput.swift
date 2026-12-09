@@ -554,9 +554,15 @@ final class InputRouter: HomeActions {
     }
 
     func primary(_ game: Game) {
-        guard game.canRunHere, service.downloads[game.id] == nil else { return }
+        guard game.canRunHere, service.downloads[game.id] == nil, !service.updateInProgress(game.id) else { return }
         switch game.install {
         case .installed:
+            if service.hasUpdate(game) {
+                guard service.canInstall else { return }
+                Feedback.play(.confirm)
+                service.update(game)
+                return
+            }
             guard service.canPlay else { return }
             let asks = game.launches.count > 1 && service.keptLaunch(for: game) == nil
             Feedback.play(asks ? .select : .launch)

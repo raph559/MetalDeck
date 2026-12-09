@@ -211,6 +211,8 @@ struct LibraryRing: View {
 struct LibraryCell: View {
     let game: Game
     let download: StoreDownload?
+    // An update waits for the game: a mark on its cover.
+    var update = false
     let selected: Bool
     // What the picked cover's button says; nil on the others and on a game that doesn't run here.
     let play: HomePlay?
@@ -218,6 +220,7 @@ struct LibraryCell: View {
     // The mockup's cover is full size; a keyboard on screen makes room by shrinking the grid.
     let fit: CGFloat
     let act: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         let m = layout
@@ -226,6 +229,15 @@ struct LibraryCell: View {
             LibraryCover(corner: m(LibraryLayout.coverCorner) * fit, selected: selected, layout: m) {
                 ArtView(url: game.art.cover, game: game, side: size.height)
                     .frame(width: size.width, height: size.height)
+                    .overlay(alignment: .topTrailing) {
+                        if update && game.canRunHere {
+                            UpdateBadge(side: m(49))
+                                .scaleEffect(fit, anchor: .topTrailing)
+                                .padding(m(16) * fit)
+                                .transition(.updateBadge(calm: calm, anchor: .topTrailing))
+                        }
+                    }
+                    .animation(.spring(response: 0.4, dampingFraction: 0.85), value: update)
                     .overlay(alignment: .bottomLeading) {
                         if !game.canRunHere {
                             WindowsBadge(layout: m)

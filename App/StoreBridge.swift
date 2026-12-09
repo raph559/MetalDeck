@@ -229,6 +229,14 @@ enum StoreBridge {
         }.value
     }
 
+    // The installed games Steam has another public build of, in one request; nil when Steam gave no answer.
+    static func checkUpdates(installed: [(UInt32, UInt64)]) async -> [StoreUpdate]? {
+        guard let request = updateRequestJSON(installed) else { return [] }
+        return await Task.detached(priority: .utility) {
+            parseUpdates(takeJSON(md_stores_check_updates(request)))
+        }.value
+    }
+
     static func installApp(appId: UInt32, targetOs: String = "linux", language: String = "english",
                            steamRoot: String, libraryHost: String, libraryGuest: String, journalDir: String,
                            freeBytes: Int64?,
