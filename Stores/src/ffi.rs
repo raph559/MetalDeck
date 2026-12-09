@@ -382,6 +382,24 @@ pub extern "C" fn md_stores_set_download_limit(bytes_per_second: u64) {
     crate::rate_limit::DOWNLOAD_LIMIT.set(bytes_per_second);
 }
 
+/// What the downloads moved since MetalDeck opened, all of them for app 0 or one game's: the bytes read from Steam's
+/// servers and the bytes written to games' files. Either pointer may be null.
+#[no_mangle]
+pub extern "C" fn md_stores_traffic(app_id: u32, network: *mut u64, disk: *mut u64) {
+    let traffic = if app_id == 0 {
+        Some(&crate::traffic::DOWNLOADS)
+    } else {
+        crate::traffic::find(app_id)
+    };
+    let (read, wrote) = traffic.map_or((0, 0), |traffic| (traffic.network(), traffic.disk()));
+    if !network.is_null() {
+        unsafe { network.write(read) };
+    }
+    if !disk.is_null() {
+        unsafe { disk.write(wrote) };
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn md_stores_uninstall_app(
     app_id: u32,

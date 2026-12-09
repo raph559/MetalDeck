@@ -9,11 +9,12 @@ use crate::fetch_tuning::{
     WINDOW_PLATEAU_REARM_MS, WINDOW_PROBE_INTERVAL_MS, WINDOW_SHRINK_FACTOR,
     WINDOW_SLOW_START_FACTOR, WINDOW_STEP_UP,
 };
-use crate::rate_limit::{RateLimiter, DOWNLOAD_LIMIT};
+use crate::rate_limit::{pace, RateLimiter, DOWNLOAD_LIMIT};
+use crate::traffic::{Traffic, DOWNLOADS};
 use futures_util::future::{select, Either};
 use futures_util::stream::FuturesUnordered;
 use futures_util::StreamExt;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -56,8 +57,10 @@ pub struct FetchOptions {
     pub process_workers: usize,
     pub label: String,
     pub stream: bool,
-    /// The speed limit requests wait on before they start.
+    /// The speed limit the bodies are read at.
     pub limit: &'static RateLimiter,
+    /// Where the bytes read and the bytes the sink wrote are counted.
+    pub traffic: &'static Traffic,
 }
 
 impl Default for FetchOptions {
@@ -72,6 +75,7 @@ impl Default for FetchOptions {
             label: String::new(),
             stream: false,
             limit: &DOWNLOAD_LIMIT,
+            traffic: &DOWNLOADS,
         }
     }
 }
@@ -93,12 +97,6 @@ pub trait FetchSink: Send + Sync {
     fn on_finish(&self, item: &FetchItem, total_len: u64) -> Result<u64, SinkError> {
         let _ = (item, total_len);
         Err(SinkError::Fatal("streaming not supported by this sink".to_string()))
-    }
-
-    /// The bytes the speed limit counts for an item the sink credited `credited` bytes for: by default those.
-    fn paid(&self, item: &FetchItem, credited: u64) -> u64 {
-        let _ = item;
-        credited
     }
 }
 
@@ -259,11 +257,7 @@ mode={}",
                             in_flight.fetch_sub(raw_len, Ordering::Relaxed);
                             let verdict = match res {
                                 Ok(credited) => {
-                                    opts.limit.settle(
-                                        reserve_bytes(item),
-                                        sink.paid(item, credited),
-                                        Instant::now(),
-                                    );
+                                    opts.traffic.wrote(credited);
                                     let total = bytes_credited
                                         .fetch_add(credited, Ordering::Relaxed)
                                         + credited;
@@ -306,6 +300,7 @@ mode={}",
                             let item = &items[idx];
                             match sink.on_chunk(item, offset, &data) {
                                 Ok(()) => {
+                                    opts.traffic.wrote(len);
                                     let total =
                                         bytes_credited.fetch_add(len, Ordering::Relaxed) + len;
                                     progress(total, items_ok.load(Ordering::Relaxed));
@@ -344,11 +339,7 @@ mode={}",
                             } else {
                                 match sink.on_finish(item, total_len) {
                                     Ok(extra) => {
-                                        opts.limit.settle(
-                                            reserve_bytes(item),
-                                            sink.paid(item, total_len + extra),
-                                            Instant::now(),
-                                        );
+                                        opts.traffic.wrote(extra);
                                         let total = bytes_credited
                                             .fetch_add(extra, Ordering::Relaxed)
                                             + extra;
@@ -664,45 +655,55 @@ async fn send_checked(
     Ok(response)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn fetch_once(
     http: &Http,
     url: &str,
     range: Option<(u64, u64)>,
     timeout: Duration,
+    limit: &RateLimiter,
+    traffic: &Traffic,
     host_rx: &AtomicU64,
     started: Instant,
     ttfb: &mut Option<Duration>,
+    waited: &mut Duration,
 ) -> Result<Vec<u8>, AsyncFetchError> {
-    let whole = async {
-        let mut response = send_checked(http, url, range, None).await?;
-        *ttfb = Some(started.elapsed());
-        let content_length = response.content_length();
-        let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(64 << 20) as usize);
-        loop {
-            match response.chunk().await {
-                Ok(Some(piece)) => {
-                    host_rx.fetch_add(piece.len() as u64, Ordering::Relaxed);
-                    body.extend_from_slice(&piece);
-                }
-                Ok(None) => break,
-                Err(err) => {
-                    return Err(AsyncFetchError {
-                        message: format!("http body: {err}"),
-                        kind: classify_reqwest_error(&err),
-                    });
-                }
-            }
-        }
-        validate_body_len(body.len() as u64, content_length, range)?;
-        Ok(body)
+    let timed_out = || AsyncFetchError {
+        message: "http get: request timed out".to_string(),
+        kind: FetchFailKind::Timeout,
     };
-    match tokio::time::timeout(timeout, whole).await {
-        Ok(res) => res,
-        Err(_) => Err(AsyncFetchError {
-            message: "http get: request timed out".to_string(),
-            kind: FetchFailKind::Timeout,
-        }),
+    // The whole request gets `timeout`, but not the time it waits on the speed limit.
+    let mut deadline = tokio::time::Instant::now() + timeout;
+    let mut response = tokio::time::timeout_at(deadline, send_checked(http, url, range, None))
+        .await
+        .map_err(|_| timed_out())??;
+    *ttfb = Some(started.elapsed());
+    let content_length = response.content_length();
+    let mut body = Vec::with_capacity(content_length.unwrap_or(0).min(64 << 20) as usize);
+    loop {
+        let piece = match tokio::time::timeout_at(deadline, response.chunk()).await {
+            Ok(Ok(Some(piece))) => piece,
+            Ok(Ok(None)) => break,
+            Ok(Err(err)) => {
+                return Err(AsyncFetchError {
+                    message: format!("http body: {err}"),
+                    kind: classify_reqwest_error(&err),
+                });
+            }
+            Err(_) => return Err(timed_out()),
+        };
+        let held = pace(limit, piece.len() as u64, None, |read| {
+            host_rx.fetch_add(read, Ordering::Relaxed);
+            traffic.read(read);
+        })
+        .await
+        .unwrap_or_default();
+        deadline += held;
+        *waited += held;
+        body.extend_from_slice(&piece);
     }
+    validate_body_len(body.len() as u64, content_length, range)?;
+    Ok(body)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -718,9 +719,12 @@ async fn fetch_stream(
     budget: u64,
     cancel: &AtomicBool,
     abandon: Option<&AtomicU32>,
+    limit: &RateLimiter,
+    traffic: &Traffic,
     host_rx: &AtomicU64,
     started: Instant,
     ttfb: &mut Option<Duration>,
+    waited: &mut Duration,
 ) -> Result<u64, AsyncFetchError> {
     let idle = timeout.min(STREAM_IDLE_CAP);
     let mut response =
@@ -771,7 +775,17 @@ async fn fetch_stream(
         if piece.is_empty() {
             continue;
         }
-        host_rx.fetch_add(piece.len() as u64, Ordering::Relaxed);
+        let read = |read: u64| {
+            host_rx.fetch_add(read, Ordering::Relaxed);
+            traffic.read(read);
+        };
+        let Some(held) = pace(limit, piece.len() as u64, Some(cancel), read).await else {
+            return Err(AsyncFetchError {
+                message: "cancelled".to_string(),
+                kind: FetchFailKind::Other,
+            });
+        };
+        *waited += held;
         let data = piece.to_vec();
         let len = data.len() as u64;
         in_flight.fetch_add(len, Ordering::Relaxed);
@@ -923,6 +937,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
     let mut running: Vec<usize> = vec![0; hosts.len()];
     let mut stall_count: Vec<u32> = vec![0; hosts.len()];
     let mut aborts: HashMap<u64, (usize, Arc<Notify>)> = HashMap::new();
+    let mut shed: HashSet<u64> = HashSet::new();
     let mut next_req_id: u64 = 0;
     let mut last_stall_check = Instant::now();
     let mut inflight: FuturesUnordered<_> = FuturesUnordered::new();
@@ -1013,8 +1028,23 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             }
         }
 
-        let mut limited: Option<Duration> = None;
-        while inflight.len() < window.current {
+        // Under a speed limit, as many requests run as it gives a healthy pace. When it is lowered with more running,
+        // the newest stop and wait their turn again, without it costing them an attempt.
+        let cap = opts.limit.requests().map_or(window.current, |most| most.min(window.current));
+        let running_now = inflight.len().saturating_sub(shed.len());
+        if running_now > cap {
+            let mut newest: Vec<u64> = aborts.keys().filter(|id| !shed.contains(*id)).copied().collect();
+            newest.sort_unstable_by(|a, b| b.cmp(a));
+            let excess: Vec<u64> = newest.into_iter().take(running_now - cap).collect();
+            for id in &excess {
+                if let Some((_, notify)) = aborts.get(id) {
+                    notify.notify_one();
+                }
+                shed.insert(*id);
+            }
+            log(&format!("limit-shed label={label} requeued={} cap={cap}", excess.len()));
+        }
+        while inflight.len() < cap {
             if cancel.load(Ordering::Relaxed)
                 || error_slot.lock().expect("err slot poisoned").is_some()
             {
@@ -1032,12 +1062,6 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                 break;
             };
             let item = &items[idx];
-
-            let wait = opts.limit.wait(now);
-            if !wait.is_zero() {
-                limited = Some(wait);
-                break;
-            }
 
             let reserve = if stream { 0 } else { reserve_bytes(item) };
             if !budget_admits(in_flight.load(Ordering::Relaxed), reserve, budget) {
@@ -1069,7 +1093,6 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             } else {
                 next_item += 1;
             }
-            opts.limit.take(reserve_bytes(item), now);
             in_flight.fetch_add(reserve, Ordering::Relaxed);
             let http = &http;
             let tx = &txs[if stream { idx % txs.len() } else { 0 }];
@@ -1084,8 +1107,10 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             next_req_id += 1;
             let abort = Arc::new(Notify::new());
             aborts.insert(req_id, (server_idx, Arc::clone(&abort)));
+            let (limit, traffic) = (opts.limit, opts.traffic);
             inflight.push(async move {
                 let mut ttfb: Option<Duration> = None;
+                let mut waited = Duration::ZERO;
                 let (res, stalled) = {
                     let fetch = async {
                         if stream {
@@ -1101,16 +1126,30 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                                 budget,
                                 cancel,
                                 abandon_flag,
+                                limit,
+                                traffic,
                                 rx_counter,
                                 started,
                                 &mut ttfb,
+                                &mut waited,
                             )
                             .await
                             .map(Fetched::Streamed)
                         } else {
-                            fetch_once(http, &url, range, timeout, rx_counter, started, &mut ttfb)
-                                .await
-                                .map(Fetched::Body)
+                            fetch_once(
+                                http,
+                                &url,
+                                range,
+                                timeout,
+                                limit,
+                                traffic,
+                                rx_counter,
+                                started,
+                                &mut ttfb,
+                                &mut waited,
+                            )
+                            .await
+                            .map(Fetched::Body)
                         }
                     };
                     match select(pin!(fetch), pin!(abort.notified())).await {
@@ -1130,7 +1169,8 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                     attempts: attempts + 1,
                     reserve,
                     server_idx,
-                    elapsed: started.elapsed(),
+                    // A server's speed is measured without the time its answer waited on the limit.
+                    elapsed: started.elapsed().saturating_sub(waited),
                     ttfb,
                     req_id,
                     stalled,
@@ -1139,19 +1179,15 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             });
         }
 
-        // Held by the speed limit, the driver comes back when the next request may start, and at least each poll, so
-        // a new limit or a stop is seen.
-        let poll = Duration::from_millis(DRIVER_POLL_MS);
         if inflight.is_empty() {
             if next_item >= items.len() && retry.is_empty() && outstanding == 0 {
                 break;
             }
-            let idle = limited.map_or(Duration::from_millis(5), |wait| wait.clamp(Duration::from_millis(5), poll));
-            tokio::time::sleep(idle).await;
+            tokio::time::sleep(Duration::from_millis(5)).await;
             continue;
         }
 
-        let done = match tokio::time::timeout(limited.map_or(poll, |wait| wait.min(poll)), inflight.next())
+        let done = match tokio::time::timeout(Duration::from_millis(DRIVER_POLL_MS), inflight.next())
             .await
         {
             Ok(Some(done)) => done,
@@ -1161,6 +1197,16 @@ async fn run_driver(ctx: DriverCtx<'_>) {
         let now = Instant::now();
         aborts.remove(&done.req_id);
         running[done.server_idx] = running[done.server_idx].saturating_sub(1);
+        // One that finished before the stop reached it keeps what it fetched.
+        if shed.remove(&done.req_id) && done.stalled {
+            in_flight.fetch_sub(done.reserve, Ordering::Relaxed);
+            retry.push_front(PendingItem {
+                idx: done.idx,
+                attempts: done.attempts.saturating_sub(1),
+                not_before: now,
+            });
+            continue;
+        }
         if done.stalled {
             in_flight.fetch_sub(done.reserve, Ordering::Relaxed);
             retry.push_front(PendingItem {
@@ -2238,6 +2284,14 @@ mod tests {
                         r
                     } else if flaky.contains(&path) && count == 1 {
                         b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_vec()
+                    } else if let (Some(full), true) = (bodies.get(&path), path == "/cut" && count == 1) {
+                        let mut r = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            full.len()
+                        )
+                        .into_bytes();
+                        r.extend_from_slice(&full[..full.len() / 2]);
+                        r
                     } else if let Some(full) = bodies.get(&path) {
                         match range {
                             Some((a, b)) if (b as usize) < full.len() && a <= b => {
@@ -2303,41 +2357,8 @@ mod tests {
             label: label.to_string(),
             stream: false,
             limit: &DOWNLOAD_LIMIT,
+            traffic: &DOWNLOADS,
         }
-    }
-
-    /// 24 requests of 100 kB from a local host, held by their own limit.
-    fn limited_fetch(limit: &'static RateLimiter, cancel: &AtomicBool) -> (FetchOutcome, Duration) {
-        let mut bodies = HashMap::new();
-        bodies.insert("/chunk".to_string(), vec![5u8; 100_000]);
-        let stub = start_stub(bodies, &[]);
-        let url = format!("{}/chunk", stub.base);
-        let items = (0..24u64)
-            .map(|id| FetchItem {
-                id,
-                urls: vec![url.clone()],
-                reserve: 100_000,
-                range: None,
-            })
-            .collect();
-        let sink = CollectSink {
-            got: Mutex::new(HashMap::new()),
-            retry_once_id: None,
-            retried: AtomicUsize::new(0),
-        };
-        let mut options = opts("limit");
-        options.limit = limit;
-        let started = Instant::now();
-        let outcome = run_fetch(
-            items,
-            &["127.0.0.1".to_string()],
-            &options,
-            &sink,
-            cancel,
-            &|_: u64, _: u64| {},
-            &|_: &str| {},
-        );
-        (outcome, started.elapsed())
     }
 
     fn own_limit(bytes_per_second: u64) -> &'static RateLimiter {
@@ -2346,137 +2367,305 @@ mod tests {
         limit
     }
 
-    #[test]
-    fn a_download_limit_holds_the_average_rate() {
-        let (outcome, free) = limited_fetch(own_limit(0), &AtomicBool::new(false));
-        assert!(outcome.ok(), "{outcome:?}");
-        assert!(free < Duration::from_secs(1), "took {free:?} without a limit");
-
-        let (outcome, elapsed) = limited_fetch(own_limit(2_000_000), &AtomicBool::new(false));
-        assert!(outcome.ok(), "{outcome:?}");
-        assert_eq!(outcome.items_ok, 24);
-        // The sink counts each 100 kB body twice, as a compressed chunk counts more once written: the download
-        // reports 4.8 MB. Half a second at the limit starts at once, and the last request is paid for after it ran;
-        // the other 3.6 MB wait their turn at 2 MB/s.
-        assert_eq!(outcome.bytes_credited, 4_800_000);
-        assert!(elapsed >= Duration::from_millis(1_750), "took {elapsed:?}");
-        assert!(elapsed < Duration::from_secs(6), "took {elapsed:?}");
+    fn own_traffic() -> &'static Traffic {
+        Box::leak(Box::new(Traffic::new(None)))
     }
 
-    /// Writes each body to three places, as a chunk several files share: it credits three copies and pays for one.
-    struct SharedChunkSink;
+    /// Writes each body once and keeps nothing.
+    struct CountSink;
 
-    impl FetchSink for SharedChunkSink {
+    impl FetchSink for CountSink {
         fn process(&self, _item: &FetchItem, body: Vec<u8>) -> Result<u64, SinkError> {
-            Ok(3 * body.len() as u64)
-        }
-
-        fn paid(&self, _item: &FetchItem, credited: u64) -> u64 {
-            credited / 3
+            Ok(body.len() as u64)
         }
     }
 
-    #[test]
-    fn a_chunk_written_to_several_places_is_paid_for_once() {
-        let mut bodies = HashMap::new();
-        bodies.insert("/chunk".to_string(), vec![5u8; 100_000]);
-        let stub = start_stub(bodies, &[]);
-        let url = format!("{}/chunk", stub.base);
-        let items = (0..12u64)
-            .map(|id| FetchItem {
-                id,
-                urls: vec![url.clone()],
-                reserve: 100_000,
-                range: None,
-            })
-            .collect();
-        let mut options = opts("paid once");
-        options.limit = own_limit(1_000_000);
-        let started = Instant::now();
-        let outcome = run_fetch(
-            items,
-            &["127.0.0.1".to_string()],
-            &options,
-            &SharedChunkSink,
-            &AtomicBool::new(false),
-            &|_: u64, _: u64| {},
-            &|_: &str| {},
-        );
-        let elapsed = started.elapsed();
-        assert!(outcome.ok(), "{outcome:?}");
-        assert_eq!(outcome.bytes_credited, 3_600_000);
-        // 1.2 MB paid at 1 MB/s, half a second of it at once: about 0.6 s. Paying for the three copies would take 2.8 s.
-        assert!(elapsed >= Duration::from_millis(500), "took {elapsed:?}");
-        assert!(elapsed < Duration::from_millis(1_600), "took {elapsed:?}");
+    /// A run of `count` bodies of `size` bytes from `hosts` local hosts at `limit`, with the bytes read sampled at the
+    /// time they were counted.
+    struct Paced {
+        outcome: FetchOutcome,
+        lines: Vec<String>,
+        samples: Vec<(Duration, u64)>,
     }
 
-    #[test]
-    fn at_the_floor_a_held_request_is_neither_a_stall_nor_a_timeout() {
-        // MetalDeck's lowest limit, 500 kB/s, and whole chunks of 1 MiB: each request waits up to 2.1 s before it
-        // starts, longer than the stall check's 1.5 s in tests and than the requests' own timeout, while two hosts
-        // deliver.
+    fn paced_run(limit: &'static RateLimiter, count: u64, size: usize, hosts: usize, timeout: Duration) -> Paced {
         let mut bodies = HashMap::new();
-        bodies.insert("/chunk".to_string(), vec![5u8; 1_048_576]);
-        let (a, b) = (start_stub(bodies.clone(), &[]), start_stub(bodies, &[]));
-        let urls = [format!("{}/chunk", a.base), format!("{}/chunk", b.base)];
-        let items = (0..3u64)
+        bodies.insert("/chunk".to_string(), vec![5u8; size]);
+        let stubs: Vec<Stub> = (0..hosts).map(|_| start_stub(bodies.clone(), &[])).collect();
+        let bases: Vec<String> = stubs.iter().map(|stub| stub.base.clone()).collect();
+        let urls: Vec<String> = bases.iter().map(|base| format!("{base}/chunk")).collect();
+        let items = (0..count)
             .map(|id| FetchItem {
                 id,
-                urls: urls.to_vec(),
-                reserve: 1_048_576,
+                urls: urls.clone(),
+                reserve: size as u64,
                 range: None,
             })
             .collect();
-        let mut options = opts("floor");
-        options.limit = own_limit(500_000);
-        options.timeout = Duration::from_secs(1);
+        let traffic = own_traffic();
+        let mut options = opts("paced");
+        options.limit = limit;
+        options.traffic = traffic;
+        options.timeout = timeout;
         let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let finished = AtomicBool::new(false);
         let started = Instant::now();
+        let (outcome, samples) = thread::scope(|scope| {
+            let sampler = scope.spawn(|| {
+                let mut samples = vec![(Duration::ZERO, 0)];
+                while !finished.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(20));
+                    samples.push((started.elapsed(), traffic.network()));
+                }
+                samples
+            });
+            let outcome = run_fetch(
+                items,
+                &bases,
+                &options,
+                &CountSink,
+                &AtomicBool::new(false),
+                &|_: u64, _: u64| {},
+                &|line: &str| lines.lock().unwrap().push(line.to_string()),
+            );
+            finished.store(true, Ordering::Relaxed);
+            (outcome, sampler.join().unwrap())
+        });
+        Paced {
+            outcome,
+            lines: lines.into_inner().unwrap(),
+            samples,
+        }
+    }
+
+    /// From the start, never more read than the limit allows with the bucket and a slice; and over each second of the
+    /// run but its first half second and its tail, within `tolerance` of the limit.
+    fn assert_flat(paced: &Paced, limit: &RateLimiter, tolerance: f64) {
+        let rate = limit.get() as f64;
+        let allowance = rate * 0.1 + limit.slice().unwrap() as f64;
+        for &(at, read) in &paced.samples {
+            assert!(read as f64 <= rate * at.as_secs_f64() + allowance, "{read} B read by {at:?}");
+        }
+        let end = paced.samples.last().unwrap().0;
+        let mut seconds = Vec::new();
+        for (index, &(at, read)) in paced.samples.iter().enumerate() {
+            if at < Duration::from_millis(500) {
+                continue;
+            }
+            let Some(&(later, then)) = paced.samples[index..].iter().find(|(t, _)| *t >= at + Duration::from_secs(1))
+            else {
+                break;
+            };
+            if later + Duration::from_millis(300) > end {
+                break;
+            }
+            seconds.push((then - read) as f64 / (later - at).as_secs_f64());
+        }
+        assert!(seconds.len() >= 10, "{} one-second windows", seconds.len());
+        for second in &seconds {
+            assert!((second - rate).abs() <= rate * tolerance, "{second:.0} B/s against {rate} B/s");
+        }
+    }
+
+    fn quiet(paced: &Paced) -> bool {
+        !paced.lines.iter().any(|l| l.starts_with("host-stall") || l.starts_with("fetch-error"))
+    }
+
+    #[test]
+    fn at_the_floor_the_bytes_read_run_flat_with_no_stall_or_timeout() {
+        // At 0.1 MB/s one request runs at a time, each 100 kB body taking a second: longer than the requests' own
+        // timeout, while two hosts deliver and the stall check waits 1.5 s in tests.
+        let limit = own_limit(crate::rate_limit::FLOOR);
+        let paced = paced_run(limit, 4, 100_000, 2, Duration::from_millis(800));
+        assert!(paced.outcome.ok(), "outcome={:?} lines={:?}", paced.outcome, paced.lines);
+        assert!(quiet(&paced), "{:?}", paced.lines);
+        assert_flat(&paced, limit, 0.15);
+    }
+
+    #[test]
+    fn at_a_high_limit_the_bytes_read_run_flat() {
+        let limit = own_limit(8_000_000);
+        let paced = paced_run(limit, 24, 1_000_000, 1, Duration::from_secs(10));
+        assert!(paced.outcome.ok(), "outcome={:?} lines={:?}", paced.outcome, paced.lines);
+        assert!(quiet(&paced), "{:?}", paced.lines);
+        assert_flat(&paced, limit, 0.15);
+    }
+
+    /// Answers with 95 kB: 80 kB at once, then the last 15 kB a kilobyte every tenth of a second.
+    fn start_burst_stub() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let mut tmp = [0u8; 1024];
+                    while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                        match stream.read(&mut tmp) {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+                        }
+                    }
+                    let head = "HTTP/1.1 200 OK\r\nContent-Length: 95000\r\nConnection: close\r\n\r\n";
+                    if stream.write_all(head.as_bytes()).is_err() || stream.write_all(&[3u8; 80_000]).is_err() {
+                        return;
+                    }
+                    let _ = stream.flush();
+                    for _ in 0..15 {
+                        thread::sleep(Duration::from_millis(100));
+                        if stream.write_all(&[3u8; 1_000]).is_err() {
+                            return;
+                        }
+                        let _ = stream.flush();
+                    }
+                });
+            }
+        });
+        format!("http://127.0.0.1:{port}")
+    }
+
+    #[test]
+    fn the_time_waiting_on_the_limit_is_not_the_requests_timeout() {
+        // At 0.1 MB/s the first 80 kB wait 0.7 s on the limit while the server sends the rest over 1.5 s: the reads
+        // still wait on the server after the 1.1 s timeout, which the 0.7 s spent on the limit pushes back.
+        let base = start_burst_stub();
+        let mut options = opts("burst");
+        options.limit = own_limit(crate::rate_limit::FLOOR);
+        options.timeout = Duration::from_millis(1_100);
+        let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let outcome = run_fetch(
-            items,
-            &[a.base.clone(), b.base.clone()],
+            vec![item(1, &[format!("{base}/burst").as_str()], None)],
+            &[base.clone()],
             &options,
-            &SharedChunkSink,
+            &CountSink,
             &AtomicBool::new(false),
             &|_: u64, _: u64| {},
             &|line: &str| lines.lock().unwrap().push(line.to_string()),
         );
-        let elapsed = started.elapsed();
         let lines = lines.lock().unwrap();
         assert!(outcome.ok(), "outcome={outcome:?} lines={lines:?}");
-        assert_eq!(outcome.items_ok, 3);
-        assert!(!lines.iter().any(|l| l.starts_with("host-stall") || l.starts_with("fetch-error")), "{lines:?}");
-        // A quarter of a megabyte starts at once; the rest of the three chunks waits its turn: about 3.7 s.
-        assert!(elapsed >= Duration::from_millis(3_400), "took {elapsed:?}");
-        assert!(elapsed < Duration::from_secs(8), "took {elapsed:?}");
+        assert!(!lines.iter().any(|l| l.starts_with("fetch-error")), "{lines:?}");
     }
 
     #[test]
-    fn a_new_limit_reaches_a_download_already_running() {
-        // At 100 kB/s the 2.4 MB would take over 20 s.
+    fn the_counters_add_up_failed_requests_included() {
+        // The cut body sends half of itself, then the connection closes: those bytes were read too.
+        let mut bodies = HashMap::new();
+        bodies.insert("/whole".to_string(), vec![1u8; 300_000]);
+        bodies.insert("/cut".to_string(), vec![2u8; 200_000]);
+        let stub = start_stub(bodies, &[]);
+        let items = vec![
+            item(1, &[format!("{}/whole", stub.base).as_str()], None),
+            item(2, &[format!("{}/cut", stub.base).as_str()], None),
+        ];
+        let traffic = own_traffic();
+        let mut options = opts("counted");
+        options.traffic = traffic;
+        let sink = CollectSink {
+            got: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let outcome = run_fetch(
+            items,
+            &["127.0.0.1".to_string()],
+            &options,
+            &sink,
+            &AtomicBool::new(false),
+            &|_: u64, _: u64| {},
+            &|_: &str| {},
+        );
+        assert!(outcome.ok(), "{outcome:?}");
+        assert_eq!(stub.hits.lock().unwrap()["/cut"], 2);
+        assert_eq!(traffic.network(), 300_000 + 100_000 + 200_000);
+        // CollectSink writes each body twice, as a chunk two files share.
+        assert_eq!(traffic.disk(), outcome.bytes_credited);
+        assert_eq!(traffic.disk(), 2 * (300_000 + 200_000));
+    }
+
+    #[test]
+    fn a_lowered_limit_sends_the_excess_requests_back_to_the_queue_without_costing_an_attempt() {
+        // Each of these bodies takes about a second from the paced host: four run at once until the limit drops to one
+        // request's worth, then it is lifted again.
+        let base = start_paced_stub(false);
+        let items: Vec<FetchItem> = (0..8u64)
+            .map(|i| item(i, &[format!("{base}/item{i}").as_str()], None))
+            .collect();
+        let limit = own_limit(0);
+        let mut options = opts("shed");
+        options.limit = limit;
+        let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let changer = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            limit.set(300_000);
+            thread::sleep(Duration::from_millis(600));
+            limit.set(0);
+        });
+        let sink = CollectSink {
+            got: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let outcome = run_fetch(
+            items,
+            &[base.clone()],
+            &options,
+            &sink,
+            &AtomicBool::new(false),
+            &|_: u64, _: u64| {},
+            &|line: &str| lines.lock().unwrap().push(line.to_string()),
+        );
+        changer.join().unwrap();
+        let lines = lines.lock().unwrap();
+        assert!(outcome.ok(), "outcome={outcome:?} lines={lines:?}");
+        assert_eq!(outcome.items_ok, 8);
+        let shed = |l: &String| l.starts_with("limit-shed label=shed requeued=") && l.ends_with(" cap=1");
+        assert!(lines.iter().any(shed), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.starts_with("fetch-error")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_lifted_limit_reaches_a_download_already_running() {
+        // At 100 kB/s the 2.4 MB would take 24 s.
         let limit = own_limit(100_000);
         let lifter = thread::spawn(move || {
             thread::sleep(Duration::from_millis(300));
             limit.set(0);
         });
-        let (outcome, elapsed) = limited_fetch(limit, &AtomicBool::new(false));
+        let started = Instant::now();
+        let paced = paced_run(limit, 24, 100_000, 1, Duration::from_secs(10));
         lifter.join().unwrap();
-        assert!(outcome.ok(), "{outcome:?}");
-        assert!(elapsed >= Duration::from_millis(300), "took {elapsed:?}");
-        assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+        assert!(paced.outcome.ok(), "{:?}", paced.outcome);
+        assert!(started.elapsed() < Duration::from_secs(3), "took {:?}", started.elapsed());
     }
 
     #[test]
     fn a_stop_reaches_a_download_held_by_the_limit() {
+        let mut bodies = HashMap::new();
+        bodies.insert("/chunk".to_string(), vec![5u8; 1_000_000]);
+        let stub = start_stub(bodies, &[]);
+        let items = vec![item(1, &[format!("{}/chunk", stub.base).as_str()], None)];
+        let mut options = opts("stopped");
+        options.limit = own_limit(crate::rate_limit::FLOOR);
         let cancel: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
         let stopper = thread::spawn(move || {
             thread::sleep(Duration::from_millis(300));
             cancel.store(true, Ordering::Relaxed);
         });
-        let (outcome, elapsed) = limited_fetch(own_limit(10_000), cancel);
+        let started = Instant::now();
+        let outcome = run_fetch(
+            items,
+            &["127.0.0.1".to_string()],
+            &options,
+            &CountSink,
+            cancel,
+            &|_: u64, _: u64| {},
+            &|_: &str| {},
+        );
         stopper.join().unwrap();
         assert!(outcome.cancelled, "{outcome:?}");
-        assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
+        assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
     }
 
     struct StreamSink {

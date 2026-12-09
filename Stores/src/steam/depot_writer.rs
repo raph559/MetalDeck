@@ -43,6 +43,8 @@ pub struct DepotWriteRequest<'a> {
     /// The free space the platform gives the install, checked instead of statvfs. iOS frees purgeable space as
     /// an app writes, which statvfs doesn't count, so it can report far less than the install will get.
     pub free_bytes: Option<u64>,
+    /// Where the bytes read and written count: the game's downloads.
+    pub traffic: &'static crate::traffic::Traffic,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -233,11 +235,6 @@ impl FetchSink for ChunkSink<'_> {
             credited += processed.data.len() as u64;
         }
         Ok(credited)
-    }
-
-    // A chunk written to several places came over the network once: the speed limit counts it once, decompressed.
-    fn paid(&self, item: &FetchItem, credited: u64) -> u64 {
-        self.chunks.get(item.id as usize).map_or(credited, |chunk| u64::from(chunk.cb_original))
     }
 }
 
@@ -454,6 +451,7 @@ pub fn write_depot(
         ca_bundle_path: request.ca_bundle_path.to_string(),
         process_workers: request.process_workers.max(1),
         label: format!("steam depot={}", manifest.metadata.depot_id),
+        traffic: request.traffic,
         ..Default::default()
     };
     let sink = ChunkSink {
@@ -821,6 +819,7 @@ mod tests {
             max_workers: 1,
             process_workers: 1,
             free_bytes: Some(1 << 51),
+            traffic: &crate::traffic::DOWNLOADS,
         };
         let refused = prepare(&request, &AtomicBool::new(false)).err().and_then(|o| o.error);
         let _ = fs::remove_dir_all(&dir);
@@ -840,6 +839,7 @@ mod tests {
             max_workers: 1,
             process_workers: 1,
             free_bytes: Some(100 << 20),
+            traffic: &crate::traffic::DOWNLOADS,
         };
         let refused = prepare(&request, &AtomicBool::new(false)).err().and_then(|o| o.error);
         let _ = fs::remove_dir_all(&dir);
@@ -928,6 +928,7 @@ mod tests {
             max_workers: 4,
             process_workers: 2,
             free_bytes: None,
+            traffic: &crate::traffic::DOWNLOADS,
         };
         let cancel = AtomicBool::new(false);
         let prepared = prepare(&request, &cancel).unwrap();

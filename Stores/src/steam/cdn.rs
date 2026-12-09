@@ -109,6 +109,8 @@ pub fn fetch_manifest(
     request_code: u64,
     ca_bundle_path: &str,
     timeout: Duration,
+    cancel: &std::sync::atomic::AtomicBool,
+    traffic: &crate::traffic::Traffic,
 ) -> CdnManifestResult {
     let url = match build_manifest_url(server, depot_id, manifest_id, request_code) {
         Ok(url) => url,
@@ -119,7 +121,12 @@ pub fn fetch_manifest(
             }
         }
     };
-    match crate::steam::http::get(&url, timeout, ca_bundle_path) {
+    let paced = crate::steam::http::Paced {
+        limit: &crate::rate_limit::DOWNLOAD_LIMIT,
+        cancel,
+        read: &|bytes| traffic.read(bytes),
+    };
+    match crate::steam::http::get_paced(&url, timeout, ca_bundle_path, &paced) {
         Ok(response) => validate_manifest_response(
             response.status as i32,
             response.body,
@@ -141,6 +148,7 @@ pub fn fetch_manifest_with_retry(
     request_code: u64,
     ca_bundle_path: &str,
     cancel: &std::sync::atomic::AtomicBool,
+    traffic: &crate::traffic::Traffic,
 ) -> CdnManifestResult {
     if servers.is_empty() {
         return CdnManifestResult {
@@ -169,6 +177,8 @@ pub fn fetch_manifest_with_retry(
             request_code,
             ca_bundle_path,
             default_timeout(),
+            cancel,
+            traffic,
         );
         if last.ok() {
             return last;

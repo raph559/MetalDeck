@@ -78,8 +78,10 @@ pub fn prepare_depot(
                 }
             };
             let ca = ca_bundle_path;
+            // A manifest counts with the downloads of the app it belongs to, and reads at the limit as they do.
+            let traffic = crate::traffic::game(app_id);
             let mut fetched =
-                cdn::fetch_manifest_with_retry(&servers, depot_id, manifest_id, code, ca, cancel);
+                cdn::fetch_manifest_with_retry(&servers, depot_id, manifest_id, code, ca, cancel, traffic);
             if !fetched.ok() && fetched.error != "cancelled" {
                 // Request codes rotate every few minutes: one more pass with a fresh one.
                 match session.manifest_code(app_id, depot_id, manifest_id, cancel) {
@@ -91,6 +93,7 @@ pub fn prepare_depot(
                             fresh,
                             ca,
                             cancel,
+                            traffic,
                         );
                     }
                     CodeResolution::Cancelled => return Err(DepotError::Cancelled),
@@ -146,6 +149,7 @@ pub fn download_prepared(
     max_workers: usize,
     process_workers: usize,
     free_bytes: Option<u64>,
+    traffic: &'static crate::traffic::Traffic,
     cancel: &AtomicBool,
     progress: &(dyn Fn(u64) + Sync),
     log: &(dyn Fn(&str) + Sync),
@@ -159,6 +163,7 @@ pub fn download_prepared(
         max_workers,
         process_workers,
         free_bytes,
+        traffic,
     };
     write_depot(&request, cancel, progress, log)
 }

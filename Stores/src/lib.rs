@@ -10,3 +10,4 @@ pub mod ffi;
 pub mod priority;
 pub mod rate_limit;
 pub mod steam;
+pub mod traffic;

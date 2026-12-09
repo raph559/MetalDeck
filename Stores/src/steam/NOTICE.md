@@ -63,6 +63,9 @@ Date of modification: 2026-12-09.
   collections with `CloudConfigStore.Download`, through new methods in `cm_client` and `session`.
   Nothing is written to Steam. The message layout follows SteamDatabase's public protobuf
   definitions.
-- `fetch_core`: a request waits on a download speed limit shared by every fetch (`rate_limit`, new)
-  before it starts; the transfers themselves are not slowed. `depot_writer` pays the limit for a chunk
-  once, in its decompressed size, however many places it is written to.
+- `fetch_core` reads the bodies at a download speed limit shared by every fetch (`rate_limit`, new),
+  in small slices, keeping the time spent waiting on it out of its timeouts, its stall checks and its
+  measure of a server's speed; under a limit, it runs as many requests as the limit gives a healthy
+  pace, and sends the excess back to the queue when the limit is lowered. It counts the bytes read and
+  the bytes its sinks write (`traffic`, new). `http` can read a manifest's body at the same limit.
+  `depot_writer`, `depot_downloader` and `cdn` pass a game's counters along.
