@@ -7,6 +7,7 @@ use crate::steam::crypto::generate_session_key;
 use crate::steam::emsg::EMsg;
 use crate::steam::job_manager::JobResult;
 use crate::steam::pb::ccloudconfigstore::CCloudConfigStoreDownloadRequest;
+use crate::steam::pb::cplayer::CPlayerGetLastPlayedTimesRequest;
 use crate::steam::pb::ccontentserverdirectory::{
     CContentServerDirectoryGetManifestRequestCodeRequest,
     CContentServerDirectoryGetServersForSteamPipeRequest,
@@ -496,6 +497,14 @@ impl CMClientCore {
             "CloudConfigStore.Download#1",
             job_id,
             CCloudConfigStoreDownloadRequest { enamespace }.serialize(),
+        )
+    }
+
+    pub fn build_last_played_times_call(&self, job_id: u64) -> Option<OutboundServiceCall> {
+        self.build_authed_service_call(
+            "Player.ClientGetLastPlayedTimes#1",
+            job_id,
+            CPlayerGetLastPlayedTimesRequest { min_last_played: 0 }.serialize(),
         )
     }
 

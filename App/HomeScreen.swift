@@ -37,6 +37,9 @@ protocol HomeActions: AnyObject {
 final class HomeState: ObservableObject {
     @Published private(set) var library = Library()
     var libraryRead: ((Library) -> Void)?
+    // The library as read from Steam's files; `library` is it with what was played added.
+    private var filesLibrary = Library()
+    var withPlays: ((Library) -> Library)?
     // The side of the screen the notch or Dynamic Island is on, from how the phone is held.
     @Published var housing: HousingSide?
     @Published var focus = FocusGrid(rowCounts: [0, 0, 0])
@@ -292,13 +295,25 @@ final class HomeState: ObservableObject {
         reload()
     }
 
-    private func apply(_ loaded: Library) {
-        replace(with: loaded)
-        self.loaded = true
-        libraryRead?(loaded)
+    private func apply(_ fresh: Library) {
+        filesLibrary = fresh
+        let shown = withPlays?(fresh) ?? fresh
+        replace(with: shown)
+        loaded = true
+        libraryRead?(shown)
         let next = reloads.finished()
         next.done.forEach { $0() }
         if next.again { read() }
+    }
+
+    // Recent, the page and the library follow what was played, the covers gliding to their new places.
+    func playsChanged() {
+        let shown = withPlays?(filesLibrary) ?? filesLibrary
+        guard loaded, shown != library else { return }
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .spring(response: 0.45, dampingFraction: 0.88)) {
+            replace(with: shown)
+        }
+        libraryRead?(shown)
     }
 
     // The focused game stays focused, in its row or in the row it moved to (Ready to install to Installed).

@@ -216,6 +216,13 @@ enum StoreBridge {
         }.value
     }
 
+    // What the account has played on all its devices; nil when Steam did not say.
+    static func playTimes() async -> [UInt32: SteamPlayed]? {
+        await Task.detached(priority: .utility) {
+            parsePlayTimes(takeJSON(md_stores_load_play_times()))
+        }.value
+    }
+
     // nil when Steam did not give them.
     static func loadCollections() async -> [SteamCollection]? {
         await Task.detached(priority: .utility) {
@@ -302,9 +309,10 @@ enum StoreBridge {
         md_stores_steam_serve(fd)
     }
 
-    static func steamSetPlaying(appId: UInt32, takeOver: Bool) async {
+    // True when Steam was told, and so counts the session in its play time.
+    static func steamSetPlaying(appId: UInt32, takeOver: Bool) async -> Bool {
         await Task.detached(priority: .userInitiated) {
-            _ = md_stores_steam_set_playing(appId, takeOver)
+            md_stores_steam_set_playing(appId, takeOver)
         }.value
     }
 

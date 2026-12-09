@@ -9,6 +9,7 @@ use crate::steam::cm_runtime::CMClientRuntime;
 use crate::steam::collections::{self, Collections};
 use crate::steam::library::Library;
 use crate::steam::pb::ccloudconfigstore::CCloudConfigStoreDownloadResponse;
+use crate::steam::pb::cplayer::{CPlayerGetLastPlayedTimesResponse, PlayedGame};
 use crate::steam::pb::ccontentserverdirectory::{
     CContentServerDirectoryGetManifestRequestCodeResponse,
     CContentServerDirectoryGetServersForSteamPipeResponse, CContentServerDirectoryServerInfo,
@@ -529,6 +530,22 @@ impl Session {
         Ok(read)
     }
 
+    /// What the account has played, on all its devices: each game's minutes and when it was last played.
+    pub fn play_times(&self) -> Result<Vec<PlayedGame>, String> {
+        let (eresult, body) = self
+            .service_response(REQUEST_TIMEOUT, |core, job| core.build_last_played_times_call(job))
+            .ok_or("no answer")?;
+        if eresult != ERESULT_OK {
+            let name = eresult_name(eresult);
+            crate::steam::log(&format!("play times refused eresult={eresult} {name}"));
+            return Err(format!("eresult={eresult}"));
+        }
+        let response =
+            CPlayerGetLastPlayedTimesResponse::deserialize(&body).ok_or("unreadable answer")?;
+        crate::steam::log(&format!("play times: {} games", response.games.len()));
+        Ok(response.games)
+    }
+
     pub fn cdn_servers(&self) -> Option<Vec<CContentServerDirectoryServerInfo>> {
         let (eresult, body) = self.service_response(REQUEST_TIMEOUT, |core, job| {
             core.build_get_cdn_servers_call(0, job)
@@ -627,6 +644,138 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::steam::cmsg_protobuf_header::CMsgProtoBufHeader;
+    use crate::steam::emsg::EMsg;
+    use crate::steam::proto_envelope::{decode_proto_envelope, encode_proto_envelope};
+    use crate::steam::proto_wire::Writer;
+    use crate::steam::transport::{
+        ConnectedCallback, DisconnectedCallback, MessageCallback, Transport, TransportState,
+    };
+
+    /// A CM server at the other end of the connection: it keeps what the client sends and says what a test tells it.
+    #[derive(Default)]
+    struct FakeCm {
+        sent: Mutex<Vec<Vec<u8>>>,
+        connected: Mutex<Option<ConnectedCallback>>,
+        message: Mutex<Option<MessageCallback>>,
+    }
+
+    impl FakeCm {
+        fn say(&self, emsg: EMsg, header: CMsgProtoBufHeader, body: &[u8]) {
+            let wire = encode_proto_envelope(emsg, &header, body);
+            (self.message.lock().unwrap().as_ref().unwrap())(&wire);
+        }
+
+        /// The next service call the client makes: its method, job and body.
+        fn service_call(&self) -> (String, u64, Vec<u8>) {
+            let mut found = None;
+            assert!(wait_until(Duration::from_secs(5), || {
+                found = self.sent.lock().unwrap().iter().find_map(|wire| {
+                    let message = decode_proto_envelope(wire)?;
+                    (message.emsg == EMsg::SERVICE_METHOD_CALL_FROM_CLIENT).then(|| {
+                        (message.header.target_job_name, message.header.jobid_source, message.body)
+                    })
+                });
+                found.is_some()
+            }));
+            self.sent.lock().unwrap().clear();
+            found.unwrap()
+        }
+    }
+
+    struct FakeLink {
+        cm: Arc<FakeCm>,
+        state: TransportState,
+    }
+
+    impl Transport for FakeLink {
+        fn connect(&mut self, _url: &str) -> bool {
+            self.state = TransportState::Connected;
+            true
+        }
+
+        fn send(&mut self, data: &[u8]) -> bool {
+            self.cm.sent.lock().unwrap().push(data.to_vec());
+            true
+        }
+
+        fn disconnect(&mut self) {
+            self.state = TransportState::Disconnected;
+        }
+
+        fn state(&self) -> TransportState {
+            self.state
+        }
+
+        fn set_on_message(&mut self, cb: MessageCallback) {
+            *self.cm.message.lock().unwrap() = Some(cb);
+        }
+
+        fn set_on_connected(&mut self, cb: ConnectedCallback) {
+            *self.cm.connected.lock().unwrap() = Some(cb);
+        }
+
+        fn set_on_disconnected(&mut self, _cb: DisconnectedCallback) {}
+    }
+
+    fn signed_in(cm: &Arc<FakeCm>) -> Session {
+        let link = FakeLink { cm: Arc::clone(cm), state: TransportState::Disconnected };
+        let runtime = CMClientRuntime::new(Arc::new(CMClientCore::default()), Box::new(link));
+        assert!(runtime.connect("wss://cm.test/cmsocket/"));
+        (cm.connected.lock().unwrap().as_ref().unwrap())();
+        let mut logon = Vec::new();
+        Writer::new(&mut logon).int32_field(1, ERESULT_OK);
+        let header = CMsgProtoBufHeader {
+            steamid: 76561198000000001,
+            client_sessionid: 7,
+            ..Default::default()
+        };
+        cm.say(EMsg::CLIENT_LOGON_RESPONSE, header, &logon);
+        let session = Session {
+            runtime,
+            account: "ada".to_string(),
+            steam_id: 76561198000000001,
+            ca_bundle_path: String::new(),
+            library: Mutex::new(None),
+            library_generation: AtomicU64::new(0),
+        };
+        assert!(session.is_logged_on());
+        session
+    }
+
+    fn answered(eresult: i32, body: &[u8]) -> Result<Vec<PlayedGame>, String> {
+        let cm = Arc::new(FakeCm::default());
+        let session = signed_in(&cm);
+        thread::scope(|scope| {
+            let call = scope.spawn(|| session.play_times());
+            let (method, job, request) = cm.service_call();
+            assert_eq!(method, "Player.ClientGetLastPlayedTimes#1");
+            assert_eq!(request, [0x08, 0x00]);
+            let header = CMsgProtoBufHeader { jobid_target: job, eresult, ..Default::default() };
+            cm.say(EMsg::SERVICE_METHOD_RESPONSE, header, body);
+            call.join().unwrap()
+        })
+    }
+
+    #[test]
+    fn play_times_are_asked_of_the_player_service_and_read_from_its_answer() {
+        let mut game = Vec::new();
+        let mut writer = Writer::new(&mut game);
+        writer.int32_field(1, 620);
+        writer.uint32_field(2, 1_794_027_736);
+        writer.int32_field(4, 75);
+        let mut body = Vec::new();
+        Writer::new(&mut body).submessage_field(1, &game);
+        assert_eq!(
+            answered(ERESULT_OK, &body).unwrap(),
+            [PlayedGame { appid: 620, last_playtime: 1_794_027_736, playtime_forever: 75 }]
+        );
+    }
+
+    #[test]
+    fn a_refused_ask_for_play_times_is_an_error() {
+        assert_eq!(answered(15, &[]), Err("eresult=15".to_string()));
+    }
 
     #[test]
     fn a_sign_in_overtaken_by_a_sign_out_or_a_newer_sign_in_is_not_published() {

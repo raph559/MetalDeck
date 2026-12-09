@@ -61,6 +61,8 @@ final class SteamService: ObservableObject {
     // Re-reads the library, then calls back once the home shows what is on disk.
     var onLibraryChanged: ((@escaping () -> Void) -> Void)?
     var onRemoteLibrary: (([StoreLibraryGame]) -> Void)?
+    // What was played changed; true when a game just started.
+    var onPlaysChanged: ((Bool) -> Void)?
     // Puts a question over the home.
     var ask: ((Prompt) -> Void)?
 
@@ -113,6 +115,8 @@ final class SteamService: ObservableObject {
     private static let pausedUpdatesKey = "pausedUpdates"
     // The game session picks its x86 libraries when it starts; one started before the runtime was installed is stale.
     private var sessionStale = false
+    private var plays = SteamService.readPlays()
+    private var playWatch: Task<Void, Never>?
 
     private var guestRoot: URL { engine.supportDirectory().appendingPathComponent("NativeRoot") }
     private var steamRootURL: URL { guestRoot.appendingPathComponent("home/deck/.local/share/Steam") }
@@ -184,6 +188,8 @@ final class SteamService: ObservableObject {
         storeRun += 1
         storeState = .signedIn(account.account)
         log?("MetalDeck: signed in natively as \(account.account)")
+        plays.use(account: account.steamId)
+        playsChanged()
         refreshLibrary()
         readAvatar(steamId: account.steamId)
         checkedUpdates = false
@@ -213,6 +219,7 @@ final class SteamService: ObservableObject {
 
     func refreshLibrary() {
         guard storeState.isSignedIn else { return }
+        refreshPlayTimes()
         Task { [weak self] in
             guard let games = await StoreBridge.loadLibrary(), let self else { return }
             self.onRemoteLibrary?(games)
@@ -354,7 +361,9 @@ final class SteamService: ObservableObject {
             return
         }
         steamGame = game.id
-        steamPlaying = Task { await StoreBridge.steamSetPlaying(appId: game.id, takeOver: takeOver) }
+        steamPlaying = Task { [weak self] in
+            if await StoreBridge.steamSetPlaying(appId: game.id, takeOver: takeOver) { self?.steamHeard(game.id) }
+        }
         start(game)
     }
 
@@ -383,6 +392,9 @@ final class SteamService: ObservableObject {
         }
         playingSince = started
         log?("MetalDeck: starting \(game.name)")
+        plays.start(game.id, at: started)
+        playsChanged(starting: true)
+        watchPlay()
         session.whenGameShows(within: 300) { [weak self] in self?.reveal(game) }
         watchLoading(game)
     }
@@ -445,6 +457,7 @@ final class SteamService: ObservableObject {
         } else if seconds < 5 {
             notice = .problem("\(game.name) closed right after it started. The log has the details.")
         }
+        endPlay(started: status != -1)
         onGameEnded?(game.id)
         queueFoundUpdates()
         startNextUpdate()
@@ -462,6 +475,87 @@ final class SteamService: ObservableObject {
         pending.install = .downloading(done: 0, total: game.details.disk)
         installSteamRuntime(for: [pending])
         download(game.id, name: game.name, total: game.details.disk, listedWhenDone: true)
+    }
+
+    // MARK: Play history
+
+    private static var playsURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MetalDeck/plays.json")
+    }
+
+    // A session MetalDeck was closed during counts as far as it went.
+    private static func readPlays() -> PlayHistory {
+        var plays = PlayHistory.read(playsURL)
+        if plays.running != nil {
+            plays.close()
+            try? plays.write(playsURL)
+        }
+        return plays
+    }
+
+    func addingPlays(to library: Library) -> Library {
+        library.adding(plays)
+    }
+
+    private func savePlays() {
+        do {
+            try plays.write(Self.playsURL)
+        } catch {
+            log?("MetalDeck: what was played could not be saved: \(error.localizedDescription)")
+        }
+    }
+
+    private func playsChanged(starting: Bool = false) {
+        savePlays()
+        onPlaysChanged?(starting)
+    }
+
+    private func steamHeard(_ appid: UInt32) {
+        plays.steamHeard(appid)
+        savePlays()
+    }
+
+    private func watchPlay() {
+        playWatch?.cancel()
+        playWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                self.plays.stillRunning(at: Date())
+                self.savePlays()
+            }
+        }
+    }
+
+    // The game closed, or never started.
+    private func endPlay(started: Bool = true) {
+        guard plays.running != nil else { return }
+        playWatch?.cancel()
+        playWatch = nil
+        if started { plays.end(at: Date()) } else { plays.drop() }
+        playsChanged()
+        // Steam has counted a session it was told about by then.
+        refreshPlayTimes(after: PlayHistory.steamSettles + 15)
+    }
+
+    // Steam's play times for the account. Not while a game runs: a figure taken then would already hold part of it.
+    private func refreshPlayTimes(after delay: TimeInterval = 0) {
+        let run = storeRun
+        Task { [weak self] in
+            if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+            guard let self, self.storeRun == run, self.storeState.isSignedIn, self.plays.running == nil else { return }
+            let asked = Date()
+            let answer = await StoreBridge.playTimes()
+            guard self.storeRun == run else { return }
+            guard let answer else {
+                self.log?("MetalDeck: Steam gave no play times")
+                return
+            }
+            self.plays.steamAnswered(answer, asked: asked)
+            self.log?("MetalDeck: Steam gave play times for \(answer.count) games")
+            self.playsChanged()
+        }
     }
 
     // MARK: Updates
@@ -819,6 +913,7 @@ final class SteamService: ObservableObject {
     func closeGame() {
         if !engine.stopSteamGame(done: { _ in }) {
             launching = nil
+            endPlay()
             if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         }
     }

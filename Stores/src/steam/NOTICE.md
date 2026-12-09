@@ -63,6 +63,9 @@ Date of modification: 2026-12-09.
   collections with `CloudConfigStore.Download`, through new methods in `cm_client` and `session`.
   Nothing is written to Steam. The message layout follows SteamDatabase's public protobuf
   definitions.
+- New, not ported from WinNative: `pb/cplayer` reads the account's play times with
+  `Player.ClientGetLastPlayedTimes`, through new methods in `cm_client` and `session`, following
+  SteamDatabase's public protobuf definitions.
 - `fetch_core` reads the bodies at a download speed limit shared by every fetch (`rate_limit`, new),
   in small slices, keeping the time spent waiting on it out of its timeouts, its stall checks and its
   measure of a server's speed; under a limit, it runs as many requests as the limit gives a healthy

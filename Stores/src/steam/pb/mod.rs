@@ -8,3 +8,4 @@ pub mod cmsg_client_pics;
 pub mod cmsg_client_playing;
 pub mod cmsg_client_request_free_license;
 pub mod cmsg_clientserver_login;
+pub mod cplayer;

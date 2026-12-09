@@ -274,6 +274,24 @@ pub extern "C" fn md_stores_load_library() -> *mut c_char {
 }
 
 #[no_mangle]
+pub extern "C" fn md_stores_load_play_times() -> *mut c_char {
+    let Some(live) = session::current() else {
+        return to_c_json(json!({"ok": false, "error": "not_signed_in"}));
+    };
+    match live.play_times() {
+        Ok(games) => to_c_json(json!({
+            "ok": true,
+            "games": games.iter().map(|g| json!({
+                "appId": g.appid,
+                "minutes": g.playtime_forever,
+                "lastPlayed": g.last_playtime,
+            })).collect::<Vec<_>>(),
+        })),
+        Err(err) => to_c_json(json!({"ok": false, "error": err})),
+    }
+}
+
+#[no_mangle]
 pub extern "C" fn md_stores_load_collections() -> *mut c_char {
     let Some(live) = session::current() else {
         return to_c_json(json!({"ok": false, "error": "not_signed_in"}));

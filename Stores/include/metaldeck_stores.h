@@ -23,6 +23,9 @@ void md_stores_auth_cancel(uint64_t session_id);
 void md_stores_sign_out(const char *steam_root, const char *registry_vdf, bool clear_saved);
 
 char *md_stores_load_library(void);
+// What the account has played on all its devices, by Steam's count:
+// {"ok", "games": [{"appId", "minutes", "lastPlayed"}]}, lastPlayed in Unix seconds, 0 when Steam has none.
+char *md_stores_load_play_times(void);
 // The account's library collections, read only: {"ok", "collections": [{"id", "name", "apps"}]}.
 char *md_stores_load_collections(void);
 // One batched ask for the installed games' public builds: installed_json is [[app id, build in its manifest], ...];
