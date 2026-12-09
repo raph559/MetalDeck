@@ -231,6 +231,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [_screen.bottomAnchor constraintEqualToAnchor:all.bottomAnchor],
     ];
     [NSLayoutConstraint activateConstraints:self.fullScreen ? _wholeDisplay : _betweenSides];
+    [MetalSessionController placeMenuButton:_menuButton inView:all];
     [NSLayoutConstraint activateConstraints:@[
         [_hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [_hud.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
