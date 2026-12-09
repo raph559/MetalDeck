@@ -13,6 +13,7 @@ struct HomeLayout {
     let trailingColumn: CGFloat
     // Added above everything where the top of the screen is taken.
     let top: CGFloat
+    private let bar: (leading: Double, trailing: Double)
 
     init(size: CGSize, insets: EdgeInsets) {
         self.size = size
@@ -20,6 +21,7 @@ struct HomeLayout {
         column = sideMargin(room: insets.leading, unit: unit)
         trailingColumn = sideMargin(room: insets.trailing, unit: unit)
         top = max(insets.top - 30 * unit, 0)
+        bar = barMargins(leading: insets.leading, trailing: insets.trailing, unit: unit)
     }
 
     func callAsFunction(_ units: CGFloat) -> CGFloat { units * unit }
@@ -34,8 +36,8 @@ struct HomeLayout {
     // The top bar: how far down it sits, how high it is and its margins to the screen's edges.
     var barTop: CGFloat { 42.3 * unit + top }
     var barHeight: CGFloat { 73.5 * unit }
-    var barLeading: CGFloat { barMargin(column: column, offset: 112.5 * unit) }
-    var barTrailing: CGFloat { barMargin(column: trailingColumn, offset: 115 * unit) }
+    var barLeading: CGFloat { bar.leading }
+    var barTrailing: CGFloat { bar.trailing }
 }
 
 // A part of a screen coming in from `offset` when the screen opens; with Reduce Motion it only fades in.

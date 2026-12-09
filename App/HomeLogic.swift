@@ -1024,9 +1024,15 @@ func housingMove(from old: HousingSide?, to new: HousingSide?, calm: Bool) -> Ho
     return calm ? .fade : .slide
 }
 
-// The top bar runs along the top edge, past the housing: it keeps its place beside the content's column, and the
-// corners' clearance.
+// The top bar runs along the top edge, above the housing, so the housing doesn't place it: the screen's rounded corners
+// do, as round on one side as on the other. Its ends keep the mockup's place beside a housing's column on both sides,
+// and the corners' clearance without one.
 func barMargin(column: Double, offset: Double) -> Double { max(column - offset, cornerMargin) }
+
+func barMargins(leading: Double, trailing: Double, unit: Double) -> (leading: Double, trailing: Double) {
+    let column = sideMargin(room: max(leading, trailing), unit: unit)
+    return (barMargin(column: column, offset: 112.5 * unit), barMargin(column: column, offset: 115 * unit))
+}
 
 // The battery's colour in the top bar: yellow under half, orange under 30 %, red under 20 %, green while charging.
 enum BatteryLevel: Equatable { case normal, low, lower, critical, charging }
