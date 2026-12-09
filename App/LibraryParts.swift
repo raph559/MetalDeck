@@ -148,7 +148,8 @@ struct LibrarySidebar: View {
         .accessibilityLabel("Home")
     }
 
-    // The frame of light on the selected place, drawn so its ring lands on the box's edge.
+    // The frame of light on the selected place, drawn so its ring lands on the box's edge. Like the picked cover's
+    // ring, it breathes while the controller is on it.
     private var highlight: some View {
         let m = layout
         let unit = m(4) / 4.5
@@ -158,7 +159,8 @@ struct LibrarySidebar: View {
             RoundedRectangle(cornerRadius: m(26), style: .continuous)
                 .fill(LinearGradient(colors: [Color(hex: 0x144c60), Color(hex: 0x203f54), Color(hex: 0x1d3856)],
                                      startPoint: .leading, endPoint: .trailing))
-            SelectionFrame(cover: inner, unit: unit, corner: m(26) - 8.75 * unit, colors: [0x4ff0f8, 0x2f8cf0])
+            SelectionFrame(cover: inner, unit: unit, corner: m(26) - 8.75 * unit, colors: [0x4ff0f8, 0x2f8cf0],
+                           breathing: focused ? 0.8 : nil)
                 .frame(width: inner.width, height: inner.height)
         }
         .allowsHitTesting(false)

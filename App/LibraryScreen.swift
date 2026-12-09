@@ -400,7 +400,7 @@ struct LibraryScreen: View {
                     if items.indices.contains(picked) {
                         let origin = gridOrigin(picked, columns: columns, pitch: CGSize(width: pitch, height: rowPitch))
                         SelectionFrame(cover: cover, unit: m(16) / 11, corner: m(LibraryLayout.coverCorner) * area.fit,
-                                       colors: [0x4af4f4, 0x3db8fc])
+                                       colors: [0x4af4f4, 0x3db8fc], breathing: 0.8)
                             .frame(width: cover.width, height: cover.height)
                             .offset(x: origin.x, y: origin.y)
                             .opacity(focused ? 1 : 0)
