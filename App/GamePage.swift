@@ -729,7 +729,8 @@ enum PageSecondary: Equatable {
 @MainActor
 func pageSecondary(_ game: Game, service: SteamService) -> PageSecondary? {
     if service.downloads[game.id] != nil || service.updateQueue.contains(game.id) { return .pause }
-    if game.isInstalled && !service.uninstalling.contains(game.id) && service.playing != game.id
+    // An update stopped part way can still be removed, whole.
+    if (game.isInstalled || game.updating) && !service.uninstalling.contains(game.id) && service.playing != game.id
         && service.launching != game.id {
         return .uninstall
     }

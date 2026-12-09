@@ -586,6 +586,8 @@ struct DownloadEntry: Identifiable {
 
     let game: Game
     let status: Status
+    // The download is an update of an installed game: its cancel never removes the game.
+    var update = false
     var id: UInt32 { game.id }
 
     // How far it got, nil while unknown: before Steam gives the size (the size until then is a guess), or for a partial
@@ -701,34 +703,43 @@ func withSteamRuntime(_ games: [UInt32: Game]) -> [UInt32: Game] {
     return games
 }
 
-// Downloads in flight in the order they started, then partial ones on disk, then the games installed since MetalDeck
-// opened. A game just installed counts as installed even before the library has read it again; an uninstall takes it
-// out of `completed`.
+// Downloads in flight in the order they started, then the updates waiting their turn, then partial ones on disk, then
+// the games installed since MetalDeck opened. A game just installed counts as installed even before the library has
+// read it again; an uninstall takes it out of `completed`. `updates` are the games whose latest run is an update, and a
+// queued update is a download that has not begun.
 func downloadEntries(games: [UInt32: Game], downloads: [UInt32: StoreDownload], order: [UInt32],
-                     completed: [UInt32]) -> [DownloadEntry] {
+                     completed: [UInt32], updates: Set<UInt32> = [], queued: [UInt32] = []) -> [DownloadEntry] {
     var seen = Set<UInt32>()
     var entries: [DownloadEntry] = []
     let started = order + downloads.keys.sorted().filter { !order.contains($0) }
     for appid in started {
         guard let download = downloads[appid], let game = games[appid], seen.insert(appid).inserted
         else { continue }
-        entries.append(DownloadEntry(game: game, status: .active(download)))
+        entries.append(DownloadEntry(game: game, status: .active(download), update: updates.contains(appid)))
+    }
+    for appid in queued {
+        guard let game = games[appid], seen.insert(appid).inserted else { continue }
+        entries.append(DownloadEntry(game: game, status: .active(StoreDownload(done: 0, total: 0, phase: queuedPhase)),
+                                     update: true))
     }
     let finished = Set(completed)
     let paused = games.values.compactMap { game -> DownloadEntry? in
         guard !seen.contains(game.id), !finished.contains(game.id),
               case .downloading(let done, let total) = game.install else { return nil }
-        return DownloadEntry(game: game, status: .paused(done: done, total: total))
+        return DownloadEntry(game: game, status: .paused(done: done, total: total), update: game.updating)
     }
     entries += paused.sorted { $0.game.name.localizedStandardCompare($1.game.name) == .orderedAscending }
     seen.formUnion(paused.map(\.id))
     for appid in completed where !seen.contains(appid) {
         guard let game = games[appid] else { continue }
         seen.insert(appid)
-        entries.append(DownloadEntry(game: game, status: .installed))
+        entries.append(DownloadEntry(game: game, status: .installed, update: updates.contains(appid)))
     }
     return entries
 }
+
+// The phase a queued update lists with: no download is running for it yet.
+let queuedPhase = "queued"
 
 struct DownloadSummary: Equatable {
     let count: Int

@@ -4,7 +4,8 @@ import SwiftUI
 @MainActor
 func downloadEntries(library: Library, service: SteamService) -> [DownloadEntry] {
     downloadEntries(games: withSteamRuntime(library.games), downloads: service.downloads, order: service.downloadOrder,
-                    completed: service.completed).filter { !service.cancelling.contains($0.id) }
+                    completed: service.completed, updates: service.updateRuns, queued: service.updateQueue)
+        .filter { !service.cancelling.contains($0.id) }
 }
 
 @MainActor

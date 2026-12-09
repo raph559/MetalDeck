@@ -49,7 +49,7 @@ extension DownloadEntry {
     // and isn't started again this launch, so stopping it is cancelling it.
     var action: (title: String, symbol: String) {
         switch status {
-        case .active: return hasPage ? ("Pause", "pause.fill") : ("Cancel", "xmark")
+        case .active: return queued ? ("Cancel", "xmark") : hasPage ? ("Pause", "pause.fill") : ("Cancel", "xmark")
         case .paused: return ("Resume", "arrow.down")
         case .installed: return ("Play", "play.fill")
         }
@@ -58,10 +58,16 @@ extension DownloadEntry {
     // Steam's runtime is not a game of the library: it has no page.
     var hasPage: Bool { game.id != steamRuntimeAppID }
 
+    // An update waiting its turn: X takes it out of the queue.
+    var queued: Bool {
+        if case .active(let download) = status { return download.phase == queuedPhase }
+        return false
+    }
+
     // A game's download, running or paused, can be cancelled: it stops and what it wrote is removed. The runtime's X
-    // already cancels it.
+    // already cancels it, and an update only stops: the game it updates stays.
     var cancellable: Bool {
-        guard hasPage else { return false }
+        guard hasPage, !update else { return false }
         switch status {
         case .active, .paused: return true
         case .installed: return false
@@ -154,8 +160,10 @@ func downloadLines(_ entry: DownloadEntry, rate: Double?) -> DownloadLines {
             return DownloadLines(state: "Preparing", done: "Connecting to Steam's servers", pace: "")
         case "registering":
             return DownloadLines(state: "Finishing", done: "Adding the game to the library", pace: "")
+        case queuedPhase:
+            return DownloadLines(state: "Queued", done: "Waiting its turn", pace: "")
         default:
-            let state = download.phase == "shared" ? "Shared files" : "Downloading"
+            let state = download.phase == "shared" ? "Shared files" : entry.update ? "Updating" : "Downloading"
             guard download.total > 0 else { return DownloadLines(state: state, done: "Working out the size", pace: "") }
             var pace = ""
             if let rate {
@@ -167,13 +175,15 @@ func downloadLines(_ entry: DownloadEntry, rate: Double?) -> DownloadLines {
             return DownloadLines(state: state, done: part(download.done, of: download.total), pace: pace)
         }
     case .paused(let done, let total):
-        return DownloadLines(state: "Paused", done: done > 0 && total > 0 ? part(done, of: total) : "Partly downloaded",
+        return DownloadLines(state: entry.update ? "Update paused" : "Paused",
+                             done: done > 0 && total > 0 ? part(done, of: total) : entry.update ? "Not finished" : "Partly downloaded",
                              pace: "")
     case .installed:
+        let state = entry.update ? "Updated" : "Installed"
         if case .installed(_, let bytes) = entry.game.install, bytes > 0 {
-            return DownloadLines(state: "Installed", done: formatSize(bytes: bytes), pace: "")
+            return DownloadLines(state: state, done: formatSize(bytes: bytes), pace: "")
         }
-        return DownloadLines(state: "Installed", done: "Ready to play", pace: "")
+        return DownloadLines(state: state, done: "Ready to play", pace: "")
     }
 }
 
@@ -205,9 +215,10 @@ enum DownloadOption: Equatable {
 // Options' answers for an entry: what X does when it can, cancelling a game's download, and the game's page.
 func downloadOptions(_ entry: DownloadEntry, canAct: Bool) -> [DownloadOption] {
     guard entry.hasPage else { return entry.group == .downloading ? [.stop] : [] }
+    // An update stops and resumes; it has no Cancel, which would remove the game it updates.
     switch entry.status {
-    case .active: return [.pause, .cancel, .page]
-    case .paused: return (canAct ? [.resume] : []) + [.cancel, .page]
+    case .active: return entry.queued ? [.stop, .page] : [.pause] + (entry.update ? [] : [.cancel]) + [.page]
+    case .paused: return (canAct ? [.resume] : []) + (entry.update ? [] : [.cancel]) + [.page]
     case .installed: return (canAct ? [.play] : []) + [.page]
     }
 }
