@@ -32,8 +32,8 @@ public final class MDHome: NSObject {
         state.libraryRead = { [weak service] library in service?.libraryRead(library) }
         service.ask = { [weak state] prompt in state?.ask(prompt) }
         // Steam writes the playtime a little after the game ends.
-        service.onGameEnded = { [weak state] appid in
-            state?.gameEnded(appid)
+        service.onGameEnded = { [weak state] _ in
+            state?.gameEnded()
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { state?.reload() }
         }
         root.onAppear = { [weak model] window in model?.appeared(in: window) }

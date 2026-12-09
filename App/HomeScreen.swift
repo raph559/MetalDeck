@@ -226,13 +226,13 @@ final class HomeState: ObservableObject {
         flag.on.toggle()
     }
 
-    // The game's menus go with it; its page shows what changed.
-    func gameEnded(_ appid: UInt32) {
+    // The game's menus go with it. The home stays on the screen the game was started from: the home, the library, the
+    // game's page or its launch options.
+    func gameEnded() {
         overlay = nil
         menuOpen = false
         quickOpen = false
         powerOpen = false
-        page = appid
         reload()
     }
 
