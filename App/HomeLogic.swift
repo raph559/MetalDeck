@@ -820,11 +820,26 @@ final class PromptFlag {
     }
 }
 
-// `launch` is the launch options screen: its entries and the switch, with B or a tap outside for Cancel.
-enum PromptLayout { case stacked, row, list, launch }
+// A number typed on a question's own keypad. The asker keeps it, so the answer it runs reads what was typed.
+final class PromptNumber {
+    var entry: NumberEntry
+    // Shown while nothing is typed: what is set now.
+    let placeholder: String
+    let unit: String
 
-// What the controller can stand on in a question: an answer or the checkbox.
-enum PromptTarget: Equatable { case choice(Int), flag }
+    init(_ entry: NumberEntry, placeholder: String, unit: String) {
+        self.entry = entry
+        self.placeholder = placeholder
+        self.unit = unit
+    }
+}
+
+// `launch` is the launch options screen: its entries and the switch, with B or a tap outside for Cancel. `number` is
+// a keypad for its PromptNumber, with the way out and the answer under it.
+enum PromptLayout { case stacked, row, list, launch, number }
+
+// What the controller can stand on in a question: an answer, the checkbox, or a key of the keypad.
+enum PromptTarget: Equatable { case choice(Int), flag, key(NumberKey) }
 
 struct Prompt: Identifiable {
     let id = UUID()
@@ -840,6 +855,7 @@ struct Prompt: Identifiable {
     var game: Game?
     var space: InstallSpace?
     var flag: PromptFlag?
+    var number: PromptNumber?
     // The message says why the main answer can't be taken.
     var problem = false
     // The answer the controller starts on.
@@ -848,8 +864,12 @@ struct Prompt: Identifiable {
     // B and a tap outside: the cancel answer, if the question has one.
     var cancel: Int? { choices.firstIndex { $0.role == .cancel } }
 
-    // In the order they are drawn: the answers, with the checkbox before the cancel one. A greyed answer is skipped.
+    // In the order they are drawn: the answers, with the checkbox before the cancel one. A greyed answer is skipped,
+    // but on a keypad, whose answer waits for a number, both stay where they are.
     var targets: [PromptTarget] {
+        if layout == .number {
+            return numberPadRows.joined().map(PromptTarget.key) + choices.indices.map(PromptTarget.choice)
+        }
         var targets = choices.indices.filter { choices[$0].enabled && (layout != .launch || choices[$0].role != .cancel) }
             .map(PromptTarget.choice)
         if flag != nil {
@@ -862,7 +882,14 @@ struct Prompt: Identifiable {
         return targets
     }
 
-    var focusIndex: Int { targets.firstIndex(of: .choice(focus)) ?? 0 }
+    var focusIndex: Int { targets.firstIndex(of: layout == .number ? .key(numberPadStart) : .choice(focus)) ?? 0 }
+
+    // Whether the answer can be taken now: a keypad's main answer waits for a number other than zero.
+    func takes(_ index: Int) -> Bool {
+        guard choices.indices.contains(index), choices[index].enabled else { return false }
+        guard let number, choices[index].role == .normal else { return true }
+        return number.entry.isPositive
+    }
 }
 
 // Play's question when a game starts in more than one way, each way with what it runs. Cancel hands back nil, so an

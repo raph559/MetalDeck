@@ -227,13 +227,25 @@ func downloadOptions(_ entry: DownloadEntry, canAct: Bool) -> [DownloadOption] {
     }
 }
 
-// The download speed limits, in bytes a second; 0 is none. Seven answers fit in a question, Close included.
-let downloadLimits: [UInt64] = [0, 1, 2, 5, 10, 20].map { $0 * 1_000_000 }
+// The download speed limit's shortcuts, in bytes a second; 0 is none. Any other limit is typed under Custom.
+let downloadLimits: [UInt64] = [0, 1, 2, 5, 10].map { $0 * 1_000_000 }
 
+// The lowest limit kept. A request is paid for in one go, up to a whole chunk of 1 MiB once decompressed, so at this
+// limit the next one waits 2.1 s at most: the bar still moves every two seconds, and the speed shown, measured over
+// five seconds, never sags. The wait comes before a request starts, so the store's stall checks and timeouts never see
+// it. Two downloads at once, a game and Steam's runtime, share it and step every four seconds each.
+let downloadLimitFloor: UInt64 = 500_000
+// The highest that can be typed: three digits before the point.
+let downloadLimitCeiling: UInt64 = 999_900_000
+
+// A limit as it is shown, to the tenth it was typed to: in MB/s, or in KB/s under 1 MB/s.
 func downloadLimitTitle(_ bytesPerSecond: UInt64) -> String {
     guard bytesPerSecond > 0 else { return "No limit" }
-    if bytesPerSecond % 1_000_000 == 0 { return "\(bytesPerSecond / 1_000_000) MB/s" }
-    return formatRate(bytesPerSecond: Double(bytesPerSecond))
+    guard bytesPerSecond >= 1_000_000 else { return formatRate(bytesPerSecond: Double(bytesPerSecond)) }
+    let (whole, rest) = bytesPerSecond.quotientAndRemainder(dividingBy: 1_000_000)
+    if rest == 0 { return "\(whole) MB/s" }
+    guard rest % 100_000 == 0 else { return formatRate(bytesPerSecond: Double(bytesPerSecond)) }
+    return "\(whole).\(rest / 100_000) MB/s"
 }
 
 // Options' line for the limit, with the one set.
@@ -241,23 +253,58 @@ func speedLimitLine(_ bytesPerSecond: UInt64) -> String {
     "\(DownloadOption.limit.title) · \(downloadLimitTitle(bytesPerSecond))"
 }
 
-// The step a kept limit stands on: its own, or the nearest limit if the steps have changed since.
-func downloadLimitIndex(_ bytesPerSecond: UInt64) -> Int {
-    guard bytesPerSecond > 0 else { return 0 }
-    let distance = { (index: Int) in downloadLimits[index].distance(to: bytesPerSecond).magnitude }
-    return downloadLimits.indices.dropFirst().min { distance($0) < distance($1) } ?? 0
+// The shortcut a kept limit is, if it is one.
+func downloadLimitStep(_ bytesPerSecond: UInt64) -> Int? {
+    downloadLimits.firstIndex(of: bytesPerSecond)
 }
 
-// The limit's question: each limit, the one set marked and the controller on it.
-func downloadLimitPrompt(_ current: UInt64, choose: @escaping (UInt64) -> Void) -> Prompt {
-    let index = downloadLimitIndex(current)
-    let choices = downloadLimits.indices.map { at in
-        PromptChoice(title: downloadLimitTitle(downloadLimits[at]), role: .normal,
-                     symbol: at == index ? "checkmark.circle.fill" : "circle") { choose(downloadLimits[at]) }
+// The limit's question: the shortcuts, then Custom, which takes any limit on a keypad. The limit set is marked and the
+// controller starts on it; a limit that is no shortcut is Custom's, with its value.
+func downloadLimitPrompt(_ current: UInt64, choose: @escaping (UInt64) -> Void,
+                         custom: @escaping () -> Void) -> Prompt {
+    let step = downloadLimitStep(current)
+    let mark = { (on: Bool) in on ? "checkmark.circle.fill" : "circle" }
+    let shortcuts = downloadLimits.indices.map { at in
+        PromptChoice(title: downloadLimitTitle(downloadLimits[at]), role: .normal, symbol: mark(at == step)) {
+            choose(downloadLimits[at])
+        }
     }
+    let customTitle = step == nil ? "Custom · \(downloadLimitTitle(current))" : "Custom"
     return Prompt(title: DownloadOption.limit.title, message: "All downloads share it, and it applies at once.",
-                  choices: choices + [PromptChoice(title: "Close", role: .cancel, run: {})], eyebrow: "Downloads",
-                  layout: .list, focus: index)
+                  choices: shortcuts + [PromptChoice(title: customTitle, role: .normal, symbol: mark(step == nil),
+                                                     run: custom),
+                                        PromptChoice(title: "Close", role: .cancel, run: {})],
+                  eyebrow: "Downloads", layout: .list, focus: step ?? downloadLimits.count)
+}
+
+// The limit a typed value sets, in MB/s to a tenth, raised to the floor; nil while nothing or zero is typed, since No
+// limit is in the list.
+func downloadLimit(typed entry: NumberEntry) -> UInt64? {
+    guard entry.isPositive, let bytes = entry.value(times: 1_000_000) else { return nil }
+    return min(max(bytes, downloadLimitFloor), downloadLimitCeiling)
+}
+
+// What the keypad shows before anything is typed: the limit set, in the MB/s it is typed in.
+func downloadLimitPlaceholder(_ bytesPerSecond: UInt64) -> String {
+    guard bytesPerSecond > 0 else { return "No limit" }
+    let (whole, rest) = bytesPerSecond.quotientAndRemainder(dividingBy: 1_000_000)
+    let tenths = (rest + 50_000) / 100_000
+    return tenths == 0 ? "\(whole) MB/s" : tenths == 10 ? "\(whole + 1) MB/s" : "\(whole).\(tenths) MB/s"
+}
+
+// Custom's question: a limit in MB/s typed on the question's keypad, one decimal at most. Set waits for a number other
+// than zero, and a limit under the floor is raised to it.
+func customLimitPrompt(_ current: UInt64, set: @escaping (UInt64) -> Void) -> Prompt {
+    let number = PromptNumber(NumberEntry(whole: 3, decimals: 1), placeholder: downloadLimitPlaceholder(current),
+                              unit: "MB/s")
+    let range = "From \(downloadLimitTitle(downloadLimitFloor)) to \(downloadLimitTitle(downloadLimitCeiling))."
+    return Prompt(title: DownloadOption.limit.title,
+                  message: "\(range) All downloads share it, and it applies at once.",
+                  choices: [PromptChoice(title: "Cancel", role: .cancel, run: {}),
+                            PromptChoice(title: "Set", role: .normal) {
+                                if let limit = downloadLimit(typed: number.entry) { set(limit) }
+                            }],
+                  eyebrow: "Downloads", layout: .number, number: number)
 }
 
 // Cancel's question. Keep download is the answer the controller starts on.

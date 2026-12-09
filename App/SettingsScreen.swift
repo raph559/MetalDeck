@@ -70,9 +70,8 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
             SettingsSection(title: "Downloads", items: [
                 SettingItem(id: "downloadLimit", symbol: "speedometer", title: "Download speed limit",
                             note: "Slows downloads to leave room on the network",
-                            value: .choice(downloadLimits.map(downloadLimitTitle),
-                                           downloadLimitIndex(service.downloadLimit), downloadLimits.map { _ in true }) {
-                                service.setDownloadLimit(downloadLimits[$0])
+                            value: .action(downloadLimitTitle(service.downloadLimit)) {
+                                state.askDownloadLimit(service: service)
                             }),
             ]),
             SettingsSection(title: "Startup", items: [

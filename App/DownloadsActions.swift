@@ -14,8 +14,14 @@ extension HomeState {
                    eyebrow: "Download", layout: .list, game: entry.game))
     }
 
+    // The limit's shortcuts, and Custom, which asks for any limit on a keypad.
     func askDownloadLimit(service: SteamService) {
-        ask(downloadLimitPrompt(service.downloadLimit) { service.setDownloadLimit($0) })
+        ask(downloadLimitPrompt(service.downloadLimit, choose: { service.setDownloadLimit($0) },
+                                custom: { [weak self] in self?.askCustomLimit(service: service) }))
+    }
+
+    private func askCustomLimit(service: SteamService) {
+        ask(customLimitPrompt(service.downloadLimit) { service.setDownloadLimit($0) })
     }
 
     // Cancel's question; its answer stops the download if it runs, then removes what it wrote.

@@ -238,7 +238,16 @@ final class InputRouter: HomeActions {
             if next != powerFocus(state.powerFocus, in: power) { Feedback.play(.move) }
             state.powerFocus = next
         case .prompt:
-            if let prompt = state.prompt { moveFocus(&state.promptFocus, by: step, count: prompt.targets.count) }
+            guard let prompt = state.prompt else { break }
+            if prompt.layout == .number, let from = state.promptTarget {
+                let to = prompt.padMove(from: from, direction)
+                if to != from, let index = prompt.targets.firstIndex(of: to) {
+                    state.promptFocus = index
+                    Feedback.play(.move)
+                }
+            } else {
+                moveFocus(&state.promptFocus, by: step, count: prompt.targets.count)
+            }
         case .quick:
             let items = quickItems
             if vertical {
@@ -296,8 +305,21 @@ final class InputRouter: HomeActions {
         case .prompt:
             switch button {
             case .a:
-                Feedback.play(.select)
+                // A key types with its own tick; an answer waiting for a number says nothing.
+                switch state.promptTarget {
+                case .key?: break
+                case .choice(let index)? where state.prompt?.takes(index) == false: break
+                default: Feedback.play(.select)
+                }
                 state.pressPrompt()
+            case .x:
+                if state.prompt?.number != nil { state.typePrompt(.erase) }
+            case .menu:
+                if let prompt = state.prompt, prompt.number != nil,
+                   let set = prompt.choices.firstIndex(where: { $0.role == .normal }), prompt.takes(set) {
+                    Feedback.play(.select)
+                    state.answer(set)
+                }
             case .b:
                 if state.prompt?.cancel != nil {
                     Feedback.play(.back)
