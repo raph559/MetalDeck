@@ -172,8 +172,9 @@ struct SideMenu: View {
         .offset(x: u.leadingShift)
         .overlay(alignment: .bottomLeading) {
             if pad.connected {
-                SideHints(glyphs: pad.glyphs,
-                          hints: [(.a, "Select"), (.b, state.powerOpen ? "Back" : inGame ? "Resume" : "Close")], layout: u)
+                MenuHints(glyphs: pad.glyphs,
+                          hints: [(.a, "Select"), (.b, state.powerOpen ? "Back" : inGame ? "Resume" : "Close")],
+                          measures: .side, layout: u)
                     .modifier(Entrance(shown: shown, offset: CGSize(width: 0, height: u(50)), delay: 0.12, calm: calm))
                     .padding(.leading, u(254) + u.leadingShift)
                     .padding(.bottom, u(97))
@@ -699,7 +700,7 @@ struct MenusOver: View {
                 if menu && inGame {
                     MenuClock(layout: layout)
                         .frame(height: layout(60))
-                        .padding(.top, layout(65.5))
+                        .padding(.top, layout(66.5))
                         .padding(.trailing, layout(279))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .transition(.opacity)
@@ -710,8 +711,7 @@ struct MenusOver: View {
                         .transition(calm ? .opacity : .offset(x: layout.quickWidth))
                 }
                 if quick && pad.connected {
-                    // HintPill counts in units of the same mockups at 920 high.
-                    HintPill(glyphs: pad.glyphs, hints: [(.a, "Select"), (.b, "Close")], unit: layout(1376) / 920)
+                    MenuHints(glyphs: pad.glyphs, hints: [(.a, "Select"), (.b, "Close")], measures: .panel, layout: layout)
                         .padding(.leading, layout(41))
                         .padding(.bottom, layout(42))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
