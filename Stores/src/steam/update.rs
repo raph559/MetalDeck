@@ -143,6 +143,12 @@ pub fn installed_manifests(library: &LibraryRoot, app_id: u32) -> Vec<(u32, u64)
         .collect()
 }
 
+/// The depots an update leaves as they are: the manifest the build now lists is the one the game has installed, so
+/// nothing in them changed and they are neither read nor fetched again, as the client does.
+pub fn unchanged_depots(before: &[(u32, u64)], now: &[(u32, u64)]) -> Vec<(u32, u64)> {
+    now.iter().copied().filter(|pair| before.contains(pair)).collect()
+}
+
 fn same_name(name: &str) -> String {
     name.replace('\\', "/").to_lowercase()
 }
@@ -312,6 +318,14 @@ mod tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_depot_whose_manifest_did_not_change_is_left_alone() {
+        let before = [(10, 100), (11, 110), (12, 120)];
+        let now = [(10, 100), (11, 111), (13, 130)];
+        assert_eq!(unchanged_depots(&before, &now), vec![(10, 100)]);
+        assert!(unchanged_depots(&[], &now).is_empty());
     }
 
     #[test]

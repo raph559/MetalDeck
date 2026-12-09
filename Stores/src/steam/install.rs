@@ -450,6 +450,13 @@ pub fn run(
     progress.save = Some(Box::new(move |done| {
         let _ = register::record_downloaded(&library, app_id, share(done, total, to_download));
     }));
+    // A depot the update leaves as it was counts as done, as one a stopped run finished does.
+    if updating {
+        let now: Vec<(u32, u64)> = game_depots.iter().map(|(p, _)| (p.depot_id, p.manifest_id)).collect();
+        for (depot, manifest) in update::unchanged_depots(&before, &now) {
+            journal.finish_depot(depot, manifest);
+        }
+    }
     for (prepared, _) in &game_depots {
         if journal.is_installed(prepared.depot_id, prepared.manifest_id) {
             progress.credit(depot_bytes(prepared));
