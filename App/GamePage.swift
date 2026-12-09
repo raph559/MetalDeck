@@ -220,6 +220,8 @@ struct GamePage: View {
         let soft = game.art.hero == nil && game.art.heroBlur == nil
         return ArtView(url: url, game: game, side: p.size.width, placeholder: false)
             .frame(width: p.size.width, height: height)
+            .background(LaunchProbe(game: game.id, depth: 2, corner: 0,
+                                    art: LaunchArt(url: url, side: p.size.width, shaded: true)))
             .blur(radius: soft ? 24 : 0)
             .clipped()
             .scaleEffect(entered || calm ? 1 : 1.04, anchor: .top)

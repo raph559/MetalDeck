@@ -321,6 +321,16 @@ struct LibraryScreen: View {
                     LibraryCell(game: game, download: service.downloads[game.id], selected: selected,
                                 play: selected && game.canRunHere ? homePlay(game, service: service) : nil,
                                 layout: m, fit: fit) { state.playFromLibrary(game, service: service) }
+                        // The picked cover, for a game started from it to grow from there.
+                        .background(alignment: .topLeading) {
+                            if selected {
+                                let cover = CGSize(width: m(LibraryLayout.cover.width) * fit,
+                                                   height: m(LibraryLayout.cover.height) * fit)
+                                LaunchProbe(game: game.id, depth: 1, corner: m(LibraryLayout.coverCorner) * fit,
+                                            art: LaunchArt(url: game.art.cover, side: cover.height))
+                                    .frame(width: cover.width, height: cover.height)
+                            }
+                        }
                         .contentShape(Rectangle())
                         .onTapGesture { tap(index) }
                         .onLongPressGesture {

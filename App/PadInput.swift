@@ -183,7 +183,8 @@ final class InputRouter: HomeActions {
                      modalOpen: state.modalOpen, powerOpen: state.powerOpen, quickOpen: state.quickOpen,
                      menuOpen: state.menuOpen, pageOpen: state.page != nil, section: state.section,
                      keyboardOpen: state.keyboardOpen, signInShown: state.showsSignIn(service),
-                     quitting: state.quitting, promptOpen: state.prompt != nil)
+                     quitting: state.quitting, promptOpen: state.prompt != nil,
+                     launchShown: state.launchShow.map { !$0.back } ?? false)
     }
 
     private var menuItems: [SideMenuItem] { sideMenuItems(inGame: inGame) }

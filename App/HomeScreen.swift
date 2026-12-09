@@ -77,6 +77,8 @@ final class HomeState: ObservableObject {
     @Published var powerFocus = PowerItem.cancel
     // The game whose menus are drawn over it, until they have faded out.
     @Published var overlay: UInt32?
+    // A game starting over the home (LaunchCurtain).
+    @Published var launchShow: LaunchShow?
     @Published var downloadsFocus = ItemFocus<UInt32>()
     @Published var settingsFocus = 0
     // Sign-in, Diagnostics or Logs over the home: the controller leaves the home alone meanwhile.
@@ -549,6 +551,7 @@ struct HomeScreen: View {
         .onChange(of: service.storeState) { newState in
             if newState.isSignedIn { state.reload() }
         }
+        .onChange(of: service.launching) { state.launchChanged($0, playing: service.playing) }
         .onChange(of: service.notice) { notice in
             guard notice != nil else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
@@ -624,6 +627,13 @@ struct HomeScreen: View {
                     .allowsHitTesting(false)
                     .transition(.opacity)
                     .zIndex(1.5)
+            }
+            if let show = state.launchShow {
+                LaunchCurtain(show: show, game: state.library.games[show.game], service: service) {
+                    if state.launchShow?.id == show.id { state.launchShow = nil }
+                }
+                .id(show.id)
+                .zIndex(1.8)
             }
             MenusOver(state: state, service: service, pad: pad, game: nil, inGame: false, insets: insets)
                 .zIndex(2)
@@ -1210,6 +1220,15 @@ private struct CoverRow: View {
                            grow: Self.grow, lift: Self.lift(u), aside: Self.aside(u)))
             .padding(.top, u(open ? 88.5 : 0))
             .frame(width: slot(open: open, focused: false))
+            .background(alignment: .topLeading) {
+                if focused {
+                    LaunchProbe(game: game.id, depth: 0, corner: u(CoverSize.focused.width) * 0.075,
+                                art: LaunchArt(url: game.art.cover, side: u(CoverSize.focused.height)))
+                        .frame(width: u(CoverSize.focused.width), height: u(CoverSize.focused.height))
+                        .padding(.leading, (slot(open: true, focused: true) - u(CoverSize.focused.width)) / 2)
+                        .padding(.top, u(11))
+                }
+            }
             .anchorPreference(key: FocusedCover.self, value: .bounds) { focused ? $0 : nil }
             // The focused cover's light falls behind its neighbours on both sides.
             .zIndex(focused ? 0 : 1)

@@ -240,6 +240,8 @@ struct InputContext {
     var signInShown = false
     var quitting = false
     var promptOpen = false
+    // A game's picture fills the screen while it starts.
+    var launchShown = false
 }
 
 enum InputTarget: Equatable {
@@ -262,6 +264,8 @@ func inputTarget(_ context: InputContext) -> InputTarget {
     if context.powerOpen { return .power }
     if context.quickOpen { return .quick }
     if context.menuOpen { return .menu }
+    // Nothing under a starting game's picture moves, though the menus still open over it.
+    if context.launchShown { return .ignore }
     if context.pageOpen { return .page }
     switch context.section {
     case .library: return context.keyboardOpen ? .keyboard : .library
