@@ -4,9 +4,11 @@ import UIKit
 // to the game's screen, where touch is the mouse. What the controls hold goes to the guest as soon as it changes.
 final class TouchControlsView: UIView {
     var haptics = true
-    // The safe area changed: MetalDeck's own layouts follow it.
-    var insetsChanged: (() -> Void)?
+    // The screen's size or safe area changed (a turn, a window resized): MetalDeck's own layouts follow it.
+    var screenChanged: (() -> Void)?
     private(set) var layout = TouchLayout(controls: [])
+    // The view's bounds and safe area, and the scale the controls take on them.
+    private(set) var screen = TouchScreen(bounds: .zero)
     private var views: [Int: TouchControlView] = [:]
     private var holds: [ObjectIdentifier: Hold] = [:]
     private var armsHeld: [Int: Arms] = [:]
@@ -55,18 +57,23 @@ final class TouchControlsView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let now = TouchScreen(bounds: bounds, insets: TouchInsets(safeAreaInsets))
+        let changed = now != screen
+        screen = now
         for control in layout.controls {
             guard let view = views[control.id] else { continue }
-            let frame = control.frame(in: bounds)
+            let frame = control.frame(on: screen)
             let center = keptOnScreen(CGPoint(x: frame.midX, y: frame.midY), size: frame.size, bounds: bounds)
+            view.scale = screen.scale
             view.bounds = CGRect(origin: .zero, size: frame.size)
             view.center = center
         }
+        if changed { screenChanged?() }
     }
 
     override func safeAreaInsetsDidChange() {
         super.safeAreaInsetsDidChange()
-        insetsChanged?()
+        setNeedsLayout()
     }
 
     func prepareHaptics() {
@@ -193,7 +200,8 @@ final class TouchControlsView: UIView {
                 view.show(pressed: !fingers.isEmpty)
             case .trigger:
                 let top = Double(resting(view).minY)
-                let pull = fingers.map { triggerPull(depth: Double($0.location.y) - top, travel: control.travel) }.max()
+                let travel = control.travel * screen.scale
+                let pull = fingers.map { triggerPull(depth: Double($0.location.y) - top, travel: travel) }.max()
                 if let pull {
                     let analog = control.analogTrigger
                     if let analog { frame.pull(analog, triggerValue(pull)) }
@@ -204,7 +212,8 @@ final class TouchControlsView: UIView {
             case .dpad:
                 let arms = fingers.reduce(Arms()) { held, finger in
                     held.union(dpadArms(dx: Double(finger.location.x - finger.origin.x),
-                                        dy: Double(finger.location.y - finger.origin.y), radius: control.width / 2))
+                                        dy: Double(finger.location.y - finger.origin.y),
+                                        radius: Double(resting(view).width) / 2))
                 }
                 if arms != armsHeld[control.id] ?? Arms() {
                     if !arms.isEmpty && haptics { selection.selectionChanged() }
@@ -227,7 +236,7 @@ final class TouchControlsView: UIView {
     }
 
     private func drive(_ control: TouchControl, finger: Hold, view: TouchControlView, frame: inout TouchFrame) {
-        let radius = (control.floating ? control.stickSize : control.width) / 2
+        let radius = control.floating ? control.stickSize * screen.scale / 2 : Double(resting(view).width) / 2
         let dx = Double(finger.location.x - finger.origin.x), dy = Double(finger.location.y - finger.origin.y)
         let position = stickPosition(dx: dx, dy: dy, radius: radius, deadZone: control.deadZone)
         if position.x != 0 || position.y != 0 { taps[control.id]?.move() }

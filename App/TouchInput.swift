@@ -256,13 +256,22 @@ func touchEvents(from old: TouchFrame, to new: TouchFrame) -> [TouchEvent] {
     return events
 }
 
-// Whether a point is on a control: in its round or rounded shape, give or take a margin. A floating stick takes the
-// whole area a finger starts it in.
+// A target for a finger is never under 44 points a side: a smaller control's zone grows around it to that.
+let minimumTouch = 44.0
+
+func touchZone(_ frame: CGRect) -> CGRect {
+    frame.insetBy(dx: -max(minimumTouch - Double(frame.width), 0) / 2,
+                  dy: -max(minimumTouch - Double(frame.height), 0) / 2)
+}
+
+// Whether a point is on a control: in its round or rounded shape, grown to the smallest target and give or take a
+// margin. A floating stick takes the whole area a finger starts it in.
 func controlContains(_ control: TouchControl, frame: CGRect, point: CGPoint, margin: Double) -> Bool {
-    let width = Double(frame.width), height = Double(frame.height)
+    let zone = touchZone(frame)
+    let width = Double(zone.width), height = Double(zone.height)
     let radius = control.kind == .stick && control.floating ? 0 : min(width, height) / 2
-    let inner = (x: Double(frame.minX) + radius, y: Double(frame.minY) + radius,
-                 maxX: Double(frame.maxX) - radius, maxY: Double(frame.maxY) - radius)
+    let inner = (x: Double(zone.minX) + radius, y: Double(zone.minY) + radius,
+                 maxX: Double(zone.maxX) - radius, maxY: Double(zone.maxY) - radius)
     let px = Double(point.x), py = Double(point.y)
     let dx = px < inner.x ? inner.x - px : px > inner.maxX ? px - inner.maxX : 0
     let dy = py < inner.y ? inner.y - py : py > inner.maxY ? py - inner.maxY : 0

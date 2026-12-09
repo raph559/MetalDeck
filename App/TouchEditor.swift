@@ -34,7 +34,7 @@ final class TouchEditorModel: ObservableObject {
     @Published var ask: Ask?
     private let started: TouchLayout
     // The screen, as the editor was laid out.
-    var bounds = CGRect.zero
+    var screen = TouchScreen(bounds: .zero)
     var finish: ((Bool) -> Void)?
     // A line for the log for each thing the player does in the editor, so it can be checked on the phone.
     var note: ((String) -> Void)?
@@ -83,8 +83,8 @@ final class TouchEditorModel: ObservableObject {
     }
 
     func add(_ kind: TouchControlKind) {
-        let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let control = newControl(kind, id: layout.nextID, family: family, center: center, bounds: bounds)
+        let center = CGPoint(x: screen.bounds.midX, y: screen.bounds.midY)
+        let control = newControl(kind, id: layout.nextID, family: family, center: center, screen: screen)
         layout.controls.append(control)
         adding = false
         selected = control.id
@@ -134,7 +134,7 @@ final class TouchEditorModel: ObservableObject {
 
     func setFloating(_ floating: Bool) {
         guard let control else { return }
-        update(settingFloating(floating, on: control, bounds: bounds))
+        update(settingFloating(floating, on: control, screen: screen))
     }
 
     func setTarget(_ target: StickTarget) {
@@ -266,6 +266,8 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
 
     required init?(coder: NSCoder) { nil }
 
+    private var screen: TouchScreen { TouchScreen(bounds: bounds, insets: TouchInsets(safeAreaInsets)) }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         sync(model.layout)
@@ -282,17 +284,20 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
                 if !calm { view.transform = CGAffineTransform(scaleX: 0.7, y: 0.7) }
             }, completion: { _ in view.removeFromSuperview() })
         }
+        let screen = self.screen
         for control in layout.controls {
-            let frame = control.frame(in: bounds)
+            let frame = control.frame(on: screen)
             let center = keptOnScreen(CGPoint(x: frame.midX, y: frame.midY), size: frame.size, bounds: bounds)
             if let view = views[control.id] {
                 if view.control != control { view.apply(control) }
+                view.scale = screen.scale
                 if case .move(let id, _, _) = drag, id == control.id { continue }
                 view.bounds = CGRect(origin: .zero, size: frame.size)
                 view.center = center
             } else {
                 let view = TouchControlView(control: control)
                 view.editing = true
+                view.scale = screen.scale
                 view.bounds = CGRect(origin: .zero, size: frame.size)
                 view.center = center
                 insertSubview(view, belowSubview: handle)
@@ -396,14 +401,14 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
             case .resize(let id, let size, let finger)?:
                 guard let control = model.layout.control(id) else { return }
                 let wanted = CGSize(width: size.width + (point.x - finger.x) * 2, height: size.height + (point.y - finger.y) * 2)
-                model.update(resizingControl(control, to: wanted))
+                model.update(resizingControl(control, to: wanted, scale: screen.scale))
             case nil:
                 break
             }
         default:
             if case .move(let id, _, _)? = drag, let view = views[id], let control = model.layout.control(id) {
                 drag = nil
-                model.update(movingControl(control, to: view.center, bounds: bounds))
+                model.update(movingControl(control, to: view.center, screen: screen))
             }
             drag = nil
             drawGuides(nil)
@@ -417,8 +422,10 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
             pinchStart = control.size
         case .changed:
             guard let start = pinchStart else { return }
-            model.update(resizingControl(control, to: CGSize(width: start.width * gesture.scale,
-                                                              height: start.height * gesture.scale)))
+            let scale = screen.scale
+            model.update(resizingControl(control, to: CGSize(width: Double(start.width * gesture.scale) * scale,
+                                                              height: Double(start.height * gesture.scale) * scale),
+                                         scale: scale))
         default:
             pinchStart = nil
         }
@@ -455,15 +462,17 @@ final class TouchEditorController: UIViewController {
     private var refreshing = false
     private var panelLeading: Bool?
     private var laidOutLogged = false
-    // The screen and safe area the chrome was last framed for.
+    // The screen and safe area the chrome was last framed for, and its sizes there.
     private var framedFor: (bounds: CGRect, insets: UIEdgeInsets)?
+    private var metrics: EditorMetrics?
 
     init(model: TouchEditorModel) {
         self.model = model
         canvas = TouchEditorCanvas(model: model)
-        bar = UIHostingController(rootView: TouchEditorBar(state: EditorBarState(model), act: { _ in }))
-        palette = UIHostingController(rootView: AddPalette(add: { _ in }))
-        panel = UIHostingController(rootView: PanelRoot(model: model))
+        let metrics = EditorMetrics(scale: 1)
+        bar = UIHostingController(rootView: TouchEditorBar(state: EditorBarState(model), metrics: metrics, act: { _ in }))
+        palette = UIHostingController(rootView: AddPalette(metrics: metrics, add: { _ in }))
+        panel = UIHostingController(rootView: PanelRoot(model: model, metrics: metrics))
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -491,7 +500,7 @@ final class TouchEditorController: UIViewController {
             view.addSubview(host.view)
             host.didMove(toParent: self)
         }
-        palette.rootView = AddPalette { [weak self] kind in self?.model.add(kind) }
+
         for hidden in [palette.view!, panel.view!] {
             hidden.alpha = 0
             hidden.isHidden = true
@@ -506,7 +515,15 @@ final class TouchEditorController: UIViewController {
         let bounds = view.bounds, insets = view.safeAreaInsets
         if let framed = framedFor, framed.bounds == bounds, framed.insets == insets { return }
         framedFor = (bounds, insets)
-        model.bounds = bounds
+        let screen = TouchScreen(bounds: bounds, insets: TouchInsets(insets))
+        model.screen = screen
+        // Sizes and fonts follow the screen's scale.
+        let metrics = EditorMetrics(scale: screen.scale)
+        if metrics != self.metrics {
+            self.metrics = metrics
+            palette.rootView = AddPalette(metrics: metrics) { [weak self] kind in self?.model.add(kind) }
+            panel.rootView = PanelRoot(model: model, metrics: metrics)
+        }
         refresh(animated: false)
     }
 
@@ -557,30 +574,34 @@ final class TouchEditorController: UIViewController {
     // The bar stands where no control is under it while nothing is picked, the controls to add beside it; the panel of
     // the control picked takes the side of the screen away from that control.
     private func refresh(animated: Bool) {
-        let bounds = view.bounds
-        guard bounds.width > 0, bounds.height > 0 else { return }
-        let area = bounds.inset(by: view.safeAreaInsets)
+        let screen = model.screen, bounds = screen.bounds
+        guard bounds.width > 0, bounds.height > 0, let metrics else { return }
+        let area = screen.area
         let barShown = model.selected == nil
         var barFrame = CGRect.zero
         if barShown {
-            bar.rootView = TouchEditorBar(state: EditorBarState(model)) { [weak self] action in self?.act(action) }
-            let size = bar.sizeThatFits(in: CGSize(width: bounds.width - 20, height: 120))
-            let center = barCenter(size: size, area: area, controls: model.layout.controls.map { $0.frame(in: bounds) })
+            bar.rootView = TouchEditorBar(state: EditorBarState(model), metrics: metrics) { [weak self] action in
+                self?.act(action)
+            }
+            let size = bar.sizeThatFits(in: CGSize(width: bounds.width - 20, height: 200))
+            let center = barCenter(size: size, area: area, controls: model.layout.controls.map { $0.frame(on: screen) })
             barFrame = CGRect(x: Double(center.x - size.width / 2), y: Double(center.y - size.height / 2),
                               width: Double(size.width), height: Double(size.height))
             place(bar.view, barFrame, animated: animated && !bar.view.isHidden && bar.view.alpha > 0)
             if !laidOutLogged {
                 laidOutLogged = true
-                model.note?(String(format: "laid out on a %.0fx%.0f screen, safe area %.0f %.0f %.0f %.0f, bar at %.0f,%.0f %.0fx%.0f",
-                                   bounds.width, bounds.height, view.safeAreaInsets.top, view.safeAreaInsets.left,
-                                   view.safeAreaInsets.bottom, view.safeAreaInsets.right, barFrame.minX, barFrame.minY,
-                                   barFrame.width, barFrame.height))
+                let insets = screen.insets
+                model.note?(String(format: "laid out on a %.0fx%.0f screen, safe area %.0f %.0f %.0f %.0f, scale %.3f, "
+                                   + "bar at %.0f,%.0f %.0fx%.0f", Double(bounds.width), Double(bounds.height),
+                                   insets.top, insets.left, insets.bottom, insets.right, screen.scale,
+                                   Double(barFrame.minX), Double(barFrame.minY), Double(barFrame.width),
+                                   Double(barFrame.height)))
             }
         }
         reveal(bar.view, barShown, from: .zero, scale: 0.96, animated: animated)
         let paletteShown = barShown && model.adding
         if paletteShown {
-            let size = palette.sizeThatFits(in: CGSize(width: bounds.width - 20, height: 200))
+            let size = palette.sizeThatFits(in: CGSize(width: bounds.width - 20, height: 400))
             let center = paletteCenter(bar: barFrame, size: size, bounds: bounds)
             place(palette.view, CGRect(x: Double(center.x - size.width / 2), y: Double(center.y - size.height / 2),
                                        width: Double(size.width), height: Double(size.height)), animated: false)
@@ -588,9 +609,9 @@ final class TouchEditorController: UIViewController {
         reveal(palette.view, paletteShown, from: CGPoint(x: 0, y: barFrame.midY < bounds.midY ? -12 : 12),
                animated: animated)
         if let control = model.control {
-            let controlFrame = control.frame(in: bounds)
+            let controlFrame = control.frame(on: screen)
             let leading = controlFrame.midX > bounds.midX
-            let frame = editorPanelFrame(control: controlFrame, bounds: bounds, area: area)
+            let frame = editorPanelFrame(control: controlFrame, screen: screen)
             if panelLeading != nil && panelLeading != leading && !panel.view.isHidden {
                 // To the other side: out where it was, in where it goes.
                 panelLeading = leading

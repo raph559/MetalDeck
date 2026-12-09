@@ -75,7 +75,7 @@ final class TouchControls: ObservableObject {
     func attach(to session: MetalSessionController, pad: PadInput) {
         overlay.frame = session.view.bounds
         session.addControlsView(overlay)
-        overlay.insetsChanged = { [weak self] in self?.update() }
+        overlay.screenChanged = { [weak self] in self?.update() }
         pad.$connected
             .sink { [weak self] connected in
                 guard let self, connected != self.controllerConnected else { return }
@@ -111,9 +111,9 @@ final class TouchControls: ObservableObject {
             if shown { disappear() }
             return
         }
-        let insets = TouchInsets(overlay.safeAreaInsets)
-        if overlay.window != nil { measureOutside(insets) }
-        let (layout, scope) = layouts.inUse(game: game, family: family, insets: insets)
+        let screen = TouchScreen(bounds: overlay.bounds, insets: TouchInsets(overlay.safeAreaInsets))
+        if overlay.window != nil { upgrade(on: screen) }
+        let (layout, scope) = layouts.inUse(game: game, family: family, on: screen)
         if layout != overlay.layout { overlay.apply(layout) }
         if !shown || scope != shownScope {
             log?("MetalDeck: on-screen controls shown (\(mode.title)\(controllerConnected ? ", a controller is connected" : "")), "
@@ -123,12 +123,14 @@ final class TouchControls: ObservableObject {
         if !shown { appear() }
     }
 
-    // Builds 209 and 210 kept places measured from the safe area: the first time this screen's insets are known, they
-    // are measured from the screen's edges instead, each control staying where it was.
-    private func measureOutside(_ insets: TouchInsets) {
-        guard layouts.measuredInside else { return }
-        layouts = layouts.measuredOutside(insets)
-        log?("MetalDeck: on-screen controls' layouts now measured from the screen's edges")
+    // Builds 209 to 213 kept their layouts in this screen's points: the first time the screen is known, they are kept
+    // in the iPhone 16 Pro's units from the screen's edges instead, each control staying where it was.
+    private func upgrade(on screen: TouchScreen) {
+        guard layouts.upgradeNeeded else { return }
+        let from = layouts.version
+        layouts = layouts.upgraded(on: screen)
+        log?("MetalDeck: on-screen controls' layouts of version \(from) kept in the iPhone 16 Pro's units, at a scale of "
+             + String(format: "%.3f", screen.scale))
         write()
     }
 
@@ -185,12 +187,12 @@ final class TouchControls: ObservableObject {
 
     private func openEditor(game: UInt32?, family: TouchFamily) {
         guard editor == nil, let root, let host = root.view else { return }
-        let insets = TouchInsets(host.safeAreaInsets)
-        if host.window != nil { measureOutside(insets) }
-        let familyLayout = layouts.layout(for: family, insets: insets)
-        let layout = game.map { layouts.inUse(game: $0, family: family, insets: insets).layout } ?? familyLayout
+        let screen = TouchScreen(bounds: host.bounds, insets: TouchInsets(host.safeAreaInsets))
+        if host.window != nil { upgrade(on: screen) }
+        let familyLayout = layouts.layout(for: family, on: screen)
+        let layout = game.map { layouts.inUse(game: $0, family: family, on: screen).layout } ?? familyLayout
         let model = TouchEditorModel(layout: layout, family: family, familyLayout: familyLayout,
-                                     builtIn: .builtIn(family, insets: insets), gameID: game,
+                                     builtIn: .builtIn(family, on: screen), gameID: game,
                                      gameName: game.flatMap { gameName?($0) })
         model.finish = { [weak self] keep in self?.closeEditor(keeping: keep) }
         model.note = { [weak self] line in self?.log?("MetalDeck: on-screen controls editor: \(line)") }

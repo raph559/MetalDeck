@@ -43,6 +43,10 @@ final class TouchControlView: UIView {
     private var stickOrigin: CGPoint?
     private var knobOffset = CGPoint.zero
     // In the editor a floating stick's area is drawn.
+    // The screen's scale, for a floating stick's size; the rest follows the view's own size.
+    var scale = 1.0 {
+        didSet { if scale != oldValue { setNeedsLayout() } }
+    }
     var editing = false {
         didSet { setNeedsLayout() }
     }
@@ -132,9 +136,10 @@ final class TouchControlView: UIView {
         case .stick:
             plate.path = floating ? nil : UIBezierPath(ovalIn: bounds).cgPath
         }
-        let pointSize = min(max(short * 0.34, 11), 26)
-        label.font = .systemFont(ofSize: control.kind == .stick ? pointSize * 0.62 : pointSize, weight: .bold)
-        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+        let stick = control.kind == .stick
+        label.font = .systemFont(ofSize: CGFloat(controlLabelSize(shortSide: Double(short), stick: stick)), weight: .bold)
+        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(
+            pointSize: CGFloat(controlLabelSize(shortSide: Double(short), stick: false)), weight: .semibold)
         if control.kind == .stick {
             layoutStick()
         } else {
@@ -146,7 +151,7 @@ final class TouchControlView: UIView {
     }
 
     private var stickRadius: CGFloat {
-        CGFloat(control.floating ? control.stickSize : control.width) / 2
+        control.floating ? CGFloat(control.stickSize * scale) / 2 : min(bounds.width, bounds.height) / 2
     }
 
     // The stick's base where the finger landed, or for a floating stick at rest, in its area's middle; the knob at the
