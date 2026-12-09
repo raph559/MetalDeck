@@ -572,7 +572,6 @@ struct HomeScreen: View {
                            section: state.section, padConnected: pad.connected)
                     Spacer()
                 }
-                .background(alignment: .top) { TopBlur(layout: layout) }
             }
             .scaleEffect(covered && !calm ? 0.94 : 1)
             switch state.section {
@@ -741,28 +740,83 @@ private struct Backdrop: View {
     }
 }
 
-// A blur behind the top bar, fading out under it, so the bar stays readable over the rows that scroll up beneath.
-private struct TopBlur: View {
-    let layout: HomeLayout
+// A blur over what scrolls up under the top bar, fading out below it, and only while something does. UIKit's dark
+// blur with its tint layer hidden, so it only blurs: SwiftUI's materials lay a grey veil over theirs.
+private struct BarBlur: UIViewRepresentable {
+    let shown: Bool
+    // How far down, as a share of its height, it stays fully blurred before it fades out.
+    let solid: CGFloat
 
-    var body: some View {
-        let u = layout
-        let barFoot = u.barTop + u.barHeight
-        // It ends above the focused cover's breathing light, which would make it draw again on every frame.
-        let height = barFoot + u(30)
-        let solid = (barFoot - u(8)) / height
-        let night = Color(hex: 0x0e131d)
-        ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: solid),
-                                             .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-            LinearGradient(stops: [.init(color: night.opacity(0.35), location: 0),
-                                   .init(color: night.opacity(0.2), location: solid),
-                                   .init(color: night.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+    func makeUIView(context: Context) -> BarBlurView { BarBlurView() }
+
+    func updateUIView(_ view: BarBlurView, context: Context) {
+        view.update(shown: shown, solid: solid)
+    }
+
+    final class BarBlurView: UIView {
+        private let blur = UIVisualEffectView(effect: nil)
+        private let fade = UIView()
+        private let gradient = CAGradientLayer()
+        private var shown = false
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            addSubview(blur)
+            gradient.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+            fade.layer.addSublayer(gradient)
+            blur.mask = fade
         }
-        .frame(height: height)
-        .allowsHitTesting(false)
+
+        required init?(coder: NSCoder) { nil }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            blur.frame = bounds
+            fade.frame = bounds
+            gradient.frame = bounds
+            CATransaction.commit()
+            hideTint()
+        }
+
+        func update(shown: Bool, solid: CGFloat) {
+            gradient.locations = [0, NSNumber(value: Double(solid)), 1]
+            guard shown != self.shown else { return }
+            self.shown = shown
+            UIView.animate(withDuration: 0.3) { self.blur.effect = shown ? UIBlurEffect(style: .dark) : nil }
+            hideTint()
+        }
+
+        // The effect view draws its blur in the view whose layer is a backdrop layer; the others colour it.
+        private func hideTint() {
+            for view in blur.subviews where view !== blur.contentView
+                && !String(describing: type(of: view.layer)).contains("Backdrop") {
+                view.isHidden = true
+            }
+        }
+    }
+}
+
+// Whether the list has scrolled up under the top bar, from iOS 18's scroll geometry.
+private struct TracksRise: ViewModifier {
+    @Binding var risen: Bool
+    let threshold: CGFloat
+
+    static var available: Bool {
+        if #available(iOS 18.0, *) { return true }
+        return false
+    }
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y > threshold }) { _, rose in
+                risen = rose
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -811,10 +865,15 @@ private struct LibraryRows: View {
     let layout: HomeLayout
     // The row at the focused row's place, as the finger leaves the list.
     @State private var under: String?
+    @State private var risen = false
 
     var body: some View {
         let u = layout
         let rows = state.rows
+        let barFoot = u.barTop + u.barHeight
+        // It ends above the focused cover's breathing light, which would make it draw again on every frame.
+        let blurHeight = barFoot + u(30)
+        let lowerRow = state.focus.row > (rows.firstIndex { !$0.isEmpty } ?? 0)
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -841,10 +900,16 @@ private struct LibraryRows: View {
             .modifier(SettlesOnRelease(position: $under, anchor: UnitPoint(
                 x: 0.5, y: (u(RowHeight.above + 25) + u.top) / max(u.size.height, 1)),
                 settle: { id in settle(on: id, proxy: proxy) }))
+            .modifier(TracksRise(risen: $risen, threshold: u(24)))
             .onAppear { show(state.focus.row, with: proxy, animation: nil) }
             .onChange(of: state.focus.row) { row in
                 show(row, with: proxy, animation: .spring(response: 0.4, dampingFraction: 0.9))
             }
+        }
+        .overlay(alignment: .top) {
+            BarBlur(shown: TracksRise.available ? risen : lowerRow, solid: (barFoot - u(8)) / blurHeight)
+                .frame(height: blurHeight)
+                .allowsHitTesting(false)
         }
     }
 
