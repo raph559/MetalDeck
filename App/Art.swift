@@ -1,3 +1,4 @@
+import CoreText
 import ImageIO
 import SwiftUI
 import UIKit
@@ -5,8 +6,9 @@ import UIKit
 // Steam's library art, decoded off the main thread at the size it is shown, never at full size.
 actor ArtLoader {
     static let shared = ArtLoader()
-    // How much of a cover's height its reflection takes.
-    static let reflectionShare: CGFloat = 0.36
+    // A reflection's picture: the cover drawn this wide, with this much room around it for its softened edges.
+    static let reflectionWidth = 200
+    static let reflectionPad = 8
     private nonisolated(unsafe) let cache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
         cache.totalCostLimit = 120 << 20
@@ -18,52 +20,147 @@ actor ArtLoader {
         cache.object(forKey: "\(url.path)#\(maxPixel)" as NSString)
     }
 
-    nonisolated func cachedReflection(_ url: URL) -> CGImage? {
-        cache.object(forKey: "\(url.path)#reflection" as NSString)
+    nonisolated static func reflectionKey(_ game: Game, focused: Bool) -> String {
+        "\(game.art.cover?.path ?? "tile \(game.id) \(game.name)")#reflection\(focused ? " focused" : "")"
     }
 
-    // A cover seen in a pane of glass under it: its foot mirrored and soft, under a milky veil, with the pane's rim
-    // around it, fading out. It is all in the pixels, so nothing is blurred or masked while the row moves.
-    func reflection(_ url: URL) -> CGImage? {
-        if let cached = cachedReflection(url) { return cached }
-        // The picture is decoded well under the size it is drawn, which softens it; the rim stays sharp.
-        guard let cover = image(url, maxPixel: 108), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        let width = 192
-        let full = CGRect(x: 0, y: 0, width: CGFloat(width),
-                          height: CGFloat(width) * CGFloat(cover.height) / CGFloat(max(cover.width, 1)))
-        let height = Int((full.height * Self.reflectionShare).rounded())
-        guard height > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                                  bytesPerRow: 0, space: space,
-                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let fade = CGGradient(colorsSpace: space, colors: [1, 0.78, 0.33, 0].map {
-                  CGColor(red: 0, green: 0, blue: 0, alpha: $0)
-              } as CFArray, locations: [0, 0.3, 0.65, 1]) else { return nil }
+    nonisolated func cachedReflection(_ key: String) -> CGImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    // How opaque a reflection is below the foot of its cover, by distance in cover heights, as measured on the home's
+    // mockup: the focused cover's is fainter and shorter.
+    private static let rowFade: [(at: CGFloat, alpha: CGFloat)] = [
+        (0, 0.26), (0.049, 0.26), (0.086, 0.21), (0.109, 0.175), (0.148, 0.13), (0.2, 0.095), (0.226, 0.08),
+        (0.252, 0.045), (0.278, 0.02), (0.317, 0),
+    ]
+    private static let focusedFade: [(at: CGFloat, alpha: CGFloat)] = [
+        (0, 0.11), (0.07, 0.1), (0.082, 0.09), (0.094, 0.07), (0.107, 0.045), (0.119, 0.024), (0.131, 0.015),
+        (0.15, 0),
+    ]
+
+    // The picture's size in pixels, its cover's foot `reflectionPad` rows from its top.
+    nonisolated static func reflectionSize(focused: Bool) -> (width: Int, height: Int) {
+        let fade = focused ? focusedFade : rowFade
+        let length = Int((CGFloat(reflectionWidth * 3 / 2) * (fade.last?.at ?? 0)).rounded(.up))
+        return (reflectionWidth + 2 * reflectionPad, reflectionPad + length)
+    }
+
+    // A cover reflected on the floor under it: mirrored, softened as by a blur of about 3 mockup units, and fading
+    // out. It is all in the pixels, so nothing is blurred or masked while the row moves. A game without art reflects
+    // the tile drawn in its place.
+    func reflection(of game: Game, focused: Bool) -> CGImage? {
+        let key = Self.reflectionKey(game, focused: focused)
+        if let cached = cachedReflection(key) { return cached }
+        let width = Self.reflectionWidth, coverHeight = width * 3 / 2, pad = Self.reflectionPad
+        guard let cover = game.art.cover.flatMap({ image($0, maxPixel: coverHeight) })
+                ?? Self.tile(game, width: width, height: coverHeight),
+              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let size = Self.reflectionSize(focused: focused)
+        let length = size.height - pad
+        guard let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
+                                      bytesPerRow: size.width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
         context.interpolationQuality = .high
         context.saveGState()
-        context.translateBy(x: 0, y: CGFloat(height))
+        context.translateBy(x: CGFloat(pad), y: CGFloat(length))
         context.scaleBy(x: 1, y: -1)
-        let radius = full.width * 0.075
-        let pane = CGPath(roundedRect: full.insetBy(dx: 1, dy: 1), cornerWidth: radius, cornerHeight: radius,
-                          transform: nil)
-        context.saveGState()
-        context.addPath(pane)
+        let card = CGRect(x: 0, y: 0, width: width, height: coverHeight)
+        let corner = CGFloat(width) * 0.075
+        context.addPath(CGPath(roundedRect: card, cornerWidth: corner, cornerHeight: corner, transform: nil))
         context.clip()
-        context.setAlpha(0.2)
-        context.draw(cover, in: full)
-        context.setAlpha(1)
-        context.setFillColor(CGColor(red: 0.76, green: 0.82, blue: 0.96, alpha: 0.055))
-        context.fill(full)
-        context.restoreGState()
-        context.addPath(pane)
-        context.setStrokeColor(CGColor(red: 0.85, green: 0.9, blue: 1, alpha: 0.12))
-        context.setLineWidth(2)
+        // Filled as the cover is: scaled to cover the card, centred.
+        let scale = max(card.width / CGFloat(cover.width), card.height / CGFloat(cover.height))
+        let drawn = CGSize(width: CGFloat(cover.width) * scale, height: CGFloat(cover.height) * scale)
+        context.draw(cover, in: CGRect(x: (card.width - drawn.width) / 2, y: (card.height - drawn.height) / 2,
+                                       width: drawn.width, height: drawn.height))
+        let rim = card.insetBy(dx: 0.75, dy: 0.75)
+        context.addPath(CGPath(roundedRect: rim, cornerWidth: corner - 0.75, cornerHeight: corner - 0.75, transform: nil))
+        context.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.18))
+        context.setLineWidth(1.5)
         context.strokePath()
         context.restoreGState()
+        Self.soften(data.assumingMemoryBound(to: UInt8.self), width: size.width, height: size.height,
+                    rowBytes: context.bytesPerRow)
+        let fade = focused ? Self.focusedFade : Self.rowFade
+        guard let gradient = CGGradient(colorsSpace: space, colors: fade.map {
+            CGColor(red: 0, green: 0, blue: 0, alpha: $0.alpha)
+        } as CFArray, locations: fade.map { (CGFloat(pad) + $0.at * CGFloat(coverHeight)) / CGFloat(size.height) })
+        else { return nil }
         context.setBlendMode(.destinationIn)
-        context.drawLinearGradient(fade, start: CGPoint(x: 0, y: height), end: .zero, options: [])
+        context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: size.height), end: .zero,
+                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         guard let image = context.makeImage() else { return nil }
-        cache.setObject(image, forKey: "\(url.path)#reflection" as NSString, cost: image.bytesPerRow * image.height)
+        cache.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
         return image
+    }
+
+    // Three passes of a five-pixel box, close to a Gaussian blur; past the edges the picture goes on as it ends.
+    private static func soften(_ pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, rowBytes: Int) {
+        let box = 5, reach = 2
+        var values = [Float](repeating: 0, count: width * height * 4)
+        for y in 0..<height {
+            for x in 0..<width * 4 { values[y * width * 4 + x] = Float(pixels[y * rowBytes + x]) }
+        }
+        var scratch = values
+        for _ in 0..<3 {
+            for y in 0..<height {
+                for x in 0..<width {
+                    for channel in 0..<4 {
+                        var sum: Float = 0
+                        for step in -reach...reach {
+                            sum += values[(y * width + min(max(x + step, 0), width - 1)) * 4 + channel]
+                        }
+                        scratch[(y * width + x) * 4 + channel] = sum / Float(box)
+                    }
+                }
+            }
+            for y in 0..<height {
+                for x in 0..<width {
+                    for channel in 0..<4 {
+                        var sum: Float = 0
+                        for step in -reach...reach {
+                            sum += scratch[(min(max(y + step, 0), height - 1) * width + x) * 4 + channel]
+                        }
+                        values[(y * width + x) * 4 + channel] = sum / Float(box)
+                    }
+                }
+            }
+        }
+        for y in 0..<height {
+            for x in 0..<width * 4 {
+                pixels[y * rowBytes + x] = UInt8(min(max(values[y * width * 4 + x].rounded(), 0), 255))
+            }
+        }
+    }
+
+    // The tile GeneratedTile draws for a game without art: a dark gradient of its hue, its name at the foot.
+    private static func tile(_ game: Game, width: Int, height: Int) -> CGImage? {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let hue = CGFloat(GeneratedTile.hue(of: game))
+        let colors = [UIColor(hue: hue, saturation: 0.55, brightness: 0.42, alpha: 1).cgColor,
+                      UIColor(hue: hue, saturation: 0.6, brightness: 0.14, alpha: 1).cgColor]
+        if let gradient = CGGradient(colorsSpace: space, colors: colors as CFArray, locations: [0, 1]) {
+            context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: height), end: CGPoint(x: width, y: 0), options: [])
+        }
+        // GeneratedTile's 15 points of type and 10 of margin, on a cover about 92 points wide.
+        let inset = CGFloat(width) * 0.11
+        let font = UIFont.systemFont(ofSize: CGFloat(width) * 0.164, weight: .heavy)
+        let text = NSAttributedString(string: game.name, attributes: [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(red: 1, green: 1, blue: 1, alpha: 0.92),
+        ])
+        let setter = CTFramesetterCreateWithAttributedString(text)
+        let room = CGSize(width: CGFloat(width) - 2 * inset, height: CGFloat(height) - 2 * inset)
+        let fits = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(), nil, room, nil)
+        let frame = CTFramesetterCreateFrame(setter, CFRange(), CGPath(rect: CGRect(
+            x: inset, y: inset, width: room.width, height: min(fits.height.rounded(.up), room.height)), transform: nil), nil)
+        CTFrameDraw(frame, context)
+        return context.makeImage()
     }
 
     func image(_ url: URL, maxPixel: Int) -> CGImage? {
@@ -234,8 +331,12 @@ enum HomeArt {
 
     // The focused cover's frame: a ring of light standing off its edge, glowing both ways. Its colours run down it,
     // or across it when `colors` are given.
-    static func selection(cover: CGSize, unit: CGFloat, corner: CGFloat? = nil, colors: [UInt32] = []) -> UIImage {
-        painted("selection \(cover.width) \(cover.height) \(unit) \(corner ?? -1) \(colors)",
+    // A piece of a lit image, so its light can rise and fall while the rest stays still.
+    enum Part: String { case whole, light, shape }
+
+    static func selection(cover: CGSize, unit: CGFloat, corner: CGFloat? = nil, colors: [UInt32] = [],
+                          part: Part = .whole) -> UIImage {
+        painted("selection \(cover.width) \(cover.height) \(unit) \(corner ?? -1) \(colors) \(part)",
                 size: CGSize(width: cover.width + 2 * selectionReach * unit,
                              height: cover.height + 2 * selectionReach * unit)) { context, size in
             let inset = (selectionReach - 11 + 2.25) * unit
@@ -257,11 +358,15 @@ enum HomeArt {
                        to: CGPoint(x: ring.maxX, y: ring.midY),
                        colors: colors.enumerated().map { (CGFloat($0) / CGFloat(colors.count - 1), color($1)) })
             } else {
-                light(context, around: ring.insetBy(dx: -2.25 * unit, dy: -2.25 * unit), radius: radius + 2.25 * unit,
-                      unit: unit)
-                stroke(context, path, width: 4.5 * unit, from: CGPoint(x: ring.midX, y: ring.minY),
-                       to: CGPoint(x: ring.midX, y: ring.maxY),
-                       colors: [(0, color(0x80d6fa)), (0.4, color(0x65cdfc)), (1, color(0x4a8fd8))])
+                if part != .shape {
+                    light(context, around: ring.insetBy(dx: -2.25 * unit, dy: -2.25 * unit),
+                          radius: radius + 2.25 * unit, unit: unit)
+                }
+                if part != .light {
+                    stroke(context, path, width: 4.5 * unit, from: CGPoint(x: ring.midX, y: ring.minY),
+                           to: CGPoint(x: ring.midX, y: ring.maxY),
+                           colors: [(0, color(0x80d6fa)), (0.4, color(0x65cdfc)), (1, color(0x4a8fd8))])
+                }
             }
         }
     }
@@ -272,7 +377,8 @@ enum HomeArt {
         let reach = selectionReach - 11
         var covered: CGFloat = 0
         for distance in stride(from: reach, through: 0, by: -1.5) {
-            let strength = 0.24 * exp(-distance / 27) * (1 - (distance / reach) * (distance / reach))
+            // Above the mockup's 0.24 by as much as the breathing takes off on average.
+            let strength = 0.276 * exp(-distance / 27) * (1 - (distance / reach) * (distance / reach))
             let added = max(strength - covered, 0) / (1 - covered)
             covered = max(strength, covered)
             let shape = edge.insetBy(dx: -distance * unit, dy: -distance * unit)
@@ -284,18 +390,27 @@ enum HomeArt {
 
     // Play as drawn in the mockup: a halo, an outer ring, a dark gap, and the button with a glint on its top and
     // bottom edges. `size` is the outer ring's.
-    static func playButton(size: CGSize, unit: CGFloat) -> UIImage {
-        painted("play \(size.width) \(size.height) \(unit)",
+    static func playButton(size: CGSize, unit: CGFloat, part: Part = .whole) -> UIImage {
+        painted("play \(size.width) \(size.height) \(unit) \(part)",
                 size: CGSize(width: size.width + 2 * playReach * unit,
                              height: size.height + 2 * playReach * unit)) { context, canvas in
             let outer = CGRect(origin: .zero, size: canvas).insetBy(dx: playReach * unit, dy: playReach * unit)
             let outerPath = UIBezierPath(roundedRect: outer, cornerRadius: 28 * unit).cgPath
-            context.saveGState()
-            context.setShadow(offset: .zero, blur: 44 * unit, color: color(0x1c7fe6, 0.7).cgColor)
-            context.addPath(outerPath)
-            context.setFillColor(color(0x17486a).cgColor)
-            context.fillPath()
-            context.restoreGState()
+            if part != .shape {
+                context.saveGState()
+                context.setShadow(offset: .zero, blur: 44 * unit, color: color(0x1c7fe6, 0.8).cgColor)
+                context.addPath(outerPath)
+                context.setFillColor(color(0x17486a).cgColor)
+                context.fillPath()
+                context.restoreGState()
+            }
+            // The halo alone: the button's place is cleared, and the button is drawn over it.
+            if part == .light {
+                context.addPath(outerPath)
+                context.setBlendMode(.clear)
+                context.fillPath()
+                return
+            }
             fill(context, outerPath, from: CGPoint(x: outer.minX, y: outer.minY),
                  to: CGPoint(x: outer.maxX, y: outer.maxY),
                  colors: [(0, color(0x1f6b80)), (0.5, color(0x1a5882)), (1, color(0x1b3d78))])
@@ -367,44 +482,120 @@ enum HomeArt {
     }
 }
 
+// The strongest colour in part of a cover, and how much of that part has colour at all.
+struct CoverTint: Equatable {
+    var hue: CGFloat
+    var saturation: CGFloat
+    // 0 for a grey or white picture, 1 for a vivid one.
+    var colour: CGFloat
+
+    init(hue: CGFloat, saturation: CGFloat, colour: CGFloat) {
+        self.hue = hue
+        self.saturation = saturation
+        self.colour = colour
+    }
+
+    // The hue with the most vivid pixels, in twelve bins each with its neighbours, averaged over those pixels.
+    init<Pixels: Collection>(_ pixels: Pixels) where Pixels.Element == (CGFloat, CGFloat, CGFloat) {
+        let hsv = pixels.map { pixel -> (hue: CGFloat, saturation: CGFloat, brightness: CGFloat) in
+            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+            UIColor(red: pixel.0, green: pixel.1, blue: pixel.2, alpha: 1)
+                .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+            return (hue, saturation, brightness)
+        }
+        let bin = { (hue: CGFloat) in Int(hue * 12) % 12 }
+        var bins = [CGFloat](repeating: 0, count: 12)
+        var lit: CGFloat = 0
+        for pixel in hsv {
+            bins[bin(pixel.hue)] += pow(pixel.saturation * pixel.brightness, 2)
+            lit += pixel.brightness
+        }
+        let spread = bins.indices.map { bins[$0] + 0.5 * (bins[($0 + 11) % 12] + bins[($0 + 1) % 12]) }
+        let peak = spread.indices.max { spread[$0] < spread[$1] } ?? 0
+        var sum = [CGFloat](repeating: 0, count: 3)
+        var weight: CGFloat = 0
+        for (pixel, value) in zip(pixels, hsv) {
+            let distance = abs(bin(value.hue) - peak)
+            guard min(distance, 12 - distance) <= 1 else { continue }
+            let strength = pow(value.saturation * value.brightness, 2)
+            sum[0] += pixel.0 * strength
+            sum[1] += pixel.1 * strength
+            sum[2] += pixel.2 * strength
+            weight += strength
+        }
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        if weight > 0 {
+            UIColor(red: sum[0] / weight, green: sum[1] / weight, blue: sum[2] / weight, alpha: 1)
+                .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        }
+        self.init(hue: hue, saturation: saturation, colour: min(spread[peak] / max(lit, 0.0001) / 0.08, 1))
+    }
+
+    // The light this colour gives: as bright as asked, a grey picture's fainter and greyer.
+    func light(brightness: CGFloat, maxSaturation: CGFloat) -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(hue: hue, saturation: min(saturation * colour * 1.25, maxSaturation),
+                brightness: brightness * (0.55 + 0.45 * colour), alpha: 1)
+            .getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return (red, green, blue)
+    }
+}
+
+// The lights the focused game casts on the home: one on its cover in the colour of the cover's upper half, one
+// beside it in the colour of its lower half, and the room's far light, the upper colour in the dark mixed with night
+// blue. Upload Labs comes within a few levels of the mockup's.
+struct CoverLight: Hashable {
+    var key: Color
+    var accent: Color
+    var ambient: Color
+
+    static let mockup = CoverLight(key: Color(hex: 0x259edc), accent: Color(hex: 0x9e551b), ambient: Color(hex: 0x173668))
+
+    init(key: Color, accent: Color, ambient: Color) {
+        self.key = key
+        self.accent = accent
+        self.ambient = ambient
+    }
+
+    init(top: CoverTint, foot: CoverTint) {
+        let key = top.light(brightness: 0.86, maxSaturation: 0.83)
+        let accent = foot.light(brightness: 0.62, maxSaturation: 0.83)
+        let far = top.light(brightness: 0.41, maxSaturation: 0.78)
+        self.key = Color(.sRGB, red: key.red, green: key.green, blue: key.blue)
+        self.accent = Color(.sRGB, red: accent.red, green: accent.green, blue: accent.blue)
+        ambient = Color(.sRGB, red: (far.red + 0x17 / 255) / 2, green: (far.green + 0x36 / 255) / 2,
+                        blue: (far.blue + 0x68 / 255) / 2)
+    }
+
+    // A game without art lights the room in its tile's hue.
+    init(tileOf game: Game) {
+        let hue = CGFloat(GeneratedTile.hue(of: game))
+        self.init(top: CoverTint(hue: hue, saturation: 0.55, colour: 1), foot: CoverTint(hue: hue, saturation: 0.6, colour: 1))
+    }
+}
+
 extension CGImage {
-    // The picture's warm colours, averaged and lit enough to colour the room behind it; its mean colour when it has
-    // hardly any.
-    var glowColor: Color? {
-        let side = 8
-        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    var coverLight: CoverLight? {
+        let width = 12, height = 18
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
-                                          bytesPerRow: side * 4, space: space,
+                  let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: space,
                                           bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
             context.interpolationQuality = .medium
-            context.draw(self, in: CGRect(x: 0, y: 0, width: side, height: side))
+            context.draw(self, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
         guard drawn else { return nil }
-        var warm = [CGFloat](repeating: 0, count: 3), mean = [CGFloat](repeating: 0, count: 3)
-        var weight: CGFloat = 0
+        // The first rows in memory are the top of the picture.
+        var colours: [(CGFloat, CGFloat, CGFloat)] = []
         for start in stride(from: 0, to: pixels.count, by: 4) {
-            let channels = (0..<3).map { CGFloat(pixels[start + $0]) / 255 }
-            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
-            UIColor(red: channels[0], green: channels[1], blue: channels[2], alpha: 1)
-                .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-            let isWarm = (hue < 0.16 || hue > 0.94) && saturation > 0.35 && brightness > 0.25
-            for channel in 0..<3 {
-                mean[channel] += channels[channel] / CGFloat(side * side)
-                if isWarm { warm[channel] += channels[channel] * saturation * brightness }
-            }
-            if isWarm { weight += saturation * brightness }
+            let red = CGFloat(pixels[start]) / 255, green = CGFloat(pixels[start + 1]) / 255
+            colours.append((red, green, CGFloat(pixels[start + 2]) / 255))
         }
-        let isWarm = weight > CGFloat(side * side) * 0.04
-        let picked = isWarm ? warm.map { $0 / weight } : mean
-        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
-        UIColor(red: picked[0], green: picked[1], blue: picked[2], alpha: 1)
-            .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        // A warm light leans to amber, as the mockup's does, rather than to red.
-        return Color(hue: isWarm ? (hue + 0.02).truncatingRemainder(dividingBy: 1) : hue,
-                     saturation: min(saturation * 1.5, 0.83), brightness: 0.62)
+        let half = colours.count / 2
+        return CoverLight(top: CoverTint(colours[..<half]), foot: CoverTint(colours[half...]))
     }
 }
 
@@ -444,8 +635,10 @@ extension View {
 struct GeneratedTile: View {
     let game: Game
 
+    nonisolated static func hue(of game: Game) -> Double { Double((game.id &* 2_654_435_761) % 360) / 360 }
+
     var body: some View {
-        let hue = Double((game.id &* 2_654_435_761) % 360) / 360
+        let hue = Self.hue(of: game)
         ZStack(alignment: .bottomLeading) {
             LinearGradient(colors: [Color(hue: hue, saturation: 0.55, brightness: 0.42),
                                     Color(hue: hue, saturation: 0.6, brightness: 0.14)],

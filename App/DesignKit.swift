@@ -54,10 +54,77 @@ struct SelectionFrame: View {
     var colors: [UInt32] = []
 
     var body: some View {
-        Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors))
-            .resizable()
-            .padding(-HomeArt.selectionReach * unit)
-            .allowsHitTesting(false)
+        Group {
+            if colors.isEmpty {
+                ZStack {
+                    BreathingImage(image: HomeArt.selection(cover: cover, unit: unit, corner: corner, part: .light),
+                                   low: 0.74)
+                    Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, part: .shape))
+                        .resizable()
+                }
+            } else {
+                Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors))
+                    .resizable()
+            }
+        }
+        .padding(-HomeArt.selectionReach * unit)
+        .allowsHitTesting(false)
+    }
+}
+
+// An image whose light rises and falls slowly. Core Animation plays it in the render server: the app does no work
+// per frame, and nothing is drawn while the home is hidden behind a game.
+struct BreathingImage: UIViewRepresentable {
+    let image: UIImage
+    var low: Float = 0.68
+    var period: CFTimeInterval = 2.6
+
+    func makeUIView(context: Context) -> BreathingView {
+        let view = BreathingView(image: image)
+        view.contentMode = .scaleToFill
+        view.isUserInteractionEnabled = false
+        view.low = low
+        view.period = period
+        return view
+    }
+
+    // As a resizable image: it takes the room it is offered.
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: BreathingView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions(by: uiView.image?.size ?? .zero)
+    }
+
+    func updateUIView(_ view: BreathingView, context: Context) {
+        if view.image !== image { view.image = image }
+        view.breathe()
+    }
+
+    final class BreathingView: UIImageView {
+        var low: Float = 0.68
+        var period: CFTimeInterval = 2.6
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { breathe() }
+        }
+
+        func breathe() {
+            guard !UIAccessibility.isReduceMotionEnabled else {
+                layer.removeAnimation(forKey: "breathe")
+                return
+            }
+            guard layer.animation(forKey: "breathe") == nil else { return }
+            let animation = CABasicAnimation(keyPath: "opacity")
+            animation.fromValue = 1
+            animation.toValue = low
+            animation.duration = period / 2
+            animation.autoreverses = true
+            animation.repeatCount = .infinity
+            animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            animation.isRemovedOnCompletion = false
+            // A slow fade needs no more than 30 frames a second.
+            animation.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+            layer.add(animation, forKey: "breathe")
+        }
     }
 }
 

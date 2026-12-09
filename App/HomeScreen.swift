@@ -238,6 +238,12 @@ final class HomeState: ObservableObject {
 
     // A held direction scrolls at an even pace from cover to cover, each move running into the next; a single move
     // or a tap settles on its cover.
+    // A held direction is running through the games.
+    var gliding: Bool {
+        guard let glideAt else { return false }
+        return CACurrentMediaTime() - glideAt.time < 0.1
+    }
+
     var focusAnimation: Animation {
         if let glideAt, CACurrentMediaTime() - glideAt.time < 0.1 { return .linear(duration: glideAt.duration + 0.02) }
         return .spring(response: 0.35, dampingFraction: 0.9)
@@ -554,6 +560,7 @@ struct HomeScreen: View {
                        section: state.section, padConnected: pad.connected)
                 Spacer()
             }
+            .background(alignment: .top) { TopBlur(layout: layout) }
             switch state.section {
             case .library:
                 LibraryScreen(state: state, service: service, pad: pad, insets: insets)
@@ -673,7 +680,7 @@ private struct Backdrop: View {
     let game: Game?
     let layout: HomeLayout
     @State private var shown: Game?
-    @State private var light = Color(hex: 0x9e551b)
+    @State private var light = CoverLight.mockup
 
     var body: some View {
         let u = layout
@@ -683,10 +690,15 @@ private struct Backdrop: View {
                                    .init(color: Color(hex: 0x11141e), location: 0.68),
                                    .init(color: Color(hex: 0x0e131d), location: 0.9)],
                            startPoint: .top, endPoint: .bottom)
-            // Fitted to the mockup's colours.
-            glow(Color(hex: 0x173668), 0.8, x: u.size.width - u(488), y: u(427), radius: u(477))
-            glow(Color(hex: 0x259edc), 0.575, x: u.column + u(95), y: u(337), radius: u(355))
-            glow(light, 0.6, x: u.column + u(373), y: u(325), radius: u(393))
+            // Places, sizes and strengths fitted to the mockup's colours; the colours are the focused game's, and
+            // one game's lights fade into the next's.
+            ZStack {
+                glow(light.ambient, 0.8, x: u.size.width - u(488), y: u(427), radius: u(477))
+                glow(light.key, 0.575, x: u.column + u(95), y: u(337), radius: u(355))
+                glow(light.accent, 0.6, x: u.column + u(373), y: u(325), radius: u(393))
+            }
+            .id(light)
+            .transition(.opacity)
         }
         .frame(width: u.size.width, height: u.size.height)
         .clipped()
@@ -697,9 +709,12 @@ private struct Backdrop: View {
             shown = game
         }
         .task(id: shown?.id) {
-            guard let url = shown?.art.cover ?? shown?.art.hero,
-                  let color = await ArtLoader.shared.image(url, maxPixel: 24)?.glowColor, !Task.isCancelled else { return }
-            withAnimation(.easeInOut(duration: 0.6)) { light = color }
+            guard let game = shown else { return }
+            var image: CGImage?
+            if let url = game.art.cover { image = await ArtLoader.shared.image(url, maxPixel: 36) }
+            let next = image?.coverLight ?? CoverLight(tileOf: game)
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.6)) { light = next }
         }
     }
 
@@ -711,31 +726,59 @@ private struct Backdrop: View {
     }
 }
 
-// How far the rows have scrolled up.
-private struct RowsOffset: PreferenceKey {
-    static let space = "rows"
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-// A blur behind the top bar for the rows that run up under it, fading out below the bar. It is only there while they
-// do: a blur is drawn again on every frame of what moves behind it.
+// A blur behind the top bar, fading out under it, so the bar stays readable over the rows that scroll up beneath.
 private struct TopBlur: View {
     let layout: HomeLayout
 
     var body: some View {
+        let u = layout
+        let barFoot = u.barTop + u.barHeight
+        // It ends above the focused cover's breathing light, which would make it draw again on every frame.
+        let height = barFoot + u(30)
+        let solid = (barFoot - u(8)) / height
         let night = Color(hex: 0x0e131d)
         ZStack {
             Rectangle()
                 .fill(.ultraThinMaterial)
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: solid),
                                              .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-            LinearGradient(stops: [.init(color: night.opacity(0.8), location: 0),
-                                   .init(color: night.opacity(0.5), location: 0.55),
+            LinearGradient(stops: [.init(color: night.opacity(0.35), location: 0),
+                                   .init(color: night.opacity(0.2), location: solid),
                                    .init(color: night.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
         }
-        .frame(height: layout(215) + layout.top)
+        .frame(height: height)
         .allowsHitTesting(false)
+    }
+}
+
+// The views a scroll view reports its position by.
+private struct ScrollTargets: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content.scrollTargetLayout()
+        } else {
+            content
+        }
+    }
+}
+
+// What a scroll view does once the finger has let it go and it has stopped: told the view at `anchor`. Before iOS 18
+// it only scrolls.
+private struct SettlesOnRelease<ID: Hashable>: ViewModifier {
+    @Binding var position: ID?
+    let anchor: UnitPoint
+    let settle: (ID?) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .scrollPosition(id: $position, anchor: anchor)
+                .onScrollPhaseChange { old, new in
+                    if new == .idle && (old == .interacting || old == .decelerating) { settle(position) }
+                }
+        } else {
+            content
+        }
     }
 }
 
@@ -744,7 +787,8 @@ private struct LibraryRows: View {
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
     let layout: HomeLayout
-    @State private var underBar = false
+    // The row at the focused row's place, as the finger leaves the list.
+    @State private var under: String?
 
     var body: some View {
         let u = layout
@@ -770,32 +814,29 @@ private struct LibraryRows: View {
                     Color.clear.frame(height: max(u.size.height - u(RowHeight.above + RowHeight.open) - u.top, 0))
                 }
                 .animation(.spring(response: 0.4, dampingFraction: 0.9), value: state.focus.row)
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear.preference(key: RowsOffset.self,
-                                               value: geometry.frame(in: .named(RowsOffset.space)).minY)
-                    }
-                }
+                .modifier(ScrollTargets())
             }
-            .coordinateSpace(name: RowsOffset.space)
-            .onPreferenceChange(RowsOffset.self) { offset in
-                let under = offset < -u(24)
-                if under != underBar { underBar = under }
-            }
+            .modifier(SettlesOnRelease(position: $under, anchor: UnitPoint(
+                x: 0.5, y: (u(RowHeight.above + 25) + u.top) / max(u.size.height, 1))) { id in
+                settle(on: id, proxy: proxy)
+            })
             .onAppear { show(state.focus.row, with: proxy, animation: nil) }
             .onChange(of: state.focus.row) { row in
                 show(row, with: proxy, animation: .spring(response: 0.4, dampingFraction: 0.9))
             }
         }
-        .overlay(alignment: .top) {
-            ZStack(alignment: .top) {
-                Color.clear.frame(height: 0)
-                if underBar {
-                    TopBlur(layout: u).transition(.opacity)
-                }
-            }
-            .animation(.easeInOut(duration: 0.25), value: underBar)
+    }
+
+    // Let go between rows, the list settles on the row nearest the focused row's place and focuses it.
+    private func settle(on id: String?, proxy: ScrollViewProxy) {
+        let target = id.flatMap { Int($0.dropFirst(3)) } ?? state.focus.row
+        if target == state.focus.row {
+            show(target, with: proxy, animation: .spring(response: 0.4, dampingFraction: 0.9))
+            return
         }
+        let direction: Direction = target > state.focus.row ? .down : .up
+        while state.focus.row != target, state.focus.move(direction) {}
+        Feedback.play(.move)
     }
 
     // The focused row's name comes where the first row's is.
@@ -858,6 +899,10 @@ private struct CoverRow: View {
     let layout: HomeLayout
     // The column the row was left on, which it stays at once the focus has gone to another row.
     @State private var kept = 0
+    // The cover at the focused place, as the finger leaves it.
+    @State private var under: UInt32?
+    // The focused cover's ring, one for the row, gliding from cover to cover.
+    @Namespace private var ring
 
     var body: some View {
         let u = layout
@@ -873,6 +918,7 @@ private struct CoverRow: View {
                         }
                     }
                     .frame(height: u(open ? RowHeight.openCovers : CoverSize.other.height), alignment: .top)
+                    .modifier(ScrollTargets())
                     .padding(.leading, leading(open))
                     // Scrolling ends with the last cover at the content's right margin.
                     .padding(.trailing, u.column - u(open ? 16.5 : 15.8))
@@ -881,6 +927,10 @@ private struct CoverRow: View {
                 }
                 .padding(.top, -u(Self.roomAbove))
                 .padding(.bottom, -u(Self.roomBelow))
+                .modifier(SettlesOnRelease(position: $under, anchor: UnitPoint(
+                    x: (leading(true) + slot(open: true, focused: true) / 2) / max(u.size.width, 1), y: 0.5)) { id in
+                    settle(on: id, proxy: proxy)
+                })
                 .animation(.spring(response: 0.34, dampingFraction: 0.86), value: column)
                 .onAppear {
                     kept = column ?? kept
@@ -902,13 +952,24 @@ private struct CoverRow: View {
 
     private func leading(_ open: Bool) -> CGFloat { layout.column - layout(open ? 13 : 15.8) }
 
+    // Swiped by hand, the focused row selects the cover left at the focused place and settles it there.
+    private func settle(on id: UInt32?, proxy: ScrollViewProxy) {
+        guard state.focus.row == index else { return }
+        if let id, let column = games.firstIndex(where: { $0.id == id }), column != state.focus.column {
+            Feedback.play(.move)
+            state.focus.focus(row: index, column: column)
+        } else {
+            scroll(proxy, to: state.focus.column, open: true, animation: .spring(response: 0.34, dampingFraction: 0.86))
+        }
+    }
+
     private func slot(open: Bool, focused: Bool) -> CGFloat { layout(focused ? 336.7 : open ? 289.7 : 272.6) }
 
     private func card(_ game: Game, at position: Int, open: Bool, focused: Bool) -> some View {
         let u = layout
         let size = focused ? CoverSize.focused : open ? CoverSize.beside : CoverSize.other
         return HomeCard(game: game, download: service.downloads[game.id], size: u(size), focused: focused,
-                        reflects: open, layout: u)
+                        reflects: open, ring: ring, layout: u)
             .padding(.top, u(focused ? 11 : open ? 88.5 : 0))
             .frame(width: slot(open: open, focused: focused), alignment: .top)
             // The focused cover's light falls behind its neighbours on both sides.
@@ -960,7 +1021,9 @@ private struct HomeCard: View {
     let size: CGSize
     let focused: Bool
     let reflects: Bool
+    let ring: Namespace.ID
     let layout: HomeLayout
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         let u = layout
@@ -999,35 +1062,60 @@ private struct HomeCard: View {
             .clipShape(shape)
             .overlay(shape.strokeBorder(.white.opacity(focused ? 0.1 : 0.18), lineWidth: u.line(2)))
             .background {
-                if focused { SelectionFrame(cover: u(CoverSize.focused), unit: u.unit) }
+                if focused {
+                    SelectionFrame(cover: u(CoverSize.focused), unit: u.unit)
+                        .modifier(Glides(id: "ring", in: ring, moving: !calm))
+                        .transition(.opacity)
+                }
             }
-            .overlay(alignment: .top) {
+            // Behind the cover and its ring; the picture's foot row lies 6 units under the cover.
+            .background(alignment: .top) {
                 if reflects {
-                    CoverReflection(url: game.art.cover)
-                        .frame(width: size.width, height: size.height * ArtLoader.reflectionShare)
-                        .opacity(focused ? 0.4 : 1)
-                        .offset(y: size.height + u(focused ? 15 : 6))
+                    let picture = ArtLoader.reflectionSize(focused: focused)
+                    let pixel = size.width / CGFloat(ArtLoader.reflectionWidth)
+                    CoverReflection(game: game, focused: focused)
+                        .frame(width: CGFloat(picture.width) * pixel, height: CGFloat(picture.height) * pixel)
+                        .id(focused)
+                        .transition(.opacity)
+                        .offset(y: size.height + u(6) - CGFloat(ArtLoader.reflectionPad) * pixel)
                 }
             }
             .accessibilityLabel(game.name)
     }
 }
 
+// A view that moves from its last place to its new one, as one view, when it changes places within an animation.
+private struct Glides: ViewModifier {
+    let id: String
+    let `in`: Namespace.ID
+    let moving: Bool
+
+    func body(content: Content) -> some View {
+        if moving {
+            content.matchedGeometryEffect(id: id, in: `in`)
+        } else {
+            content
+        }
+    }
+}
+
 private struct CoverReflection: View {
-    let url: URL?
-    @State private var loaded: (url: URL, image: CGImage)?
+    let game: Game
+    let focused: Bool
+    @State private var loaded: (key: String, image: CGImage)?
 
     var body: some View {
-        let image = url.flatMap { loaded?.url == $0 ? loaded?.image : ArtLoader.shared.cachedReflection($0) }
+        let key = ArtLoader.reflectionKey(game, focused: focused)
+        let image = loaded?.key == key ? loaded?.image : ArtLoader.shared.cachedReflection(key)
         ZStack {
             Color.clear
             if let image {
                 Image(decorative: image, scale: 1).resizable()
             }
         }
-        .task(id: url) {
-            guard let url, let image = await ArtLoader.shared.reflection(url) else { return }
-            loaded = (url, image)
+        .task(id: key) {
+            guard let image = await ArtLoader.shared.reflection(of: game, focused: focused) else { return }
+            loaded = (key, image)
         }
         .allowsHitTesting(false)
     }
@@ -1140,6 +1228,7 @@ private struct HeroDetail: View {
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
     let layout: HomeLayout
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         let u = layout
@@ -1149,7 +1238,8 @@ private struct HeroDetail: View {
             PageDots(count: count, current: current, layout: u)
                 .frame(width: u.size.width, height: u(10))
                 .offset(y: u(17.5))
-            Group {
+            // A new game's facts come in over the last one's, rising a little as they appear.
+            ZStack(alignment: .topLeading) {
                 Text(game.name)
                     .font(.system(size: u(50), weight: .bold))
                     .tracking(u(-1))
@@ -1165,7 +1255,9 @@ private struct HeroDetail: View {
                     .offset(y: u(178.5))
             }
             .offset(x: u.column)
-            .animation(nil, value: game.id)
+            .id(game.id)
+            .transition(calm ? .opacity : .asymmetric(insertion: .opacity.combined(with: .offset(y: u(10))),
+                                                      removal: .opacity))
             HStack(spacing: u(25)) {
                 PlayButton(play: play, layout: u) { state.actions?.primary(game) }
                 more
@@ -1187,6 +1279,7 @@ private struct HeroDetail: View {
             }
         }
         .frame(width: u.size.width, height: u(RowHeight.detail), alignment: .topLeading)
+        .animation(state.gliding ? nil : .easeOut(duration: 0.22), value: game.id)
     }
 
     private var status: some View {
@@ -1337,9 +1430,11 @@ private struct PlayButton: View {
             .frame(width: size.width, height: size.height)
             .background {
                 if play.enabled {
-                    Image(uiImage: HomeArt.playButton(size: size, unit: u.unit))
-                        .resizable()
-                        .padding(-u(HomeArt.playReach))
+                    ZStack {
+                        BreathingImage(image: HomeArt.playButton(size: size, unit: u.unit, part: .light), low: 0.75)
+                        Image(uiImage: HomeArt.playButton(size: size, unit: u.unit, part: .shape)).resizable()
+                    }
+                    .padding(-u(HomeArt.playReach))
                 } else {
                     Glass(shape: RoundedRectangle(cornerRadius: u(21), style: .continuous), rim: u.line(2.5), fill: 0.1)
                         .padding(u(9))
