@@ -25,9 +25,15 @@ enum SettingsCategory: Int, CaseIterable, Equatable {
     }
 }
 
-// What a row does with the controller's left and right: a choice steps, the others leave them to the column.
+// What a row does with the controller's left and right: a choice steps, the others leave them to the column. `back`
+// says whether the choice can still step left.
 enum SettingsRowKind: Equatable {
-    case toggle, choice, action, info
+    case toggle, choice(back: Bool), action, info
+
+    var steps: Bool {
+        if case .choice = self { return true }
+        return false
+    }
 }
 
 enum SettingsMoveResult: Equatable {
@@ -81,8 +87,9 @@ struct SettingsPlace: Equatable {
     }
 
     // In the column, up and down show the categories and right goes into the rows. In the rows, up and down move
-    // between them; left and right step a choice, and left from any other row goes back to the column.
-    mutating func move(_ direction: Direction, rows: [SettingsRowKind]) -> SettingsMoveResult {
+    // between them; left and right step a choice, and left from any other row goes back to the column. So does a first
+    // press of left on a choice at its first value; one held from stepping down stops there.
+    mutating func move(_ direction: Direction, rows: [SettingsRowKind], held: Bool = false) -> SettingsMoveResult {
         if inColumn {
             switch direction {
             case .up, .down:
@@ -105,11 +112,12 @@ struct SettingsPlace: Equatable {
             row = next
             return .moved
         case .left:
-            if rows[row] == .choice { return .step(-1) }
+            if rows[row] == .choice(back: true) { return .step(-1) }
+            if held && rows[row].steps { return .none }
             inColumn = true
             return .moved
         case .right:
-            return rows[row] == .choice ? .step(1) : .none
+            return rows[row].steps ? .step(1) : .none
         }
     }
 }

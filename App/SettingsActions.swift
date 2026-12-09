@@ -9,7 +9,7 @@ extension InputRouter {
 
     func moveSettings(_ direction: Direction) {
         let rows = settingsRows
-        switch state.settingsPlace.move(direction, rows: rows.map(settingsRowKind)) {
+        switch state.settingsPlace.move(direction, rows: rows.map(settingsRowKind), held: pad.glide != nil) {
         case .none:
             break
         case .moved:

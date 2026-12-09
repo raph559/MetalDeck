@@ -40,7 +40,8 @@ struct SettingsSection: Identifiable {
 func settingsRowKind(_ item: SettingItem) -> SettingsRowKind {
     switch item.value {
     case .toggle: return .toggle
-    case .choice, .level: return .choice
+    case .choice(_, let index, let enabled, _): return .choice(back: stepChoice(index, by: -1, enabled: enabled) != index)
+    case .level(let level, _): return .choice(back: level > 0)
     case .action: return .action
     case .info: return .info
     }
@@ -147,8 +148,9 @@ private func deviceModel() -> String {
     return machine.isEmpty ? UIDevice.current.model : machine
 }
 
+// iOS gives a little less than the nominal size; counted in decimal gigabytes it still rounds to it.
 private func memorySize() -> String {
-    "\(Int((Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824).rounded())) GB of memory"
+    "\(Int((Double(ProcessInfo.processInfo.physicalMemory) / 1e9).rounded())) GB of memory"
 }
 
 @MainActor
@@ -214,8 +216,19 @@ struct SettingsScreen: View {
                 column(s, place: place)
                     .modifier(Entrance(shown: entered, offset: CGSize(width: -s(100), height: 0), delay: 0,
                                        calm: reduceMotion))
+                if pad.connected {
+                    SettingsHints(glyphs: pad.glyphs, hints: hints(place), unit: s.scale)
+                        .padding(.trailing, max(edgeRowMargin(insets.trailing), s(28)))
+                        .padding(.bottom, max(insets.bottom, s(28)))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .allowsHitTesting(false)
+                        .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: s(60)), delay: 0.12,
+                                           calm: reduceMotion))
+                        .transition(.opacity)
+                }
             }
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            .animation(.easeInOut(duration: 0.25), value: pad.connected)
             .onAppear { DispatchQueue.main.async { entered = true } }
         }
         .ignoresSafeArea()
@@ -320,12 +333,73 @@ struct SettingsScreen: View {
         }
     }
 
+    // What A does on the row the controller is on, and the buttons that work everywhere on Settings.
+    private func hints(_ place: SettingsPlace) -> [SettingsHint] {
+        var hints: [SettingsHint] = []
+        if place.inColumn {
+            hints.append(SettingsHint(buttons: [.a], label: "Select"))
+        } else {
+            let items = settingsSections(place.category, state: state, service: service).flatMap(\.items)
+            if items.indices.contains(place.row) {
+                switch settingsRowKind(items[place.row]) {
+                case .toggle: hints.append(SettingsHint(buttons: [.a], label: "Switch"))
+                case .choice: hints.append(SettingsHint(buttons: [.a], label: "Change"))
+                case .action: hints.append(SettingsHint(buttons: [.a], label: "Open"))
+                case .info: break
+                }
+            }
+        }
+        return hints + [SettingsHint(buttons: [.b], label: "Back"),
+                        SettingsHint(buttons: [.leftShoulder, .rightShoulder], label: "Category")]
+    }
+
     // A tap changes the setting as A does, and puts the controller there.
     private func tap(_ item: SettingItem, in items: [SettingItem]) {
         if let index = items.firstIndex(where: { $0.id == item.id }) { state.settingsPlace.focusRow(index) }
         guard settingsRowKind(item) != .info else { return }
         Feedback.play(item.cue)
         item.activate()
+    }
+}
+
+struct SettingsHint: Identifiable {
+    let buttons: [PadButton]
+    let label: String
+    var id: String { label }
+}
+
+// The controller's buttons and what they do here, on the dark pill the other screens use; LB and RB share a hint.
+private struct SettingsHints: View {
+    let glyphs: [PadButton: String]
+    let hints: [SettingsHint]
+    let unit: CGFloat
+
+    var body: some View {
+        HStack(spacing: unit * 38) {
+            ForEach(hints) { hint in
+                HStack(spacing: unit * 16) {
+                    HStack(spacing: unit * 6) {
+                        ForEach(hint.buttons, id: \.self) { button in
+                            Image(systemName: glyphs[button] ?? "circle")
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: unit * 32, height: unit * 32)
+                        }
+                    }
+                    Text(hint.label)
+                        .font(.system(size: unit * 28, weight: .medium))
+                        .tracking(-unit * 0.7)
+                }
+                .transition(.opacity)
+            }
+        }
+        .foregroundStyle(Color(hex: 0xebf0f8))
+        .lineLimit(1)
+        .padding(.horizontal, unit * 24)
+        .frame(height: unit * 60)
+        .background(Capsule().fill(Color(hex: 0x242830, opacity: 0.96)))
+        .fixedSize()
+        .animation(.easeInOut(duration: 0.2), value: hints.map(\.label))
     }
 }
 
