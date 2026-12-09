@@ -97,6 +97,11 @@ final class PadInput: ObservableObject {
         guide.cancel()
     }
 
+    // The on-screen controls' Guide, pressed and held as PS is.
+    func screenGuide(_ down: Bool) {
+        guideChanged(down)
+    }
+
     private func changed(_ pad: GCExtendedGamepad) {
         let dpad = pad.dpad
         let direction: Direction? = dpad.up.isPressed ? .up : dpad.down.isPressed ? .down
@@ -219,7 +224,12 @@ final class InputRouter: HomeActions {
 
     func updateGuestInput() {
         let was = guestGate.on
-        let on = guestGate.update(wanted: inputTarget(context) == .guest, buttonsHeld: pad.buttonsHeld)
+        let target = inputTarget(context)
+        let on = guestGate.update(wanted: target == .guest, buttonsHeld: pad.buttonsHeld)
+        let game = service.playing
+        TouchControls.shared.gameChanged(free: inGame && target == .guest, game: game,
+                                         family: TouchFamily(controllerSupport: game.flatMap { state.library.games[$0] }?
+                                             .details.controller != nil))
         if was && !on { pad.blockDirection() }
         guard on != guestApplied else { return }
         guestApplied = on

@@ -1,0 +1,282 @@
+import UIKit
+
+// The on-screen controls over the game. A finger that lands on a control drives it; every other finger falls through
+// to the game's screen, where touch is the mouse. What the controls hold goes to the guest as soon as it changes.
+final class TouchControlsView: UIView {
+    // The on-screen Guide: MetalDeck's menu, as the controller's Home button.
+    var onGuide: ((Bool) -> Void)?
+    var haptics = true
+    private(set) var layout = TouchLayout(controls: [])
+    private var views: [Int: TouchControlView] = [:]
+    private var holds: [ObjectIdentifier: Hold] = [:]
+    private var armsHeld: [Int: Arms] = [:]
+    private var taps: [Int: DoubleTap] = [:]
+    private var clicking: Set<Int> = []
+    private var sent = TouchFrame()
+    private var padSent = false
+    private var carry = MotionCarry()
+    private var link: CADisplayLink?
+    private var lastTick: CFTimeInterval = 0
+    private let impact = UIImpactFeedbackGenerator(style: .light)
+    private let selection = UISelectionFeedbackGenerator()
+
+    private struct Hold {
+        var control: Int
+        var location: CGPoint
+        // A stick's middle for this finger: the stick's own when it is fixed, where the finger landed when it floats.
+        var origin: CGPoint
+    }
+
+    // A finger this close outside a control still lands on it.
+    static let margin = 8.0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isMultipleTouchEnabled = true
+        backgroundColor = .clear
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    private var area: CGRect { bounds.inset(by: safeAreaInsets) }
+
+    func apply(_ layout: TouchLayout) {
+        releaseAll()
+        self.layout = layout
+        for view in views.values { view.removeFromSuperview() }
+        views = [:]
+        for control in layout.controls {
+            let view = TouchControlView(control: control)
+            views[control.id] = view
+            addSubview(view)
+        }
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for control in layout.controls {
+            guard let view = views[control.id] else { continue }
+            let frame = control.frame(in: area)
+            let center = keptOnScreen(CGPoint(x: frame.midX, y: frame.midY), size: frame.size, bounds: bounds)
+            view.bounds = CGRect(origin: .zero, size: frame.size)
+            view.center = center
+        }
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    func prepareHaptics() {
+        impact.prepare()
+        selection.prepare()
+    }
+
+    // Only a control takes a finger; the game's screen under the view gets the rest.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        control(at: point) != nil
+    }
+
+    // The control on top under a point: the last one added is drawn over the others.
+    private func control(at point: CGPoint) -> TouchControl? {
+        layout.controls.last { control in
+            guard let view = views[control.id] else { return false }
+            return controlContains(control, frame: view.frame, point: point, margin: Self.margin)
+        }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            let point = touch.location(in: self)
+            guard let control = control(at: point), let view = views[control.id] else { continue }
+            if control.kind == .stick {
+                // A stick follows one finger; another landing on it does nothing.
+                guard !holds.values.contains(where: { $0.control == control.id }) else { continue }
+                let origin = control.floating ? point : view.center
+                if taps[control.id, default: DoubleTap()].down(at: touch.timestamp) { clicking.insert(control.id) }
+                holds[ObjectIdentifier(touch)] = Hold(control: control.id, location: point, origin: origin)
+                tap(0.45)
+            } else {
+                holds[ObjectIdentifier(touch)] = Hold(control: control.id, location: point, origin: view.center)
+                if control.kind != .dpad { tap(0.7) }
+            }
+        }
+        refresh()
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for touch in touches {
+            guard var hold = holds[ObjectIdentifier(touch)] else { continue }
+            hold.location = touch.location(in: self)
+            // A finger sliding from one button onto another presses that one instead.
+            if layout.control(hold.control)?.kind == .button, let other = control(at: hold.location),
+               other.kind == .button, other.id != hold.control {
+                hold.control = other.id
+                tap(0.7)
+            }
+            holds[ObjectIdentifier(touch)] = hold
+        }
+        refresh()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        end(touches)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        end(touches)
+    }
+
+    private func end(_ touches: Set<UITouch>) {
+        for touch in touches {
+            guard let hold = holds.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
+            if layout.control(hold.control)?.kind == .stick {
+                taps[hold.control]?.up(at: touch.timestamp)
+                clicking.remove(hold.control)
+                armsHeld[hold.control] = nil
+            }
+        }
+        refresh()
+    }
+
+    // Everything let go: the controls hide, a menu opens, a controller connects, MetalDeck leaves the screen.
+    func releaseAll() {
+        holds = [:]
+        clicking = []
+        armsHeld = [:]
+        taps = [:]
+        refresh()
+        for view in views.values { view.reset() }
+    }
+
+    // The controls are gone: the guest's controller is no longer theirs.
+    func detach() {
+        releaseAll()
+        if padSent {
+            MDTouchSetPad(nil)
+            padSent = false
+        }
+    }
+
+    private func tap(_ intensity: CGFloat) {
+        guard haptics else { return }
+        impact.impactOccurred(intensity: intensity)
+    }
+
+    // The guest's state from every finger on the controls, sent as it changes, and drawn.
+    private func refresh() {
+        var frame = TouchFrame()
+        for control in layout.controls {
+            guard let view = views[control.id] else { continue }
+            let fingers = holds.values.filter { $0.control == control.id }
+            switch control.kind {
+            case .button:
+                if !fingers.isEmpty { frame.press(control.outputs) }
+                view.show(pressed: !fingers.isEmpty)
+            case .trigger:
+                let top = Double(view.frame.minY)
+                let pull = fingers.map { triggerPull(depth: Double($0.location.y) - top, travel: control.travel) }.max()
+                if let pull {
+                    let analog = control.analogTrigger
+                    if let analog { frame.pull(analog, triggerValue(pull)) }
+                    if pull >= triggerPressPull { frame.press(control.outputs.filter { $0 != analog.map(TouchOutput.pad) }) }
+                }
+                view.show(pressed: pull != nil)
+                view.show(pull: pull ?? 0)
+            case .dpad:
+                let arms = fingers.reduce(Arms()) { held, finger in
+                    held.union(dpadArms(dx: Double(finger.location.x - finger.origin.x),
+                                        dy: Double(finger.location.y - finger.origin.y), radius: control.width / 2))
+                }
+                if arms != armsHeld[control.id] ?? Arms() {
+                    if !arms.isEmpty && haptics { selection.selectionChanged() }
+                    armsHeld[control.id] = arms
+                }
+                frame.press(arms: arms, outputs: control.arms)
+                view.show(arms: arms)
+            case .stick:
+                guard let finger = fingers.first else {
+                    view.showStick(origin: nil, offset: .zero, clicked: false)
+                    continue
+                }
+                drive(control, finger: finger, view: view, frame: &frame)
+            }
+        }
+        send(touchEvents(from: sent, to: frame))
+        sent = frame
+        follow(frame.moving)
+    }
+
+    private func drive(_ control: TouchControl, finger: Hold, view: TouchControlView, frame: inout TouchFrame) {
+        let radius = (control.floating ? control.stickSize : control.width) / 2
+        let dx = Double(finger.location.x - finger.origin.x), dy = Double(finger.location.y - finger.origin.y)
+        let position = stickPosition(dx: dx, dy: dy, radius: radius, deadZone: control.deadZone)
+        if position.x != 0 || position.y != 0 { taps[control.id]?.move() }
+        switch control.target {
+        case .leftStick, .rightStick:
+            frame.move(control.target, x: position.x, y: position.y)
+        case .dpad, .keys:
+            let arms = stickArms(x: position.x, y: position.y, held: armsHeld[control.id] ?? Arms())
+            armsHeld[control.id] = arms
+            let outputs: [[TouchOutput]] = control.target == .dpad
+                ? [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
+                : control.keys.map { [.key($0)] }
+            frame.press(arms: arms, outputs: outputs)
+        case .mouse:
+            let velocity = mouseVelocity(x: position.x, y: position.y, speed: control.speed)
+            frame.moveMouse(x: velocity.x, y: velocity.y)
+        }
+        let clicked = clicking.contains(control.id)
+        if clicked { frame.press(control.outputs) }
+        let origin = convert(finger.origin, to: view)
+        view.showStick(origin: control.floating ? origin : CGPoint(x: view.bounds.midX, y: view.bounds.midY),
+                       offset: CGPoint(x: dx, y: dy), clicked: clicked)
+    }
+
+    private func send(_ events: [TouchEvent]) {
+        for event in events {
+            switch event {
+            case .pad(let pad):
+                var state = MDTouchPad(buttons: pad.buttons, lx: pad.lx, ly: pad.ly, rx: pad.rx, ry: pad.ry, lt: pad.lt,
+                                       rt: pad.rt, hatX: pad.hatX, hatY: pad.hatY)
+                MDTouchSetPad(&state)
+                padSent = true
+            case .key(let keysym, let down):
+                MDTouchKey(keysym, down)
+            case .mouse(let button, let down):
+                MDTouchMouseButton(button.number, down)
+            case .guide(let down):
+                onGuide?(down)
+            }
+        }
+    }
+
+    // A stick on the mouse moves it at the display's rate while it is off its middle.
+    private func follow(_ moving: Bool) {
+        if moving, link == nil {
+            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+            lastTick = 0
+        } else if !moving, let link {
+            link.invalidate()
+            self.link = nil
+            carry.reset()
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let seconds = lastTick == 0 ? link.duration : min(link.timestamp - lastTick, 0.05)
+        lastTick = link.timestamp
+        let step = carry.step(vx: sent.motionX, vy: sent.motionY, seconds: seconds)
+        MDTouchMouseMotion(step.dx, step.dy)
+    }
+
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { follow(false) }
+    }
+}

@@ -104,6 +104,7 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
     case .controller:
         return [
             SettingsSection(title: "Connected", items: [connectedController()]),
+            SettingsSection(title: "On-screen controls", items: touchSettingItems(state: state)),
             SettingsSection(title: "Buttons", items: [
                 SettingItem(id: "psButton", symbol: "playstation.logo", title: "PS button",
                             note: "Add LiveContainer to Home Button Overrides in iOS, so PS opens MetalDeck's menu",

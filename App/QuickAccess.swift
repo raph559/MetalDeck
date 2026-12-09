@@ -80,6 +80,7 @@ final class EngineSettings: ObservableObject {
 
     init() {
         session.settingsChanged = { [weak self] in self?.revision += 1 }
+        TouchControls.shared.changed = { [weak self] in self?.revision += 1 }
     }
 
     var startupShown: Bool {
@@ -130,7 +131,7 @@ final class EngineSettings: ObservableObject {
     }
 
     func quickItems(inGame: Bool, keyboard: @escaping () -> Void) -> [SettingItem] {
-        var items = [hud, frameLimit, scaling, fullScreen] + quickGeneration + [rumbleItem]
+        var items = [hud, frameLimit, scaling, fullScreen] + quickGeneration + [rumbleItem, touchModeItem()]
         items.append(SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
                                  value: .level(brightness) { [weak self] in self?.setBrightness($0) }))
         if inGame {

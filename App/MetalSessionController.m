@@ -160,6 +160,13 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     ]];
 }
 
+- (void)addControlsView:(UIView *)view {
+    [self loadViewIfNeeded];
+    view.frame = self.view.bounds;
+    view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [self.view insertSubview:view belowSubview:_menuButton];
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
