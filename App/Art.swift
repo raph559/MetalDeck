@@ -82,7 +82,7 @@ actor ArtLoader {
         context.strokePath()
         context.restoreGState()
         Self.soften(data.assumingMemoryBound(to: UInt8.self), width: size.width, height: size.height,
-                    rowBytes: context.bytesPerRow)
+                    rowBytes: context.bytesPerRow, box: 5, passes: 3)
         let fade = focused ? Self.focusedFade : Self.rowFade
         guard let gradient = CGGradient(colorsSpace: space, colors: fade.map {
             CGColor(red: 0, green: 0, blue: 0, alpha: $0.alpha)
@@ -96,15 +96,16 @@ actor ArtLoader {
         return image
     }
 
-    // Three passes of a five-pixel box, close to a Gaussian blur; past the edges the picture goes on as it ends.
-    private static func soften(_ pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, rowBytes: Int) {
-        let box = 5, reach = 2
+    // Passes of a box of `box` pixels, close to a Gaussian blur; past the edges the picture goes on as it ends.
+    private static func soften(_ pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, rowBytes: Int, box: Int,
+                               passes: Int) {
+        let reach = box / 2
         var values = [Float](repeating: 0, count: width * height * 4)
         for y in 0..<height {
             for x in 0..<width * 4 { values[y * width * 4 + x] = Float(pixels[y * rowBytes + x]) }
         }
         var scratch = values
-        for _ in 0..<3 {
+        for _ in 0..<passes {
             for y in 0..<height {
                 for x in 0..<width {
                     for channel in 0..<4 {
@@ -133,6 +134,69 @@ actor ArtLoader {
                 pixels[y * rowBytes + x] = UInt8(min(max(values[y * width * 4 + x].rounded(), 0), 255))
             }
         }
+    }
+
+    // How far a cover's cast light reaches past it, in shares of its width at each side and of its height above and
+    // below. Above, it stays within the room a row of covers keeps over them.
+    static let castSide: CGFloat = 0.9
+    static let castTop: CGFloat = 0.22
+    static let castBottom: CGFloat = 0.39
+
+    nonisolated static func castKey(_ game: Game) -> String {
+        "\(game.art.cover?.path ?? "tile \(game.id) \(game.name)")#light"
+    }
+
+    // The light a cover casts on the room around it: the cover itself, small and spread far, so each part of it
+    // colours the room on its side; its bright and vivid colours shine, its dark ones hardly at all.
+    func castLight(of game: Game) -> CGImage? {
+        let key = Self.castKey(game)
+        if let cached = cachedReflection(key) { return cached }
+        let cardWidth = 24, cardHeight = 36
+        let side = Int((CGFloat(cardWidth) * Self.castSide).rounded())
+        let top = Int((CGFloat(cardHeight) * Self.castTop).rounded())
+        let bottom = Int((CGFloat(cardHeight) * Self.castBottom).rounded())
+        let width = cardWidth + 2 * side, height = cardHeight + top + bottom
+        guard let cover = game.art.cover.flatMap({ image($0, maxPixel: 48) })
+                ?? Self.tile(game, width: 200, height: 300),
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: width * 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.interpolationQuality = .medium
+        let card = CGRect(x: side, y: bottom, width: cardWidth, height: cardHeight)
+        let scale = max(card.width / CGFloat(cover.width), card.height / CGFloat(cover.height))
+        let drawn = CGSize(width: CGFloat(cover.width) * scale, height: CGFloat(cover.height) * scale)
+        context.clip(to: card)
+        context.draw(cover, in: CGRect(x: card.midX - drawn.width / 2, y: card.midY - drawn.height / 2,
+                                       width: drawn.width, height: drawn.height))
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        Self.soften(pixels, width: width, height: height, rowBytes: width * 4, box: 13, passes: 5)
+        for y in 0..<height {
+            for x in 0..<width {
+                let at = y * width * 4 + x * 4
+                let alpha = CGFloat(pixels[at + 3]) / 255
+                guard alpha > 0 else { continue }
+                var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, unused: CGFloat = 0
+                UIColor(red: CGFloat(pixels[at]) / 255 / alpha, green: CGFloat(pixels[at + 1]) / 255 / alpha,
+                        blue: CGFloat(pixels[at + 2]) / 255 / alpha, alpha: 1)
+                    .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &unused)
+                // It fades out before the picture's edges, which would cut it off.
+                let edge = min(CGFloat(min(x, width - 1 - x)) / 6, CGFloat(min(y, height - 1 - y)) / 5, 1)
+                let shine = min(brightness * (0.35 + 0.65 * saturation) * 2, 1) * edge * edge * (3 - 2 * edge)
+                var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+                UIColor(hue: hue, saturation: min(saturation * 1.25, 0.9), brightness: 0.9, alpha: 1)
+                    .getRed(&red, green: &green, blue: &blue, alpha: &unused)
+                let lit = alpha * shine
+                pixels[at] = UInt8((red * lit * 255).rounded())
+                pixels[at + 1] = UInt8((green * lit * 255).rounded())
+                pixels[at + 2] = UInt8((blue * lit * 255).rounded())
+                pixels[at + 3] = UInt8((lit * 255).rounded())
+            }
+        }
+        guard let image = context.makeImage() else { return nil }
+        cache.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
+        return image
     }
 
     // The tile GeneratedTile draws for a game without art: a dark gradient of its hue, its name at the foot.

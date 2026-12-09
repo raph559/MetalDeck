@@ -551,7 +551,10 @@ struct HomeScreen: View {
         let layout = HomeLayout(size: size, insets: insets)
         ZStack {
             Palette.background
-            Backdrop(game: state.passing.flatMap { state.library.games[$0] } ?? state.focusedGame, layout: layout)
+            Backdrop(game: state.passing.flatMap { state.library.games[$0] } ?? state.focusedGame, layout: layout,
+                     shift: state.rows.indices.contains(state.focus.row)
+                         ? CoverRow.focusShift(column: state.focus.column, count: state.rows[state.focus.row].count, layout)
+                         : 0)
             // The home steps back while another screen or a game's page is in front of it; its room stays.
             let covered = state.section != .home || state.page != nil
             ZStack {
@@ -693,6 +696,8 @@ private enum RowHeight {
 private struct Backdrop: View {
     let game: Game?
     let layout: HomeLayout
+    // How far right of its usual place the focused cover stands; the lights it casts go with it.
+    let shift: CGFloat
     @State private var shown: Game?
     @State private var light = CoverLight.mockup
 
@@ -708,12 +713,16 @@ private struct Backdrop: View {
             // one game's lights fade into the next's.
             ZStack {
                 glow(light.ambient, 0.8, x: u.size.width - u(488), y: u(427), radius: u(477))
-                glow(light.key, 0.575, x: u.column + u(95), y: u(337), radius: u(355))
-                glow(light.accent, 0.6, x: u.column + u(373), y: u(325), radius: u(393))
+                ZStack {
+                    glow(light.key, 0.575, x: u.column + u(95), y: u(337), radius: u(355))
+                    glow(light.accent, 0.6, x: u.column + u(373), y: u(325), radius: u(393))
+                }
+                .offset(x: shift)
             }
             .id(light)
             .transition(.opacity)
         }
+        .animation(.spring(response: 0.45, dampingFraction: 0.9), value: shift)
         .frame(width: u.size.width, height: u.size.height)
         .clipped()
         .allowsHitTesting(false)
@@ -1006,17 +1015,33 @@ private struct CoverRow: View {
                     }
                     // On the stack itself: the covers are what the scroll view reports.
                     .modifier(ScrollTargets())
-                    // The ring's line goes over the covers it crosses on its way; its light stays behind them.
+                    // Behind the covers, the light each casts on the room, moving with it; then the ring, gliding with
+                    // the focused cover, its light behind the covers it passes and its line over them.
+                    .background(alignment: .topLeading) {
+                        ZStack(alignment: .topLeading) {
+                            LazyHStack(alignment: .top, spacing: 0) {
+                                ForEach(Array(games.enumerated()), id: \.element.id) { position, game in
+                                    castLight(game, open: open, focused: position == column)
+                                }
+                            }
+                            if open && !calm {
+                                SelectionFrame(cover: u(CoverSize.focused), unit: u.unit, line: false)
+                                    .matchedGeometryEffect(id: "line", in: ring, properties: .frame, isSource: false)
+                                    .transition(.opacity)
+                            }
+                        }
+                    }
                     .overlay(alignment: .topLeading) {
                         if open && !calm {
                             SelectionLine(cover: u(CoverSize.focused), unit: u.unit)
                                 .matchedGeometryEffect(id: "line", in: ring, properties: .frame, isSource: false)
+                                .transition(.opacity)
                         }
                     }
                     .frame(height: u(open ? RowHeight.openCovers : CoverSize.other.height), alignment: .top)
-                    .padding(.leading, leading(open))
+                    .padding(.leading, Self.leading(open, u))
                     // Scrolling ends with the last cover at the content's right margin.
-                    .padding(.trailing, u.column - u(open ? 16.5 : 15.8))
+                    .padding(.trailing, Self.trailing(open, u))
                     .padding(.top, u(Self.roomAbove))
                     .padding(.bottom, u(Self.roomBelow))
                 }
@@ -1045,7 +1070,24 @@ private struct CoverRow: View {
         .padding(.bottom, open ? 0 : u(28))
     }
 
-    private func leading(_ open: Bool) -> CGFloat { layout.column - layout(open ? 13 : 15.8) }
+    private func leading(_ open: Bool) -> CGFloat { Self.leading(open, layout) }
+
+    static func leading(_ open: Bool, _ u: HomeLayout) -> CGFloat { u.column - u(open ? 13 : 15.8) }
+
+    // Scrolling ends with the last cover at the content's right margin.
+    static func trailing(_ open: Bool, _ u: HomeLayout) -> CGFloat { u.column - u(open ? 16.5 : 15.8) }
+
+    static func slot(open: Bool, focused: Bool, _ u: HomeLayout) -> CGFloat {
+        u(focused ? 336.7 : open ? 289.7 : 272.6)
+    }
+
+    // How far right of the focused place the focused cover stands, where the row can scroll no further.
+    static func focusShift(column: Int, count: Int, _ u: HomeLayout) -> CGFloat {
+        let beside = slot(open: true, focused: false, u)
+        let content = leading(true, u) + CGFloat(max(count - 1, 0)) * beside + slot(open: true, focused: true, u)
+            + trailing(true, u)
+        return max(CGFloat(column) * beside - max(content - u.size.width, 0), 0)
+    }
 
     // Swiped by hand, the focused row selects the cover left at the focused place and settles it there.
     private func settle(on id: UInt32?, proxy: ScrollViewProxy) {
@@ -1059,7 +1101,7 @@ private struct CoverRow: View {
         }
     }
 
-    private func slot(open: Bool, focused: Bool) -> CGFloat { layout(focused ? 336.7 : open ? 289.7 : 272.6) }
+    private func slot(open: Bool, focused: Bool) -> CGFloat { Self.slot(open: open, focused: focused, layout) }
 
     private func card(_ game: Game, at position: Int, open: Bool, focused: Bool) -> some View {
         let u = layout
@@ -1080,6 +1122,25 @@ private struct CoverRow: View {
                     state.focus.focus(row: index, column: position)
                 }
             }
+    }
+
+    // A cover's light, laid out as its cover is in the row above it.
+    private func castLight(_ game: Game, open: Bool, focused: Bool) -> some View {
+        let u = layout
+        let cover = u(focused ? CoverSize.focused : open ? CoverSize.beside : CoverSize.other)
+        let slot = slot(open: open, focused: focused)
+        let top = u(focused ? 11 : open ? 88.5 : 0)
+        return Color.clear
+            .frame(width: slot, height: top + cover.height)
+            .overlay(alignment: .topLeading) {
+                CastLight(game: game)
+                    .frame(width: cover.width * (1 + 2 * ArtLoader.castSide),
+                           height: cover.height * (1 + ArtLoader.castTop + ArtLoader.castBottom))
+                    .offset(x: (slot - cover.width) / 2 - cover.width * ArtLoader.castSide,
+                            y: top - cover.height * ArtLoader.castTop)
+                    .opacity(focused ? 0.85 : open ? 0.7 : 0.5)
+            }
+            .allowsHitTesting(false)
     }
 
     private func scroll(_ proxy: ScrollViewProxy, to column: Int, open: Bool, animation: Animation?) {
@@ -1157,13 +1218,17 @@ private struct HomeCard: View {
             }
             .clipShape(shape)
             .overlay(shape.strokeBorder(.white.opacity(focused ? 0.1 : 0.18), lineWidth: u.line(2)))
-            // The ring's line follows the focused cover; the others are matched to nothing, which keeps them as
-            // they are.
-            .matchedGeometryEffect(id: focused && !calm ? "line" : "cover \(game.id)", in: ring)
+            // The place the row's ring follows. On the cover itself the newly focused cover would fly in from the
+            // last one's place, as SwiftUI takes the two for one view.
             .background {
-                if focused {
-                    SelectionFrame(cover: u(CoverSize.focused), unit: u.unit, line: calm)
-                        .modifier(Glides(id: "ring", in: ring, moving: !calm))
+                if focused && !calm {
+                    Color.clear.matchedGeometryEffect(id: "line", in: ring)
+                }
+            }
+            // With Reduce Motion the ring does not glide: each focused cover has its own, faded in.
+            .background {
+                if focused && calm {
+                    SelectionFrame(cover: u(CoverSize.focused), unit: u.unit)
                         .transition(.opacity)
                 }
             }
@@ -1183,17 +1248,22 @@ private struct HomeCard: View {
     }
 }
 
-// A view that moves from its last place to its new one, as one view, when it changes places within an animation.
-private struct Glides: ViewModifier {
-    let id: String
-    let `in`: Namespace.ID
-    let moving: Bool
+private struct CastLight: View {
+    let game: Game
+    @State private var loaded: (key: String, image: CGImage)?
 
-    func body(content: Content) -> some View {
-        if moving {
-            content.matchedGeometryEffect(id: id, in: `in`)
-        } else {
-            content
+    var body: some View {
+        let key = ArtLoader.castKey(game)
+        let image = loaded?.key == key ? loaded?.image : ArtLoader.shared.cachedReflection(key)
+        ZStack {
+            Color.clear
+            if let image {
+                Image(decorative: image, scale: 1).resizable().interpolation(.high).transition(.opacity)
+            }
+        }
+        .task(id: key) {
+            guard let image = await ArtLoader.shared.castLight(of: game) else { return }
+            withAnimation(.easeOut(duration: 0.3)) { loaded = (key, image) }
         }
     }
 }
