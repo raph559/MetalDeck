@@ -7,6 +7,15 @@ func formatPlaytime(minutes: Int) -> String {
     return rest == 0 ? "\(hours) h" : "\(hours) h \(rest) min"
 }
 
+// The side menu's line under the game being played, from how long ago it was started.
+func playingLine(seconds: TimeInterval) -> String {
+    let minutes = Int(max(seconds, 0).rounded()) / 60
+    if minutes < 1 { return "Just started" }
+    if minutes < 60 { return "Playing for \(minutes)m" }
+    let rest = minutes % 60
+    return rest == 0 ? "Playing for \(minutes / 60)h" : "Playing for \(minutes / 60)h \(rest)m"
+}
+
 func formatLastPlayed(_ date: Date?, now: Date, calendar: Calendar) -> String {
     guard let date else { return "Never" }
     let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date),

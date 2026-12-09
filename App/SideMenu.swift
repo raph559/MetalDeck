@@ -5,7 +5,7 @@ extension SideMenuItem {
         switch self {
         case .resume: return "Resume"
         case .quickSettings: return "Quick settings"
-        case .closeGame: return "Close the game"
+        case .closeGame: return "Close game"
         case .home: return "Home"
         case .library: return "Library"
         case .downloads: return "Downloads"
@@ -54,153 +54,214 @@ func currentPowerItems(state: HomeState, service: SteamService, inGame: Bool) ->
     return powerItems(inGame: inGame, idle: idle)
 }
 
-// A row of the side menu or the Power panel.
-struct MenuRow: View {
+// A row of the side menu or of Power, which opens in it.
+private struct MenuRow: View {
     let title: String
     let symbol: String
+    var tint = Color.white
     var detail: String?
-    let focused: Bool
-    var current = false
-    var tint = Palette.accent
+    let layout: MenuLayout
     let action: () -> Void
 
+    static let height: CGFloat = 170.5
+    static let spacing: CGFloat = 14.17
+    static let pitch = height + spacing
+    static let width: CGFloat = 977
+
     var body: some View {
+        let u = layout
         Button(action: action) {
-            HStack(spacing: 14) {
+            HStack(spacing: 0) {
                 Image(systemName: symbol)
+                    .font(.system(size: u(55), weight: .semibold))
                     .foregroundStyle(tint)
-                    .frame(width: 24)
+                    .frame(width: u(178))
                 Text(title)
-                    .foregroundStyle(Palette.primary)
+                    .font(.system(size: u(55), weight: .semibold))
+                    .foregroundStyle(.white)
                     .lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: u(20))
                 if let detail {
                     Text(detail)
-                        .font(.system(size: 13, weight: .medium).monospacedDigit())
-                        .foregroundStyle(Palette.secondary)
+                        .font(.system(size: u(43), weight: .medium).monospacedDigit())
+                        .foregroundStyle(Color(hex: 0x9ba0a9))
                         .lineLimit(1)
+                        .padding(.trailing, u(41))
                 }
             }
-            .font(.system(size: 16, weight: .semibold))
-            .padding(.horizontal, 14)
-            .frame(height: 50)
-            .background {
-                if focused {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Palette.accent.opacity(0.28))
-                } else if current {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.white.opacity(0.07))
-                }
-            }
-            .overlay(alignment: .leading) {
-                if focused || current {
-                    Capsule()
-                        .fill(focused ? Palette.accent : Palette.secondary.opacity(0.6))
-                        .frame(width: 3, height: 22)
-                        .padding(.leading, 4)
-                }
-            }
+            .frame(width: u(Self.width), height: u(Self.height))
             .contentShape(Rectangle())
-            .animation(.easeOut(duration: 0.15), value: focused)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
     }
 }
 
-// PS: the side menu, from the left. On the home, where to go; over a game, what is drawn over the game.
+// Rows with one plate that glides to the aimed one; with Reduce Motion it fades from one to the next.
+private struct MenuRows<Item: Hashable, Row: View>: View {
+    let items: [Item]
+    let focus: Int?
+    // The home's section on screen, marked more faintly than the aimed row.
+    var current: Int?
+    let layout: MenuLayout
+    @ViewBuilder let row: (Int, Item) -> Row
+    @Environment(\.accessibilityReduceMotion) private var calm
+
+    var body: some View {
+        let u = layout
+        VStack(alignment: .leading, spacing: u(MenuRow.spacing)) {
+            ForEach(Array(items.enumerated()), id: \.element) { index, item in
+                row(index, item)
+            }
+        }
+        .background(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                if let current, current != focus {
+                    RoundedRectangle(cornerRadius: u(32), style: .continuous)
+                        .fill(.white.opacity(0.055))
+                        .frame(width: u(MenuRow.width), height: u(MenuRow.height))
+                        .offset(y: u(MenuRow.pitch) * CGFloat(current))
+                }
+                if let focus {
+                    FocusPlate(colors: FocusPlate.side, inset: 13.5, layout: u)
+                        .frame(width: u(MenuRow.width), height: u(MenuRow.height))
+                        .offset(y: u(MenuRow.pitch) * CGFloat(focus))
+                        .id(calm ? focus : 0)
+                        .transition(.opacity)
+                }
+            }
+            .animation(calm ? .easeOut(duration: 0.18) : .spring(response: 0.28, dampingFraction: 0.82), value: focus)
+        }
+    }
+}
+
+// PS: the side menu, from the left, over a game or over the home. Power opens in it.
 struct SideMenu: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
     let game: Game?
     let inGame: Bool
-    let insets: EdgeInsets
+    let layout: MenuLayout
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
+        let u = layout
         let items = sideMenuItems(inGame: inGame)
-        let current = inGame ? nil : sideMenuItem(for: state.section)
-        let bottom = max(insets.bottom, 12) + 8
-        VStack(alignment: .leading, spacing: 0) {
-            header
-                .padding(.horizontal, 8)
-                .padding(.bottom, 16)
-            // A landscape phone is shorter than the menu: its rows scroll to the bottom edge, under the hints.
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(items.enumerated()), id: \.element) { index, item in
-                            MenuRow(title: item.title, symbol: item.symbol, detail: detail(item),
-                                    focused: pad.connected && state.menuFocus == index, current: current == item,
-                                    tint: item == .closeGame ? Palette.problem : Palette.accent) {
-                                state.actions?.choose(item)
-                            }
-                            .id(item)
-                        }
-                    }
-                    .padding(.bottom, bottom + (pad.connected ? 46 : 0))
-                }
-                .fadesAtBottom()
-                .onAppear { show(state.menuFocus, of: items, with: proxy, animated: false) }
-                .onChange(of: state.menuFocus) { focus in show(focus, of: items, with: proxy, animated: true) }
+        // Over a game the rows follow the game; on the home, with no header, they end where those do.
+        let top: CGFloat = inGame ? 397.75 : 1122.25 - CGFloat(items.count) * MenuRow.pitch + MenuRow.spacing
+        ZStack(alignment: .topLeading) {
+            Color.clear
+            if inGame {
+                header.modifier(entrance(delay: 0.03))
             }
+            ZStack(alignment: .topLeading) {
+                if state.powerOpen {
+                    power.transition(page(from: 140))
+                } else {
+                    menu(items).transition(page(from: -140))
+                }
+            }
+            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: state.powerOpen)
+            .offset(x: u(254), y: u(top))
         }
-        .padding(.top, insets.top + 20)
-        .padding(.leading, insets.leading + 12)
-        .padding(.trailing, 12)
+        .offset(x: u.leadingShift)
         .overlay(alignment: .bottomLeading) {
-            HintBar(pad: pad, hints: [(.a, "Select"), (.b, inGame ? "Resume" : "Close")])
-                .padding(.leading, insets.leading + 12)
-                .padding(.bottom, bottom)
+            MenuHints(pad: pad, hints: [(.a, "Select"), (.b, state.powerOpen ? "Back" : inGame ? "Resume" : "Close")],
+                      measures: .side, layout: u)
+                .modifier(Entrance(shown: shown, offset: CGSize(width: 0, height: u(50)), delay: 0.12, calm: calm))
+                .padding(.leading, u(254) + u.leadingShift)
+                .padding(.bottom, u(97))
         }
-        .frame(width: 310 + insets.leading)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .frame(width: u(1272) + u.leadingShift)
+        .frame(maxHeight: .infinity)
         .background(Palette.background.opacity(0.94))
-        .background(.regularMaterial)
         .overlay(alignment: .trailing) {
-            Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)
+            Color.white.opacity(0.09).frame(width: u.line(3))
+        }
+        .onAppear { shown = true }
+    }
+
+    private func entrance(delay: Double) -> Entrance {
+        Entrance(shown: shown, offset: CGSize(width: -layout(70), height: 0), delay: delay, calm: calm)
+    }
+
+    private func page(from units: CGFloat) -> AnyTransition {
+        calm ? .opacity : .offset(x: layout(units)).combined(with: .opacity)
+    }
+
+    private func menu(_ items: [SideMenuItem]) -> some View {
+        let current = inGame ? nil : items.firstIndex(of: sideMenuItem(for: state.section))
+        let focus = pad.connected && items.indices.contains(state.menuFocus) ? state.menuFocus : nil
+        return MenuRows(items: items, focus: focus, current: current, layout: layout) { index, item in
+            MenuRow(title: item.title, symbol: item.symbol,
+                    tint: item == .closeGame ? Color(hex: 0xf67270) : .white, detail: detail(item), layout: layout) {
+                state.actions?.choose(item)
+            }
+            .modifier(entrance(delay: 0.06 + 0.03 * Double(index)))
         }
     }
 
-    @ViewBuilder
+    private var power: some View {
+        let u = layout
+        let items = currentPowerItems(state: state, service: service, inGame: inGame)
+        let focus = pad.connected ? items.firstIndex(of: powerFocus(state.powerFocus, in: items)) : nil
+        return VStack(alignment: .leading, spacing: u(40)) {
+            MenuRows(items: items, focus: focus, layout: u) { _, item in
+                MenuRow(title: item.title, symbol: item.symbol,
+                        tint: item == .quit ? Color(hex: 0xf67270) : item == .cancel ? Color(hex: 0x9ba0a9) : .white,
+                        layout: u) {
+                    state.actions?.choose(item)
+                }
+            }
+            Text(inGame ? "Quitting closes the game first." : "Quitting closes the game session first.")
+                .font(.system(size: u(43)))
+                .foregroundStyle(Color(hex: 0x9ba0a9))
+                .frame(width: u(MenuRow.width - 178), alignment: .leading)
+                .padding(.leading, u(178))
+        }
+    }
+
+    // The game being played, its cover and for how long.
     private var header: some View {
-        if inGame {
-            HStack(spacing: 12) {
-                if let game {
-                    ArtView(url: game.art.cover, game: game, side: 84)
-                        .frame(width: 56, height: 84)
-                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Now playing")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Palette.secondary)
-                    Text(game?.name ?? "Game")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(Palette.primary)
-                        .lineLimit(2)
+        let u = layout
+        let cover = RoundedRectangle(cornerRadius: u(20), style: .continuous)
+        return ZStack(alignment: .topLeading) {
+            if let game {
+                ArtView(url: game.art.cover, game: game, side: u(284))
+                    .frame(width: u(192), height: u(284))
+                    .clipShape(cover)
+                    .shadow(color: .black.opacity(0.4), radius: u(12), y: u(4))
+                    .offset(x: u(281), y: u(70))
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text("NOW PLAYING")
+                    .font(.system(size: u(42), weight: .medium))
+                    .foregroundStyle(Color(hex: 0x9ba0a9))
+                    .frame(height: u(50))
+                Text(game?.name ?? "Game")
+                    .font(.system(size: u(59), weight: .bold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .padding(.top, u(13))
+                if let since = service.playingSince {
+                    TimelineView(.periodic(from: since, by: 60)) { context in
+                        Text(playingLine(seconds: context.date.timeIntervalSince(since)))
+                    }
+                    .font(.system(size: u(43)))
+                    .foregroundStyle(Color(hex: 0x9ba0a9))
+                    .frame(height: u(52))
+                    .padding(.top, u(10))
                 }
             }
-        } else {
-            HStack(spacing: 10) {
-                BrandMark(color: Palette.primary)
-                    .frame(width: 26)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("MetalDeck")
-                        .font(.system(size: 17, weight: .bold))
-                        .foregroundStyle(Palette.primary)
-                    Text(service.storeState.accountLine)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.secondary)
-                        .lineLimit(1)
-                }
-            }
+            .frame(width: u(game == nil ? 896 : 663), alignment: .leading)
+            .offset(x: u(game == nil ? 281 : 514), y: u(112))
+            Color.white.opacity(0.1)
+                .frame(width: u(896), height: u.line(3.4))
+                .offset(x: u(281), y: u(393.3))
         }
-    }
-
-    private func show(_ focus: Int, of items: [SideMenuItem], with proxy: ScrollViewProxy, animated: Bool) {
-        guard pad.connected, items.indices.contains(focus) else { return }
-        withAnimation(animated ? .easeOut(duration: 0.2) : nil) { proxy.scrollTo(items[focus], anchor: .center) }
+        .allowsHitTesting(false)
     }
 
     private func detail(_ item: SideMenuItem) -> String? {
@@ -209,45 +270,6 @@ struct SideMenu: View {
         let percent = summary.fraction.map { "\(Int(($0 * 100).rounded(.down)))%" }
         if summary.count > 1 { return [String(summary.count), percent].compactMap { $0 }.joined(separator: " · ") }
         return percent ?? "…"
-    }
-}
-
-// Power, over the side menu: works with the controller, unlike a system dialog.
-struct PowerPanel: View {
-    @ObservedObject var state: HomeState
-    @ObservedObject var pad: PadInput
-    let items: [PowerItem]
-    let inGame: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Power")
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(Palette.primary)
-                .padding(.horizontal, 14)
-            Text(inGame ? "Quitting closes the game first." : "Quitting closes the game session first.")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.secondary)
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
-            let focus = powerFocus(state.powerFocus, in: items)
-            ForEach(items, id: \.self) { item in
-                MenuRow(title: item.title, symbol: item.symbol, focused: pad.connected && focus == item,
-                        tint: item == .quit ? Palette.problem : item == .cancel ? Palette.secondary : Palette.accent) {
-                    state.actions?.choose(item)
-                }
-            }
-            HintBar(pad: pad, hints: [(.a, "Select"), (.b, "Back")])
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.top, 10)
-        }
-        .padding(16)
-        .frame(width: 380)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.white.opacity(0.08))
-        }
-        .shadow(color: .black.opacity(0.5), radius: 30, y: 10)
     }
 }
 
@@ -638,7 +660,7 @@ struct PromptButton: View {
     }
 }
 
-// The side menu, quick access and Power over what is under them: the home, dimmed, or the game, blurred.
+// The side menu and quick settings over what is under them, the game or the home, blurred and dimmed.
 struct MenusOver: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
@@ -646,37 +668,47 @@ struct MenusOver: View {
     let game: Game?
     let inGame: Bool
     let insets: EdgeInsets
+    // Over a game this comes in with its menu already open: the menu waits to be on screen to come in.
+    @State private var appeared = false
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
-        ZStack {
-            if inGame {
-                Rectangle()
-                    .fill(.ultraThinMaterial)
-                    .overlay(Color.black.opacity(0.3))
+        GeometryReader { geometry in
+            let layout = MenuLayout(size: geometry.size, insets: insets)
+            let menu = appeared && state.menuOpen
+            let quick = appeared && state.quickOpen
+            ZStack {
+                MenuBlur(shown: menu || quick, delay: inGame ? 0.24 : 0)
+                    .allowsHitTesting(false)
+                Color(hex: 0x04070c, opacity: 0.6)
+                    .opacity(menu || quick ? 1 : 0)
                     .onTapGesture { state.actions?.dismissMenus() }
-            } else if state.menuOpen || state.quickOpen {
-                Color.black.opacity(0.4)
-                    .onTapGesture { state.actions?.dismissMenus() }
-                    .transition(.opacity)
+                    .allowsHitTesting(menu || quick)
+                if menu {
+                    SideMenu(state: state, service: service, pad: pad, game: game, inGame: inGame, layout: layout)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .transition(calm ? .opacity : .move(edge: .leading))
+                    MenuClock(layout: layout)
+                        .frame(height: layout(60))
+                        .padding(.top, layout(67))
+                        .padding(.trailing, layout(283))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .transition(.opacity)
+                }
+                if quick {
+                    QuickAccessPanel(state: state, settings: state.settings, pad: pad, inGame: inGame, layout: layout)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                        .transition(calm ? .opacity : .move(edge: .trailing))
+                    MenuHints(pad: pad, hints: [(.a, "Select"), (.b, "Close")], measures: .panel, layout: layout)
+                        .padding(.leading, layout(41))
+                        .padding(.bottom, layout(42))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .transition(calm ? .opacity : .opacity.combined(with: .offset(y: layout(50))))
+                }
             }
-            if state.menuOpen {
-                SideMenu(state: state, service: service, pad: pad, game: game, inGame: inGame, insets: insets)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                    .transition(.move(edge: .leading))
-            }
-            if state.quickOpen {
-                QuickAccessPanel(state: state, settings: state.settings, pad: pad, inGame: inGame, insets: insets)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                    .transition(.move(edge: .trailing))
-            }
-            if state.powerOpen {
-                Color.black.opacity(0.35)
-                    .onTapGesture { state.actions?.choose(.cancel) }
-                    .transition(.opacity)
-                PowerPanel(state: state, pad: pad, items: currentPowerItems(state: state, service: service, inGame: inGame),
-                           inGame: inGame)
-                    .transition(.scale(scale: 0.95).combined(with: .opacity))
-            }
+            .animation(.spring(response: 0.35, dampingFraction: 0.9), value: menu)
+            .animation(.spring(response: 0.35, dampingFraction: 0.9), value: quick)
         }
+        .onAppear { appeared = true }
     }
 }

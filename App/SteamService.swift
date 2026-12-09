@@ -18,6 +18,8 @@ final class SteamService: ObservableObject {
     @Published private(set) var engineState = EngineState.checkingJIT
     @Published private(set) var launching: UInt32?
     @Published private(set) var playing: UInt32?
+    // When the launched game was started, until it ends.
+    @Published private(set) var playingSince: Date?
     // What the launched game does until it draws steadily.
     @Published private(set) var loading: String?
     @Published private(set) var downloads: [UInt32: StoreDownload] = [:]
@@ -328,6 +330,7 @@ final class SteamService: ObservableObject {
             notice = .problem("\(game.name) didn't start. The log has the details.")
             return
         }
+        playingSince = started
         log?("MetalDeck: starting \(game.name)")
         session.whenGameShows(within: 300) { [weak self] in self?.reveal(game) }
         watchLoading(game)
@@ -379,6 +382,7 @@ final class SteamService: ObservableObject {
         stopLoadingWatch()
         launching = nil
         playing = nil
+        playingSince = nil
         pinguin_gamepad_set_guest_pad(true)
         endSteamGame()
         session.endGameScreen()
