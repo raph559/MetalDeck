@@ -43,7 +43,7 @@ Large games can need more memory than iOS gives a single app. When memory runs l
 
 ### In-game menu and quick access
 
-During play, a short press on the PS button opens MetalDeck's menu over the game (Resume, Quick settings, Close the game, Power). Hold the PS button to open quick access directly:
+During play, a short press on the PS button opens MetalDeck's menu over the game (Resume, Quick settings, Close game, Power). Hold the PS button to open quick access directly:
 
 - Performance HUD showing frame rate, frame times, memory, GPU load, and thermal state
 - Frame limit set to the screen's highest rate, 80, 60, or 30 fps
