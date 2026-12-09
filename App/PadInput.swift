@@ -97,11 +97,6 @@ final class PadInput: ObservableObject {
         guide.cancel()
     }
 
-    // The on-screen controls' Guide, pressed and held as PS is.
-    func screenGuide(_ down: Bool) {
-        guideChanged(down)
-    }
-
     private func changed(_ pad: GCExtendedGamepad) {
         let dpad = pad.dpad
         let direction: Direction? = dpad.up.isPressed ? .up : dpad.down.isPressed ? .down

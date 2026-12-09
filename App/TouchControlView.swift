@@ -231,7 +231,7 @@ final class TouchControlView: UIView {
         knobOffset = offset
         pressed = clicked
         CATransaction.begin()
-        CATransaction.setDisableActions(origin != nil)
+        CATransaction.setDisableActions(origin != nil || UIAccessibility.isReduceMotionEnabled)
         CATransaction.setAnimationDuration(0.16)
         layoutStick()
         paint()

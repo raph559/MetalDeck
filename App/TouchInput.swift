@@ -149,13 +149,13 @@ struct DoubleTap {
     }
 }
 
-// Everything the controls hold at one moment: the controller, keys, mouse buttons, Guide, and the mouse's motion.
+// Everything the controls hold at one moment: the controller, its Home with it, keys, mouse buttons, and the mouse's
+// motion.
 struct TouchFrame: Equatable {
     private var base = PadSnapshot()
     private var dpad = Arms()
     private(set) var keys: Set<UInt32> = []
     private(set) var mouse: Set<MouseButton> = []
-    private(set) var guide = false
     // Pixels a second.
     private(set) var motionX = 0.0
     private(set) var motionY = 0.0
@@ -183,7 +183,6 @@ struct TouchFrame: Equatable {
 
     mutating func press(_ input: GamepadInput) {
         switch input {
-        case .guide: guide = true
         case .lt: base.lt = 255
         case .rt: base.rt = 255
         case .up: dpad.up = true
@@ -240,7 +239,6 @@ enum TouchEvent: Equatable {
     case pad(PadSnapshot)
     case key(UInt32, down: Bool)
     case mouse(MouseButton, down: Bool)
-    case guide(down: Bool)
 }
 
 func touchEvents(from old: TouchFrame, to new: TouchFrame) -> [TouchEvent] {
@@ -255,7 +253,6 @@ func touchEvents(from old: TouchFrame, to new: TouchFrame) -> [TouchEvent] {
     for button in order where new.mouse.contains(button) && !old.mouse.contains(button) {
         events.append(.mouse(button, down: true))
     }
-    if old.guide != new.guide { events.append(.guide(down: new.guide)) }
     return events
 }
 

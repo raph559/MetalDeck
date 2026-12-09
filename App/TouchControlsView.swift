@@ -3,8 +3,6 @@ import UIKit
 // The on-screen controls over the game. A finger that lands on a control drives it; every other finger falls through
 // to the game's screen, where touch is the mouse. What the controls hold goes to the guest as soon as it changes.
 final class TouchControlsView: UIView {
-    // The on-screen Guide: MetalDeck's menu, as the controller's Home button.
-    var onGuide: ((Bool) -> Void)?
     var haptics = true
     private(set) var layout = TouchLayout(controls: [])
     private var views: [Int: TouchControlView] = [:]
@@ -79,11 +77,17 @@ final class TouchControlsView: UIView {
         control(at: point) != nil
     }
 
+    // A control's place without the shrink of a press.
+    private func resting(_ view: UIView) -> CGRect {
+        CGRect(x: view.center.x - view.bounds.width / 2, y: view.center.y - view.bounds.height / 2,
+               width: view.bounds.width, height: view.bounds.height)
+    }
+
     // The control on top under a point: the last one added is drawn over the others.
     private func control(at point: CGPoint) -> TouchControl? {
         layout.controls.last { control in
             guard let view = views[control.id] else { return false }
-            return controlContains(control, frame: view.frame, point: point, margin: Self.margin)
+            return controlContains(control, frame: resting(view), point: point, margin: Self.margin)
         }
     }
 
@@ -151,6 +155,16 @@ final class TouchControlsView: UIView {
         for view in views.values { view.reset() }
     }
 
+    // The engine lets the on-screen controller go with the connected one's releases (one going, for instance): what the
+    // controls still hold goes again, the wheel's steps aside.
+    func resend() {
+        let events = touchEvents(from: TouchFrame(), to: sent).filter { event in
+            if case .mouse(let button, _) = event { return !button.isWheel }
+            return true
+        }
+        send(events)
+    }
+
     // The controls are gone: the guest's controller is no longer theirs.
     func detach() {
         releaseAll()
@@ -176,7 +190,7 @@ final class TouchControlsView: UIView {
                 if !fingers.isEmpty { frame.press(control.outputs) }
                 view.show(pressed: !fingers.isEmpty)
             case .trigger:
-                let top = Double(view.frame.minY)
+                let top = Double(resting(view).minY)
                 let pull = fingers.map { triggerPull(depth: Double($0.location.y) - top, travel: control.travel) }.max()
                 if let pull {
                     let analog = control.analogTrigger
@@ -247,8 +261,6 @@ final class TouchControlsView: UIView {
                 MDTouchKey(keysym, down)
             case .mouse(let button, let down):
                 MDTouchMouseButton(button.number, down)
-            case .guide(let down):
-                onGuide?(down)
             }
         }
     }

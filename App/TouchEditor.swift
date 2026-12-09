@@ -302,7 +302,7 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
             }
             self.handle.alpha = view == nil ? 0 : 1
         }
-        if animated {
+        if animated && !UIAccessibility.isReduceMotionEnabled {
             UIView.animate(withDuration: 0.22, delay: 0, options: [.beginFromCurrentState], animations: place)
         } else {
             place()

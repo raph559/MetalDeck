@@ -69,16 +69,17 @@ final class TouchControls: ObservableObject {
         }
     }
 
-    // The controls go over the game's screen, under its menu button; the on-screen Guide is the controller's PS.
+    // The controls go over the game's screen, under its menu button. Their Guide reaches the app as the controller's PS
+    // does, through the engine.
     func attach(to session: MetalSessionController, pad: PadInput) {
         overlay.frame = session.view.bounds
         session.addControlsView(overlay)
-        overlay.onGuide = { [weak pad] down in pad?.screenGuide(down) }
         pad.$connected
             .sink { [weak self] connected in
                 guard let self, connected != self.controllerConnected else { return }
                 self.controllerConnected = connected
                 self.update()
+                if self.shown { self.overlay.resend() }
             }
             .store(in: &cancellables)
     }

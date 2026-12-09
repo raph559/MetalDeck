@@ -1,36 +1,26 @@
 #import "TouchEngine.h"
-#include "pinguin.h"
+#import "Gamepad.h"
 
-// Through the public calls a front end with its own layouts uses (include/pinguin.h). A connected controller writes the
-// guest's controller whole at each of its changes, so beside one the latest change wins until the engine merges both.
+// The engine merges the on-screen controller with a connected one, maps both to the keyboard and mouse for a game that
+// reads no controller, and gives their Home to the app's guide handler.
 void MDTouchSetPad(const MDTouchPad *pad) {
-    pinguin_native_gamepad state = {0};
-    if (pad) {
-        state.buttons = pad->buttons;
-        state.lx = pad->lx;
-        state.ly = pad->ly;
-        state.rx = pad->rx;
-        state.ry = pad->ry;
-        state.lt = pad->lt;
-        state.rt = pad->rt;
-        state.hat_x = pad->hatX;
-        state.hat_y = pad->hatY;
+    if (!pad) {
+        pinguin_gamepad_set_onscreen(NULL);
+        return;
     }
-    pinguin_native_set_gamepad(&state);
+    pinguin_native_gamepad state = {
+        .buttons = pad->buttons, .lx = pad->lx, .ly = pad->ly, .rx = pad->rx, .ry = pad->ry,
+        .lt = pad->lt, .rt = pad->rt, .hat_x = pad->hatX, .hat_y = pad->hatY,
+    };
+    pinguin_gamepad_set_onscreen(&state);
 }
 
 void MDTouchKey(uint32_t keysym, bool down) {
-    pinguin_native_x11_key(keysym, down);
+    pinguin_gamepad_onscreen_key(keysym, down);
 }
 
 void MDTouchMouseButton(int button, bool down) {
-    if (button == 4 || button == 5) {
-        if (!down) return;
-        pinguin_native_x11_button(button, 1);
-        pinguin_native_x11_button(button, 0);
-        return;
-    }
-    pinguin_native_x11_button(button, down);
+    pinguin_gamepad_onscreen_button(button, down);
 }
 
 void MDTouchMouseMotion(int dx, int dy) {
