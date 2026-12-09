@@ -617,7 +617,7 @@ final class InputRouter: HomeActions {
         guard let action = pageSecondary(game, service: service) else { return }
         Feedback.play(.confirm)
         switch action {
-        case .cancel: service.cancelInstall(game.id)
+        case .pause: service.cancelInstall(game.id)
         case .uninstall:
             let service = service
             state.ask(uninstallPrompt(game) { service.uninstall(game) })

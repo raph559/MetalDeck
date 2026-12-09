@@ -700,11 +700,11 @@ private struct PageMenuPanel: View {
 
 // The button beside Play or Install, which touch and the controller both press through HomeActions.secondary.
 enum PageSecondary: Equatable {
-    case cancel, uninstall, signIn, reconnect, restartRuntime
+    case pause, uninstall, signIn, reconnect, restartRuntime
 
     var title: String {
         switch self {
-        case .cancel: return "Cancel"
+        case .pause: return "Pause"
         case .uninstall: return "Uninstall"
         case .signIn: return "Sign in to Steam"
         case .reconnect: return "Reconnect"
@@ -714,7 +714,7 @@ enum PageSecondary: Equatable {
 
     var symbol: String {
         switch self {
-        case .cancel: return "xmark"
+        case .pause: return "pause.fill"
         case .uninstall: return "trash"
         case .signIn: return "person.crop.circle"
         case .reconnect, .restartRuntime: return "arrow.clockwise"
@@ -724,7 +724,7 @@ enum PageSecondary: Equatable {
 
 @MainActor
 func pageSecondary(_ game: Game, service: SteamService) -> PageSecondary? {
-    if service.downloads[game.id] != nil { return .cancel }
+    if service.downloads[game.id] != nil { return .pause }
     if game.isInstalled && !service.uninstalling.contains(game.id) && service.playing != game.id
         && service.launching != game.id {
         return .uninstall

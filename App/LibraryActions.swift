@@ -35,7 +35,7 @@ extension HomeState {
     func askOptions(_ game: Game, service: SteamService) {
         let play = homePlay(game, service: service)
         let other = pageSecondary(game, service: service)
-        let otherEntry = other.map { (title: $0 == .cancel ? "Cancel download" : $0.title, symbol: $0.symbol) }
+        let otherEntry = other.map { (title: $0 == .pause ? "Pause download" : $0.title, symbol: $0.symbol) }
         ask(libraryOptionsPrompt(game, primary: play.enabled ? (play.title.capitalized, play.symbol) : nil,
                                  favorite: extras.favorites.contains(game.id),
                                  secondary: otherEntry) { [weak self] option in
