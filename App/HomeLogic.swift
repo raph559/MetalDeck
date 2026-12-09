@@ -1000,9 +1000,18 @@ let housingGap = 198 - 62.0 * 1125 / 402
 // Content beside the housing keeps the room iOS gives it, or only the corners' clearance without one, plus the gap.
 func sideMargin(room: Double, unit: Double) -> Double { max(room, cornerMargin) + housingGap * unit }
 
-// Quick settings keep the home's margin from a housing on their side, and their mockup's 83 units from the edge.
+// iOS's landscape safe area reaches past the housing itself: an iPhone 16 Pro keeps 62 points clear where its island
+// ends 49 points in. Beside the housing the menus' rows stand this far inside that room; elsewhere where the home's
+// content does.
+private let menuIntoRoom = 4.0
+
+func menuMargin(room: Double, homeUnit: Double) -> Double {
+    room > cornerMargin ? room - menuIntoRoom : sideMargin(room: room, unit: homeUnit)
+}
+
+// Quick settings keep the menus' margin from a housing on their side, and their mockup's 83 units from the edge.
 func quickTrailing(room: Double, homeUnit: Double, menuUnit: Double) -> Double {
-    max(sideMargin(room: room, unit: homeUnit), 83 * menuUnit)
+    max(menuMargin(room: room, homeUnit: homeUnit), 83 * menuUnit)
 }
 
 // How the content reaches the housing's side: put there when the side is first read or no longer known, slid there
