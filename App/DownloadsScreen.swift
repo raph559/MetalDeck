@@ -232,9 +232,10 @@ struct DownloadsScreen: View {
         VStack(alignment: .leading, spacing: s(24)) {
             if let large {
                 DownloadHero(entry: large, lines: downloadLines(large, rate: service.rate(of: large.id, at: now)),
-                             canAct: large.canAct(service), focused: focusedID == large.id, layout: s, light: rowLight,
-                             act: { act(large) }, cancel: large.cancellable ? { askCancel(large) } : nil,
-                             open: { open(large) }, options: { options(large) })
+                             limit: service.downloadLimit, canAct: large.canAct(service),
+                             focused: focusedID == large.id, layout: s, light: rowLight, act: { act(large) },
+                             cancel: large.cancellable ? { askCancel(large) } : nil, open: { open(large) },
+                             options: { options(large) }, setLimit: askLimit)
                     .id(large.id)
                     .transition(.opacity)
             }
@@ -335,16 +336,23 @@ struct DownloadsScreen: View {
         state.askCancelDownload(entry, service: service)
     }
 
+    private func askLimit() {
+        Feedback.play(.select)
+        state.askDownloadLimit(service: service)
+    }
+
     private func options(_ entry: DownloadEntry) {
         Feedback.play(.select)
         state.askDownloadOptions(entry, service: service)
     }
 }
 
-// The running download: its game's art across the card, its name or logo, its bar, and how far and how fast it goes.
+// The running download: its game's art across the card, its name or logo, its bar, how far and how fast it goes, and
+// the speed limit downloads share.
 private struct DownloadHero: View {
     let entry: DownloadEntry
     let lines: DownloadLines
+    let limit: UInt64
     let canAct: Bool
     let focused: Bool
     let layout: SettingsLayout
@@ -353,6 +361,7 @@ private struct DownloadHero: View {
     let cancel: (() -> Void)?
     let open: () -> Void
     let options: () -> Void
+    let setLimit: () -> Void
 
     var body: some View {
         let s = layout
@@ -389,6 +398,7 @@ private struct DownloadHero: View {
                     Spacer(minLength: s(20))
                     Text(lines.pace)
                         .foregroundStyle(Color(hex: 0xacb5c2))
+                    LimitChip(limit: limit, layout: s, choose: setLimit)
                 }
                 .font(.system(size: s(29), weight: .medium).monospacedDigit())
                 .tracking(s.closing(29))
@@ -428,6 +438,7 @@ private struct DownloadHero: View {
     private var pillActions: some View {
         if canAct { Button(entry.action.title, action: act) }
         if let cancel { Button("Cancel download", action: cancel) }
+        Button(speedLimitLine(limit), action: setLimit)
     }
 }
 
@@ -546,6 +557,35 @@ private struct ActionPill: View {
         .disabled(!enabled)
         .animation(.easeInOut(duration: 0.2), value: title)
         .accessibilityLabel(title)
+    }
+}
+
+// The speed limit beside the speed, lit while one is set; a tap chooses another.
+private struct LimitChip: View {
+    let limit: UInt64
+    let layout: SettingsLayout
+    let choose: () -> Void
+
+    var body: some View {
+        let s = layout
+        Button(action: choose) {
+            HStack(spacing: s(10)) {
+                Image(systemName: "speedometer")
+                    .font(.system(size: s(24), weight: .semibold))
+                Text(downloadLimitTitle(limit))
+                    .font(.system(size: s(24), weight: .semibold).monospacedDigit())
+                    .contentTransition(.opacity)
+            }
+            .foregroundStyle(limit > 0 ? Color(hex: 0x8fe2f6) : Color(hex: 0xacb5c2))
+            .padding(.horizontal, s(18))
+            .frame(height: s(46))
+            .background(Capsule().fill(Color.white.opacity(limit > 0 ? 0.16 : 0.1)))
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: s.line(1.5)))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .animation(.easeInOut(duration: 0.2), value: limit)
+        .accessibilityLabel(speedLimitLine(limit))
     }
 }
 

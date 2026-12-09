@@ -261,6 +261,11 @@ enum StoreBridge {
         md_stores_cancel_install(appId)
     }
 
+    // Bytes a second every download shares, 0 for none; the downloads already running follow it too.
+    static func setDownloadLimit(bytesPerSecond: UInt64) {
+        md_stores_set_download_limit(bytesPerSecond)
+    }
+
     static func uninstallApp(appId: UInt32, steamRoot: String, libraryHost: String,
                              libraryGuest: String) async -> Result<Void, StoreError> {
         await Task.detached(priority: .userInitiated) {

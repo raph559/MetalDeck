@@ -67,6 +67,14 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
                             note: "Install a game's new version when Steam releases it, one game at a time",
                             value: .toggle(service.autoUpdate) { service.setAutoUpdate($0) }),
             ]),
+            SettingsSection(title: "Downloads", items: [
+                SettingItem(id: "downloadLimit", symbol: "speedometer", title: "Download speed limit",
+                            note: "Slows downloads to leave room on the network",
+                            value: .choice(downloadLimits.map(downloadLimitTitle),
+                                           downloadLimitIndex(service.downloadLimit), downloadLimits.map { _ in true }) {
+                                service.setDownloadLimit(downloadLimits[$0])
+                            }),
+            ]),
             SettingsSection(title: "Startup", items: [
                 SettingItem(id: "startup", symbol: "sparkles", title: "Startup animation",
                             note: "The logo when MetalDeck opens",

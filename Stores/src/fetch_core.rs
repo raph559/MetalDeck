@@ -9,6 +9,7 @@ use crate::fetch_tuning::{
     WINDOW_PLATEAU_REARM_MS, WINDOW_PROBE_INTERVAL_MS, WINDOW_SHRINK_FACTOR,
     WINDOW_SLOW_START_FACTOR, WINDOW_STEP_UP,
 };
+use crate::rate_limit::{RateLimiter, DOWNLOAD_LIMIT};
 use futures_util::future::{select, Either};
 use futures_util::stream::FuturesUnordered;
 use futures_util::StreamExt;
@@ -55,6 +56,8 @@ pub struct FetchOptions {
     pub process_workers: usize,
     pub label: String,
     pub stream: bool,
+    /// The speed limit requests wait on before they start.
+    pub limit: &'static RateLimiter,
 }
 
 impl Default for FetchOptions {
@@ -68,6 +71,7 @@ impl Default for FetchOptions {
             process_workers: 2,
             label: String::new(),
             stream: false,
+            limit: &DOWNLOAD_LIMIT,
         }
     }
 }
@@ -993,6 +997,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             }
         }
 
+        let mut limited: Option<Duration> = None;
         while inflight.len() < window.current {
             if cancel.load(Ordering::Relaxed)
                 || error_slot.lock().expect("err slot poisoned").is_some()
@@ -1011,6 +1016,12 @@ async fn run_driver(ctx: DriverCtx<'_>) {
                 break;
             };
             let item = &items[idx];
+
+            let wait = opts.limit.wait(now);
+            if !wait.is_zero() {
+                limited = Some(wait);
+                break;
+            }
 
             let reserve = if stream { 0 } else { reserve_bytes(item) };
             if !budget_admits(in_flight.load(Ordering::Relaxed), reserve, budget) {
@@ -1042,6 +1053,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             } else {
                 next_item += 1;
             }
+            opts.limit.take(reserve_bytes(item), now);
             in_flight.fetch_add(reserve, Ordering::Relaxed);
             let http = &http;
             let tx = &txs[if stream { idx % txs.len() } else { 0 }];
@@ -1111,15 +1123,19 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             });
         }
 
+        // Held by the speed limit, the driver comes back when the next request may start, and at least each poll, so
+        // a new limit or a stop is seen.
+        let poll = Duration::from_millis(DRIVER_POLL_MS);
         if inflight.is_empty() {
             if next_item >= items.len() && retry.is_empty() && outstanding == 0 {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            let idle = limited.map_or(Duration::from_millis(5), |wait| wait.clamp(Duration::from_millis(5), poll));
+            tokio::time::sleep(idle).await;
             continue;
         }
 
-        let done = match tokio::time::timeout(Duration::from_millis(DRIVER_POLL_MS), inflight.next())
+        let done = match tokio::time::timeout(limited.map_or(poll, |wait| wait.min(poll)), inflight.next())
             .await
         {
             Ok(Some(done)) => done,
@@ -2270,7 +2286,91 @@ mod tests {
             process_workers: 2,
             label: label.to_string(),
             stream: false,
+            limit: &DOWNLOAD_LIMIT,
         }
+    }
+
+    /// 24 requests of 100 kB from a local host, held by their own limit.
+    fn limited_fetch(limit: &'static RateLimiter, cancel: &AtomicBool) -> (FetchOutcome, Duration) {
+        let mut bodies = HashMap::new();
+        bodies.insert("/chunk".to_string(), vec![5u8; 100_000]);
+        let stub = start_stub(bodies, &[]);
+        let url = format!("{}/chunk", stub.base);
+        let items = (0..24u64)
+            .map(|id| FetchItem {
+                id,
+                urls: vec![url.clone()],
+                reserve: 100_000,
+                range: None,
+            })
+            .collect();
+        let sink = CollectSink {
+            got: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let mut options = opts("limit");
+        options.limit = limit;
+        let started = Instant::now();
+        let outcome = run_fetch(
+            items,
+            &["127.0.0.1".to_string()],
+            &options,
+            &sink,
+            cancel,
+            &|_: u64, _: u64| {},
+            &|_: &str| {},
+        );
+        (outcome, started.elapsed())
+    }
+
+    fn own_limit(bytes_per_second: u64) -> &'static RateLimiter {
+        let limit = Box::leak(Box::new(RateLimiter::new()));
+        limit.set(bytes_per_second);
+        limit
+    }
+
+    #[test]
+    fn a_download_limit_holds_the_average_rate() {
+        let (outcome, free) = limited_fetch(own_limit(0), &AtomicBool::new(false));
+        assert!(outcome.ok(), "{outcome:?}");
+        assert!(free < Duration::from_secs(1), "took {free:?} without a limit");
+
+        let (outcome, elapsed) = limited_fetch(own_limit(1_000_000), &AtomicBool::new(false));
+        assert!(outcome.ok(), "{outcome:?}");
+        assert_eq!(outcome.items_ok, 24);
+        // Half a second at the limit starts at once, and one request more, which goes into debt; the other 1.8 MB of
+        // the 2.4 wait their turn at 1 MB/s.
+        assert!(elapsed >= Duration::from_millis(1_750), "took {elapsed:?}");
+        assert!(elapsed < Duration::from_secs(6), "took {elapsed:?}");
+    }
+
+    #[test]
+    fn a_new_limit_reaches_a_download_already_running() {
+        // At 100 kB/s the 2.4 MB would take over 20 s.
+        let limit = own_limit(100_000);
+        let lifter = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            limit.set(0);
+        });
+        let (outcome, elapsed) = limited_fetch(limit, &AtomicBool::new(false));
+        lifter.join().unwrap();
+        assert!(outcome.ok(), "{outcome:?}");
+        assert!(elapsed >= Duration::from_millis(300), "took {elapsed:?}");
+        assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+    }
+
+    #[test]
+    fn a_stop_reaches_a_download_held_by_the_limit() {
+        let cancel: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+        let stopper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        let (outcome, elapsed) = limited_fetch(own_limit(10_000), cancel);
+        stopper.join().unwrap();
+        assert!(outcome.cancelled, "{outcome:?}");
+        assert!(elapsed < Duration::from_secs(2), "took {elapsed:?}");
     }
 
     struct StreamSink {

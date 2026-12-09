@@ -376,6 +376,12 @@ pub extern "C" fn md_stores_cancel_install(app_id: u32) {
     }
 }
 
+/// Bytes a second every download shares, 0 for none; the downloads already running follow it too.
+#[no_mangle]
+pub extern "C" fn md_stores_set_download_limit(bytes_per_second: u64) {
+    crate::rate_limit::DOWNLOAD_LIMIT.set(bytes_per_second);
+}
+
 #[no_mangle]
 pub extern "C" fn md_stores_uninstall_app(
     app_id: u32,

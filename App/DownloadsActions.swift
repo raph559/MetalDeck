@@ -4,13 +4,18 @@ extension HomeState {
     // Options for a download: what X does, cancelling a game's download, and the game's page.
     func askDownloadOptions(_ entry: DownloadEntry, service: SteamService) {
         let choices = downloadOptions(entry, canAct: entry.canAct(service)).map { option in
-            PromptChoice(title: option.title, role: .normal, symbol: option.symbol) { [weak self] in
+            PromptChoice(title: option == .limit ? speedLimitLine(service.downloadLimit) : option.title, role: .normal,
+                         symbol: option.symbol) { [weak self] in
                 self?.runDownloadOption(option, entry, service: service)
             }
         }
         ask(Prompt(title: entry.game.name, message: "", choices: choices + [PromptChoice(title: "Close", role: .cancel,
                                                                                          run: {})],
                    eyebrow: "Download", layout: .list, game: entry.game))
+    }
+
+    func askDownloadLimit(service: SteamService) {
+        ask(downloadLimitPrompt(service.downloadLimit) { service.setDownloadLimit($0) })
     }
 
     // Cancel's question; its answer stops the download if it runs, then removes what it wrote.
@@ -25,6 +30,8 @@ extension HomeState {
             actions?.downloadAction(entry.id)
         case .cancel:
             askCancelDownload(entry, service: service)
+        case .limit:
+            askDownloadLimit(service: service)
         case .page:
             page = entry.id
         }

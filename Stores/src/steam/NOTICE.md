@@ -63,3 +63,5 @@ Date of modification: 2026-12-09.
   collections with `CloudConfigStore.Download`, through new methods in `cm_client` and `session`.
   Nothing is written to Steam. The message layout follows SteamDatabase's public protobuf
   definitions.
+- `fetch_core`: a request waits on a download speed limit shared by every fetch (`rate_limit`, new)
+  before it starts; the transfers themselves are not slowed.

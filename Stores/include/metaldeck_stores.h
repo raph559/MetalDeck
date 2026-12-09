@@ -41,6 +41,7 @@ char *md_stores_install_app(uint32_t app_id,
                             md_stores_progress_cb progress_cb,
                             void *progress_ctx);
 void md_stores_cancel_install(uint32_t app_id);
+void md_stores_set_download_limit(uint64_t bytes_per_second);
 char *md_stores_uninstall_app(uint32_t app_id,
                               const char *steam_root,
                               const char *library_host,

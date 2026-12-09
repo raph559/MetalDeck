@@ -189,13 +189,14 @@ func downloadLines(_ entry: DownloadEntry, rate: Double?) -> DownloadLines {
 
 // Stop is the runtime's cancel, which only stops it; Cancel stops a game's download and removes what it wrote.
 enum DownloadOption: Equatable {
-    case pause, stop, resume, cancel, play, page
+    case pause, stop, resume, cancel, limit, play, page
 
     var title: String {
         switch self {
         case .pause: return "Pause"
         case .stop, .cancel: return "Cancel download"
         case .resume: return "Resume"
+        case .limit: return "Speed limit"
         case .play: return "Play"
         case .page: return "Game page"
         }
@@ -206,27 +207,64 @@ enum DownloadOption: Equatable {
         case .pause: return "pause.fill"
         case .stop, .cancel: return "xmark"
         case .resume: return "arrow.down"
+        case .limit: return "speedometer"
         case .play: return "play.fill"
         case .page: return "info.circle"
         }
     }
 }
 
-// Options' answers for an entry: what X does when it can, cancelling a game's download, and the game's page.
+// Options' answers for an entry: what X does when it can, cancelling a game's download, the speed limit downloads
+// share, and the game's page.
 func downloadOptions(_ entry: DownloadEntry, canAct: Bool) -> [DownloadOption] {
-    guard entry.hasPage else { return entry.group == .downloading ? [.stop] : [] }
+    guard entry.hasPage else { return entry.group == .downloading ? [.stop, .limit] : [] }
     // An update stops and resumes; it has no Cancel, which would remove the game it updates.
     switch entry.status {
-    case .active: return entry.queued ? [.stop, .page] : [.pause] + (entry.update ? [] : [.cancel]) + [.page]
-    case .paused: return (canAct ? [.resume] : []) + (entry.update ? [] : [.cancel]) + [.page]
+    case .active:
+        return entry.queued ? [.stop, .limit, .page] : [.pause] + (entry.update ? [] : [.cancel]) + [.limit, .page]
+    case .paused: return (canAct ? [.resume] : []) + (entry.update ? [] : [.cancel]) + [.limit, .page]
     case .installed: return (canAct ? [.play] : []) + [.page]
     }
+}
+
+// The download speed limits, in bytes a second; 0 is none. Seven answers fit in a question, Close included.
+let downloadLimits: [UInt64] = [0, 1, 2, 5, 10, 20].map { $0 * 1_000_000 }
+
+func downloadLimitTitle(_ bytesPerSecond: UInt64) -> String {
+    guard bytesPerSecond > 0 else { return "No limit" }
+    if bytesPerSecond % 1_000_000 == 0 { return "\(bytesPerSecond / 1_000_000) MB/s" }
+    return formatRate(bytesPerSecond: Double(bytesPerSecond))
+}
+
+// Options' line for the limit, with the one set.
+func speedLimitLine(_ bytesPerSecond: UInt64) -> String {
+    "\(DownloadOption.limit.title) · \(downloadLimitTitle(bytesPerSecond))"
+}
+
+// The step a kept limit stands on: its own, or the nearest limit if the steps have changed since.
+func downloadLimitIndex(_ bytesPerSecond: UInt64) -> Int {
+    guard bytesPerSecond > 0 else { return 0 }
+    let distance = { (index: Int) in downloadLimits[index].distance(to: bytesPerSecond).magnitude }
+    return downloadLimits.indices.dropFirst().min { distance($0) < distance($1) } ?? 0
+}
+
+// The limit's question: each limit, the one set marked and the controller on it.
+func downloadLimitPrompt(_ current: UInt64, choose: @escaping (UInt64) -> Void) -> Prompt {
+    let index = downloadLimitIndex(current)
+    let choices = downloadLimits.indices.map { at in
+        PromptChoice(title: downloadLimitTitle(downloadLimits[at]), role: .normal,
+                     symbol: at == index ? "checkmark.circle.fill" : "circle") { choose(downloadLimits[at]) }
+    }
+    return Prompt(title: DownloadOption.limit.title, message: "All downloads share it, and it applies at once.",
+                  choices: choices + [PromptChoice(title: "Close", role: .cancel, run: {})], eyebrow: "Downloads",
+                  layout: .list, focus: index)
 }
 
 // Cancel's question. Keep download is the answer the controller starts on.
 func cancelDownloadPrompt(_ entry: DownloadEntry, cancel: @escaping () -> Void) -> Prompt {
     let name = entry.game.name
-    let written = entry.progress.map { "The \(formatSize(bytes: $0.done)) already downloaded" } ?? "What it has downloaded"
+    let written = entry.progress.map { "The \(formatSize(bytes: $0.done)) already downloaded" }
+        ?? "What it has downloaded"
     return Prompt(title: name, message: "\(written) will be removed from this device.",
                   choices: [PromptChoice(title: "Keep download", role: .cancel, run: {}),
                             PromptChoice(title: "Cancel download", role: .destructive, run: cancel)],
