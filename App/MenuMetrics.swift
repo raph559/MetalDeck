@@ -18,6 +18,11 @@ struct MenuMetrics: Equatable {
     static let pillHeight = 116.0
     static let quickRowWidth = 1286.0
     static let quickLeading = 40.0
+    // Quick settings' selector, and how far it ends from its row's edge, where the rows' scroll view stops taking
+    // touches.
+    static let selectorWidth = 549.0
+    static let selectorTrailing = 40.0
+    static let chevronWidth = 90.0
     // Quick settings' hint pill, at the bottom left of the screen.
     static let quickHintsWidth = 566.0
     // Between the rows, what is shown under them and the bottom pill.
@@ -130,8 +135,14 @@ struct MenuMetrics: Equatable {
     // How far past its drawing, on each side, a control `units` across takes touches to be a finger wide.
     func touchPadding(_ units: Double) -> Double { max((Self.touch - units * unit) / 2, 0) }
 
-    // The same, all on one side.
-    func touchReach(_ units: Double) -> Double { 2 * touchPadding(units) }
+    // A selector's chevron takes touches out of its box as far as the row goes, and the rest into the box: the one at
+    // the left has the row's title beside it, the one at the right only the selector's margin.
+    func chevronReach(trailing: Bool) -> (leading: Double, trailing: Double) {
+        let needed = 2 * touchPadding(Self.chevronWidth)
+        let titleRoom = Self.quickRowWidth - Self.selectorTrailing - Self.selectorWidth
+        let out = min(needed, (trailing ? Self.selectorTrailing : titleRoom) * unit)
+        return trailing ? (needed - out, out) : (out, needed - out)
+    }
 }
 
 struct MenuRecentGrid: Equatable {

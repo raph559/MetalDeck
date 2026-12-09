@@ -443,6 +443,7 @@ private struct RecentCovers: View {
     @ObservedObject var service: SteamService
     let layout: MenuLayout
     let open: (Game) -> Void
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         let u = layout
@@ -463,8 +464,11 @@ private struct RecentCovers: View {
                     }
                 }
             }
+            // The covers move to their new places; with Reduce Motion they fade to them.
+            .id(calm ? games.map(\.id) : [])
+            .transition(.opacity)
         }
-        .animation(.spring(response: 0.4, dampingFraction: 0.85), value: games.map(\.id))
+        .animation(calm ? .easeOut(duration: 0.2) : .spring(response: 0.4, dampingFraction: 0.85), value: games.map(\.id))
     }
 
     private func cover(_ game: Game) -> some View {

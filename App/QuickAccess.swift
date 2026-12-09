@@ -437,7 +437,7 @@ private struct QuickRow: View {
             QuickSelector(item: item, value: names.indices.contains(index) ? names[index] : "", index: index,
                           back: stepChoice(index, by: -1, enabled: enabled) != index,
                           forward: stepChoice(index, by: 1, enabled: enabled) != index, layout: u)
-                .padding(.trailing, u(40))
+                .padding(.trailing, u(MenuMetrics.selectorTrailing))
         case .level(let level, let set):
             QuickLevel(title: item.title, level: level, set: set, layout: u)
                 .padding(.trailing, u(40))
@@ -497,7 +497,7 @@ private struct QuickSelector: View {
     var body: some View {
         let u = layout
         HStack(spacing: 0) {
-            chevron("chevron.left", enabled: back, by: -1, reach: .leading).offset(x: u(3.5))
+            chevron("chevron.left", enabled: back, by: -1).offset(x: u(3.5))
             ZStack {
                 Text(value)
                     .font(.system(size: u(48), weight: .semibold).monospacedDigit())
@@ -517,17 +517,16 @@ private struct QuickSelector: View {
                 item.activate()
             }
             .padding(.vertical, -u.metrics.touchPadding(96))
-            chevron("chevron.right", enabled: forward, by: 1, reach: .trailing).offset(x: -u(2))
+            chevron("chevron.right", enabled: forward, by: 1).offset(x: -u(2))
         }
-        .frame(width: u(549), height: u(96))
+        .frame(width: u(MenuMetrics.selectorWidth), height: u(96))
         .background(RoundedRectangle(cornerRadius: u(27), style: .continuous).fill(.white.opacity(0.07)))
         .animation(.easeOut(duration: 0.18), value: index)
     }
 
-    // Its touches reach out of the box, past the end it stands at.
-    private func chevron(_ symbol: String, enabled: Bool, by step: Int, reach: HorizontalEdge) -> some View {
+    private func chevron(_ symbol: String, enabled: Bool, by step: Int) -> some View {
         let u = layout
-        let out = u.metrics.touchReach(90)
+        let reach = u.metrics.chevronReach(trailing: step > 0)
         return Button {
             Feedback.play(.move)
             item.step(by: step)
@@ -536,9 +535,8 @@ private struct QuickSelector: View {
                 .font(.system(size: u(44), weight: .bold))
                 .foregroundStyle(Color(hex: 0x898e9a))
                 .opacity(enabled ? 1 : 0.35)
-                .frame(width: u(90), height: u(96))
-                .touchArea(vertical: u.metrics.touchPadding(96), leading: reach == .leading ? out : 0,
-                           trailing: reach == .trailing ? out : 0)
+                .frame(width: u(MenuMetrics.chevronWidth), height: u(96))
+                .touchArea(vertical: u.metrics.touchPadding(96), leading: reach.leading, trailing: reach.trailing)
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)
