@@ -396,16 +396,14 @@ struct LibraryScreen: View {
                     }
                 }
                 .frame(width: gridWidth, alignment: .topLeading)
+                // The ring's light stays behind the covers, as at rest; its line goes over them as it moves.
                 .background(alignment: .topLeading) {
-                    if items.indices.contains(picked) {
-                        let origin = gridOrigin(picked, columns: columns, pitch: CGSize(width: pitch, height: rowPitch))
-                        SelectionFrame(cover: cover, unit: m(16) / 11, corner: m(LibraryLayout.coverCorner) * area.fit,
-                                       colors: [0x4af4f4, 0x3db8fc], breathing: 0.8)
-                            .frame(width: cover.width, height: cover.height)
-                            .offset(x: origin.x, y: origin.y)
-                            .opacity(focused ? 1 : 0)
-                            .animation(.easeOut(duration: 0.18), value: focused)
-                    }
+                    pickedRing(.light, at: picked, in: items.count, cover: cover, columns: columns,
+                               pitch: CGSize(width: pitch, height: rowPitch), layout: m, fit: area.fit, focused: focused)
+                }
+                .overlay(alignment: .topLeading) {
+                    pickedRing(.line, at: picked, in: items.count, cover: cover, columns: columns,
+                               pitch: CGSize(width: pitch, height: rowPitch), layout: m, fit: area.fit, focused: focused)
                 }
                 .animation(reduceMotion ? nil : state.focusAnimation, value: picked)
                 .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.86), value: items.map(\.id))
@@ -420,6 +418,20 @@ struct LibraryScreen: View {
             }
             .onChange(of: columns) { state.setGridColumns($0) }
             .onChange(of: state.grid.index / columns) { _ in bringRow(reduceMotion ? nil : state.focusAnimation) }
+        }
+    }
+
+    @ViewBuilder
+    private func pickedRing(_ layer: LibraryRing.Layer, at index: Int, in count: Int, cover: CGSize, columns: Int,
+                            pitch: CGSize, layout m: LibraryLayout, fit: CGFloat, focused: Bool) -> some View {
+        if (0..<count).contains(index) {
+            let origin = gridOrigin(index, columns: columns, pitch: pitch)
+            LibraryRing(layer: layer, cover: cover, unit: m(16) / 11, corner: m(LibraryLayout.coverCorner) * fit,
+                        colors: [0x4af4f4, 0x3db8fc], breathing: 0.8)
+                .frame(width: cover.width, height: cover.height)
+                .offset(x: origin.x, y: origin.y)
+                .opacity(focused ? 1 : 0)
+                .animation(.easeOut(duration: 0.18), value: focused)
         }
     }
 

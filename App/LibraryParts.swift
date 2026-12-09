@@ -96,13 +96,7 @@ struct LibrarySidebar: View {
                 }
                 .place(x: left + m(229), y: m(220), width: m(420), height: m(80), alignment: .leading)
             rule.place(x: left + m(120), y: m(348), width: m(489), height: m.line(3))
-            highlight
-                .scaleEffect(focused && !reduceMotion ? 1.025 : 1)
-                .animation(.spring(response: 0.3, dampingFraction: 0.7), value: focused)
-                .place(x: left + m(85), y: m(Self.tabTop + CGFloat(index(selected)) * Self.tabStep),
-                       width: m(560), height: m(120))
-                .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.8),
-                           value: index(selected))
+            placed(highlight(.light))
             ForEach(LibrarySidebarItem.all.indices, id: \.self) { row in
                 let item = LibrarySidebarItem.all[row]
                 SidebarTab(title: title(item), symbol: symbol(item), count: count(item), lit: item == selected,
@@ -112,6 +106,8 @@ struct LibrarySidebar: View {
                 }
                 .place(x: left + m(85), y: m(Self.tabTop + CGFloat(row) * Self.tabStep), width: m(560), height: m(120))
             }
+            // The frame's line goes over the places it passes as it slides; its fill and light stay under them.
+            placed(highlight(.line))
             footer
         }
         .frame(width: m.sidebarWidth, height: m.size.height, alignment: .topLeading)
@@ -148,19 +144,33 @@ struct LibrarySidebar: View {
         .accessibilityLabel("Home")
     }
 
-    // The frame of light on the selected place, drawn so its ring lands on the box's edge. Like the picked cover's
-    // ring, it breathes while the controller is on it.
-    private var highlight: some View {
+    // At the selected place, sliding there; a little larger while the controller is in the column.
+    private func placed(_ layer: some View) -> some View {
+        let m = layout
+        return layer
+            .scaleEffect(focused && !reduceMotion ? 1.025 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.7), value: focused)
+            .place(x: m.shift + m(85), y: m(Self.tabTop + CGFloat(index(selected)) * Self.tabStep),
+                   width: m(560), height: m(120))
+            .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.8),
+                       value: index(selected))
+    }
+
+    // The frame of light on the selected place, drawn so its ring lands on the box's edge: its fill and light, or its
+    // line. Like the picked cover's ring, it breathes while the controller is on it.
+    private func highlight(_ layer: LibraryRing.Layer) -> some View {
         let m = layout
         let unit = m(4) / 4.5
         let box = CGSize(width: m(560), height: m(120))
         let inner = CGSize(width: box.width - 22 * unit, height: box.height - 22 * unit)
         return ZStack {
-            RoundedRectangle(cornerRadius: m(26), style: .continuous)
-                .fill(LinearGradient(colors: [Color(hex: 0x144c60), Color(hex: 0x203f54), Color(hex: 0x1d3856)],
-                                     startPoint: .leading, endPoint: .trailing))
-            SelectionFrame(cover: inner, unit: unit, corner: m(26) - 8.75 * unit, colors: [0x4ff0f8, 0x2f8cf0],
-                           breathing: focused ? 0.8 : nil)
+            if layer == .light {
+                RoundedRectangle(cornerRadius: m(26), style: .continuous)
+                    .fill(LinearGradient(colors: [Color(hex: 0x144c60), Color(hex: 0x203f54), Color(hex: 0x1d3856)],
+                                         startPoint: .leading, endPoint: .trailing))
+            }
+            LibraryRing(layer: layer, cover: inner, unit: unit, corner: m(26) - 8.75 * unit,
+                        colors: [0x4ff0f8, 0x2f8cf0], breathing: focused ? 0.8 : nil)
                 .frame(width: inner.width, height: inner.height)
         }
         .allowsHitTesting(false)
@@ -290,6 +300,37 @@ private struct StorageFill: View {
         .onAppear {
             withAnimation(.easeOut(duration: 0.8).delay(0.3)) { filled = true }
         }
+    }
+}
+
+// One layer of a ring of light drawn in two colours: its light, which breathes when asked, or its line. Drawn apart,
+// the line can pass over what the ring moves across while the light stays behind it.
+struct LibraryRing: View {
+    enum Layer { case light, line }
+    let layer: Layer
+    let cover: CGSize
+    let unit: CGFloat
+    let corner: CGFloat
+    let colors: [UInt32]
+    var breathing: Float?
+
+    var body: some View {
+        Group {
+            switch layer {
+            case .light:
+                let image = HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors, part: .light)
+                if let breathing {
+                    BreathingImage(image: image, low: breathing)
+                } else {
+                    Image(uiImage: image).resizable()
+                }
+            case .line:
+                Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors, part: .shape))
+                    .resizable()
+            }
+        }
+        .padding(-HomeArt.selectionReach * unit)
+        .allowsHitTesting(false)
     }
 }
 
