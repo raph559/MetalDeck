@@ -81,10 +81,10 @@ struct PageContent: View {
                 .lineLimit(1)
                 Spacer(minLength: 0)
                 Text("Change")
+                    .fontWeight(.medium)
                     .foregroundStyle(Color(hex: 0x61cbf4))
             }
             .font(.system(size: p(30)))
-            .tracking(-p(0.75))
             .padding(.horizontal, p(28))
             .frame(height: p(76))
             .background(Glass(shape: shape, rim: p.line(2), fill: 0.08))

@@ -27,10 +27,11 @@ struct LaunchRow: View {
                 VStack(alignment: .leading, spacing: p(4)) {
                     Text(title)
                         .font(.system(size: p(35), weight: .semibold))
-                        .tracking(-p(0.7))
+                        .tracking(-p(0.2))
                         .foregroundStyle(.white)
                     Text(command)
                         .font(.system(size: p(28), design: .monospaced))
+                        .tracking(-p(0.36))
                         .foregroundStyle(Color(hex: lit ? 0xabb8cc : 0xaeb2bf))
                 }
                 .lineLimit(1)
@@ -102,8 +103,8 @@ struct KeepSwitch: View {
                 }
                 .overlay(Capsule().strokeBorder(.white.opacity(focused ? 0.9 : 0), lineWidth: p.line(3)).padding(-p(5)))
                 Text("Always start this way")
-                    .font(.system(size: p(31)))
-                    .tracking(-p(0.78))
+                    .font(.system(size: p(32)))
+                    .tracking(-p(0.15))
                     .foregroundStyle(focused ? .white : Color(hex: 0xb5b8be))
             }
             .animation(.spring(response: 0.3, dampingFraction: 0.75), value: on)
@@ -152,8 +153,7 @@ struct LaunchOptionsScreen: View {
                         .tracking(p(3.2))
                         .foregroundStyle(Color(hex: 0x87a1a9))
                     Text(prompt.title)
-                        .font(.system(size: p(53.5), weight: .bold))
-                        .tracking(-p(1.07))
+                        .font(.system(size: p(54.6), weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)

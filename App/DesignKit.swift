@@ -552,8 +552,8 @@ private struct CapsuleMeasures {
                                          text: 32.7, timeGap: 25.2, batteryGap: 25.2, percentGap: 11.2, percent: 27.1,
                                          networkGap: 23.8, padGap: 26.3, padWidth: 40)
     // The game page's mockup, measured in its own units and given here in the home's (1.2228 to one).
-    static let page = CapsuleMeasures(height: 83.1, leading: 31.8, trailing: 35.5, avatar: 0, nameGap: 0, text: 37.9,
-                                      timeGap: 0, batteryGap: 14.7, percentGap: 44, percent: 37.9, networkGap: 31.8,
+    static let page = CapsuleMeasures(height: 83.1, leading: 31.8, trailing: 39.2, avatar: 0, nameGap: 0, text: 37.9,
+                                      timeGap: 0, batteryGap: 8.6, percentGap: 39.1, percent: 37.9, networkGap: 31.8,
                                       padGap: 26.9, padWidth: 47, battery: 1.39)
 }
 
