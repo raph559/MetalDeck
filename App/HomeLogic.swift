@@ -989,6 +989,14 @@ func edgeRowMargin(_ safe: Double) -> Double { min(safe, cornerMargin) }
 // The battery's colour in the top bar: yellow under half, orange under 30 %, red under 20 %, green while charging.
 enum BatteryLevel: Equatable { case normal, low, lower, critical, charging }
 
+// iOS hands apps the battery level in steps of 5 %; the power source's own figure is the status bar's. It is taken only
+// when it falls within iOS's step, so a source that reports something else can't show a wrong level.
+func batteryFraction(reported: Float, current: Int?, capacity: Int?) -> Float {
+    guard reported >= 0, let current, let capacity, capacity > 0, current >= 0 else { return reported }
+    let exact = Float(current) / Float(capacity)
+    return abs(exact - reported) <= 0.0501 ? min(exact, 1) : reported
+}
+
 func batteryLevel(_ level: Float, charging: Bool) -> BatteryLevel {
     if charging { return .charging }
     switch level {

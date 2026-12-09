@@ -349,6 +349,9 @@ struct StatusCapsule: View {
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.batteryStateDidChangeNotification)) { _ in
             readBattery()
         }
+        .onReceive(PowerSource.minute) { _ in
+            readBattery()
+        }
     }
 
     private var account: some View {
@@ -462,7 +465,14 @@ struct StatusCapsule: View {
     }
 
     private func readBattery() {
-        battery = UIDevice.current.batteryLevel
+        let reported = UIDevice.current.batteryLevel
+        let source = PowerSource.capacity()
+        battery = batteryFraction(reported: reported, current: source?.current, capacity: source?.capacity)
+        if !PowerSource.logged {
+            PowerSource.logged = true
+            let read = source.map { "\($0.current) of \($0.capacity)" } ?? "nothing"
+            service.log?("MetalDeck: battery: iOS gives \(Int((reported * 100).rounded())) %, the power source \(read)")
+        }
         let now = [.charging, .full].contains(UIDevice.current.batteryState)
         guard batteryRead else {
             charging = now
@@ -625,4 +635,40 @@ private final class NetworkStatus: ObservableObject {
     }
 
     deinit { monitor.cancel() }
+}
+
+// The battery as the status bar shows it, from IOKit's power sources, which iOS leaves out of its SDK.
+@MainActor
+enum PowerSource {
+    private typealias CopyInfo = @convention(c) () -> Unmanaged<CFTypeRef>?
+    private typealias CopyList = @convention(c) (CFTypeRef) -> Unmanaged<CFArray>?
+    private typealias Describe = @convention(c) (CFTypeRef, CFTypeRef) -> Unmanaged<CFDictionary>?
+
+    private static let functions: (info: CopyInfo, list: CopyList, describe: Describe)? = {
+        guard let kit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY),
+              let info = dlsym(kit, "IOPSCopyPowerSourcesInfo"),
+              let list = dlsym(kit, "IOPSCopyPowerSourcesList"),
+              let describe = dlsym(kit, "IOPSGetPowerSourceDescription")
+        else { return nil }
+        return (unsafeBitCast(info, to: CopyInfo.self), unsafeBitCast(list, to: CopyList.self),
+                unsafeBitCast(describe, to: Describe.self))
+    }()
+
+    // iOS only sends a level change every 5 %, so the capsule reads the source once a minute as well.
+    static let minute = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
+    static var logged = false
+
+    static func capacity() -> (current: Int, capacity: Int)? {
+        guard let functions, let info = functions.info()?.takeRetainedValue(),
+              let sources = functions.list(info)?.takeRetainedValue() as? [CFTypeRef]
+        else { return nil }
+        for source in sources {
+            guard let description = functions.describe(info, source)?.takeUnretainedValue() as? [String: Any],
+                  let current = description["Current Capacity"] as? Int,
+                  let capacity = description["Max Capacity"] as? Int
+            else { continue }
+            return (current, capacity)
+        }
+        return nil
+    }
 }
