@@ -1,3 +1,4 @@
+import Network
 import SwiftUI
 import UIKit
 
@@ -492,7 +493,7 @@ struct HomeScreen: View {
             if state.showsSignIn(service) {
                 SignInPanel { state.cover = .signIn }
             } else {
-                LibraryRows(state: state, service: service, height: height, insets: insets)
+                LibraryRows(state: state, service: service, pad: pad, height: height, insets: insets)
             }
             VStack(spacing: 0) {
                 TopBar(service: service, insets: insets,
@@ -502,7 +503,8 @@ struct HomeScreen: View {
                        library: { state.openLibrary() },
                        search: { state.openSearch(withPad: false) },
                        menu: { state.actions?.openMenu() },
-                       quick: { state.actions?.openQuick() })
+                       quick: { state.actions?.openQuick() },
+                       section: state.section, padConnected: pad.connected)
                 Spacer()
             }
             switch state.section {
@@ -597,33 +599,45 @@ struct HomeScreen: View {
             return [(.a, "Select"), (.b, "Back")]
         case .home:
             if state.showsSignIn(service) { return [(.a, "Sign in"), (.menu, "Menu")] }
-            return [(.a, "Open"), (.x, "Library"), (.y, "Search"), (.menu, "Menu")]
+            return [(.x, "Details"), (.y, "Search"), (.menu, "Menu")]
         }
     }
 }
 
-// The focused game's art behind the whole home, blurred and darkened so the text over it stays readable. While a held
-// direction runs through the games it waits for the focus to rest: each change loads and blurs a whole-screen image.
+// The room behind the home: deep blue, the focused game's art faint in it, and a light the colour of its cover falling
+// from behind the covers. While a held direction runs through the games it waits for the focus to rest: each change
+// loads and blurs a whole-screen image.
 private struct Backdrop: View {
     let game: Game?
     @State private var shown: Game?
+    @State private var light = Palette.glow
 
     var body: some View {
-        ZStack {
-            if let game = shown {
-                let blurred = game.art.heroBlur != nil
-                ArtView(url: game.art.heroBlur ?? game.art.hero ?? game.art.cover, game: game, side: 640,
-                        placeholder: false)
-                    .blur(radius: blurred ? 0 : 30)
-                    .scaleEffect(blurred ? 1 : 1.15)
-                    .id(game.id)
-                    .transition(.opacity)
+        GeometryReader { geometry in
+            let reach = max(geometry.size.width, geometry.size.height)
+            ZStack {
+                LinearGradient(colors: [Color(red: 0.07, green: 0.10, blue: 0.17), Palette.night,
+                                        Color(red: 0.03, green: 0.04, blue: 0.07)],
+                               startPoint: .top, endPoint: .bottom)
+                if let game = shown {
+                    let blurred = game.art.heroBlur != nil
+                    ArtView(url: game.art.heroBlur ?? game.art.hero ?? game.art.cover, game: game, side: 640,
+                            placeholder: false)
+                        .blur(radius: blurred ? 0 : 30)
+                        .scaleEffect(blurred ? 1 : 1.15)
+                        .opacity(0.3)
+                        .id(game.id)
+                        .transition(.opacity)
+                }
+                RadialGradient(colors: [light.opacity(0.42), light.opacity(0.12), .clear],
+                               center: UnitPoint(x: 0.24, y: 0.3), startRadius: 0, endRadius: reach * 0.5)
+                RadialGradient(colors: [.clear, .black.opacity(0.5)], center: UnitPoint(x: 0.45, y: 0.4),
+                               startRadius: reach * 0.25, endRadius: reach * 0.75)
+                LinearGradient(stops: [.init(color: .clear, location: 0.5),
+                                       .init(color: Palette.night.opacity(0.9), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
             }
-            LinearGradient(colors: [Palette.background.opacity(0.35), Palette.background.opacity(0.95)],
-                           startPoint: .top, endPoint: .bottom)
-            LinearGradient(stops: [.init(color: Palette.background.opacity(0.9), location: 0),
-                                   .init(color: Palette.background.opacity(0), location: 0.45)],
-                           startPoint: .leading, endPoint: .trailing)
+            .frame(width: geometry.size.width, height: geometry.size.height)
         }
         .clipped()
         .animation(.easeInOut(duration: 0.45), value: shown?.id)
@@ -633,12 +647,18 @@ private struct Backdrop: View {
             guard !Task.isCancelled else { return }
             shown = game
         }
+        .task(id: shown?.id) {
+            guard let url = shown?.art.cover ?? shown?.art.hero,
+                  let color = await ArtLoader.shared.image(url, maxPixel: 24)?.glowColor, !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.6)) { light = color }
+        }
     }
 }
 
 private struct LibraryRows: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
+    @ObservedObject var pad: PadInput
     let height: CGFloat
     let insets: EdgeInsets
 
@@ -646,18 +666,16 @@ private struct LibraryRows: View {
         let rows = state.rows
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Color.clear.frame(height: insets.top + 46)
+                VStack(alignment: .leading, spacing: 8) {
+                    Color.clear.frame(height: insets.top + 52)
                     ForEach(rows.indices, id: \.self) { index in
                         if !rows[index].isEmpty {
                             CoverRow(index: index, games: rows[index], state: state, service: service, height: height,
                                      insets: insets)
                                 .id("row\(index)")
-                            if index == 0 {
-                                let shown = state.focus.row == 0 ? state.focusedGame : rows[0].first
-                                FocusCaption(game: shown, download: shown.flatMap { service.downloads[$0.id] })
-                                    .padding(.leading, insets.leading + 24)
-                                    .padding(.bottom, 8)
+                            if index == 0, let shown = state.focus.row == 0 ? state.focusedGame : rows[0].first {
+                                HomeInfo(game: shown, state: state, service: service, pad: pad, insets: insets)
+                                    .padding(.bottom, 14)
                             }
                         }
                     }
@@ -679,8 +697,36 @@ private struct LibraryRows: View {
     }
 }
 
+// A row's name: the focused row lit with a dot, the others drawn out with a rule.
+private struct RowTitle: View {
+    let title: String
+    let focused: Bool
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(focused ? Palette.primary : Palette.secondary)
+            if focused {
+                Circle()
+                    .fill(Palette.glow)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: Palette.glow, radius: 4)
+                    .transition(.scale.combined(with: .opacity))
+                Spacer(minLength: 0)
+            } else {
+                Rectangle()
+                    .fill(.white.opacity(0.1))
+                    .frame(height: 1)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeInOut(duration: 0.2), value: focused)
+    }
+}
+
 private struct CoverRow: View {
-    private static let glowRoom: CGFloat = 36
+    private static let glowRoom: CGFloat = 40
     let index: Int
     let games: [Game]
     @ObservedObject var state: HomeState
@@ -690,36 +736,42 @@ private struct CoverRow: View {
 
     var body: some View {
         let focusedRow = state.focus.row == index
-        let coverHeight = height * (index == 0 ? 0.42 : 0.30)
-        VStack(alignment: .leading, spacing: 6) {
-            Text(HomeState.rowTitles[index])
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(focusedRow ? Palette.primary : Palette.secondary)
+        let first = index == 0
+        let base = height * (first ? 0.32 : 0.26)
+        let grown = base * (first ? 1.3 : 1.14)
+        VStack(alignment: .leading, spacing: 4) {
+            RowTitle(title: HomeState.rowTitles[index], focused: focusedRow)
                 .padding(.leading, insets.leading + 24)
-                .animation(.easeInOut(duration: 0.2), value: focusedRow)
+                .padding(.trailing, insets.trailing + 24)
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(alignment: .bottom, spacing: 14) {
+                    LazyHStack(alignment: .center, spacing: 16) {
                         ForEach(Array(games.enumerated()), id: \.element.id) { column, game in
-                            let big = index == 0 && column == 0
-                            CoverCard(game: game, download: service.downloads[game.id],
-                                      height: coverHeight * (big ? 1.2 : 1),
-                                      focused: focusedRow && state.focus.column == column)
+                            let focused = focusedRow && state.focus.column == column
+                            CoverCard(game: game, download: service.downloads[game.id], height: focused ? grown : base,
+                                      focused: focused, grows: false, badge: focused, reflection: first)
                                 .id(game.id)
                                 .onTapGesture {
-                                    Feedback.play(.select)
-                                    state.open(row: index, column: column)
+                                    if focused {
+                                        Feedback.play(.select)
+                                        state.open(row: index, column: column)
+                                    } else {
+                                        Feedback.play(.move)
+                                        state.focus.focus(row: index, column: column)
+                                    }
                                 }
                         }
                     }
+                    .frame(height: grown)
                     .padding(.leading, insets.leading + 24)
                     .padding(.trailing, insets.trailing + 24)
-                    .padding(.top, 14 + Self.glowRoom)
-                    .padding(.bottom, 14 + Self.glowRoom)
+                    .padding(.top, 6 + Self.glowRoom)
+                    .padding(.bottom, 6 + Self.glowRoom + (first ? grown * CoverCard.reflectionShare + 6 : 0))
                 }
                 // The scroll view clips what it holds: the room lets the focused cover's glow fade out inside it,
                 // and the row keeps its place.
                 .padding(.vertical, -Self.glowRoom)
+                .animation(.spring(response: 0.34, dampingFraction: 0.86), value: focusedRow ? state.focus.column : -1)
                 .onChange(of: focusedRow ? state.focus.column : nil) { column in
                     guard let column, games.indices.contains(column) else { return }
                     withAnimation(state.focusAnimation) {
@@ -727,15 +779,47 @@ private struct CoverRow: View {
                     }
                 }
             }
+            if first {
+                PageDots(count: games.count, current: focusedRow ? state.focus.column : 0)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, -4)
+            }
         }
     }
 }
 
+// Where the focus is along the first row, a page of five covers to a dot.
+private struct PageDots: View {
+    let count: Int
+    let current: Int
+    private let perPage = 5
+
+    var body: some View {
+        let pages = min(max((count + perPage - 1) / perPage, 1), 8)
+        let page = min(current / perPage, pages - 1)
+        HStack(spacing: 6) {
+            ForEach(0..<pages, id: \.self) { index in
+                Capsule()
+                    .fill(.white.opacity(index == page ? 0.95 : 0.28))
+                    .frame(width: index == page ? 20 : 6, height: 6)
+            }
+        }
+        .opacity(pages > 1 ? 1 : 0)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: page)
+    }
+}
+
 struct CoverCard: View {
+    // How much of a cover its reflection shows, below it.
+    static let reflectionShare: CGFloat = 0.12
     let game: Game
     var download: StoreDownload?
     let height: CGFloat
     let focused: Bool
+    // Lists that keep a fixed size grow the focused cover by scaling it; the home sizes it itself.
+    var grows = true
+    var badge = false
+    var reflection = false
 
     private var downloadFraction: CGFloat? {
         if let download {
@@ -749,6 +833,47 @@ struct CoverCard: View {
 
     var body: some View {
         let width = height * 2 / 3
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        face(width: width, shape: shape)
+            .overlay {
+                if focused {
+                    shape.strokeBorder(LinearGradient(colors: [Color(red: 0.72, green: 0.9, blue: 1), Palette.glow,
+                                                               Color(red: 0.2, green: 0.48, blue: 1)],
+                                                      startPoint: .top, endPoint: .bottom), lineWidth: 3)
+                } else {
+                    shape.strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                }
+            }
+            // One glow, on the focused cover only: a shadow on every cover is redrawn each frame a row scrolls.
+            .background {
+                if focused {
+                    shape.fill(Palette.glow)
+                        .blur(radius: 16)
+                        .opacity(0.7)
+                        .padding(-2)
+                }
+            }
+            .background(alignment: .top) {
+                if reflection {
+                    face(width: width, shape: shape)
+                        .scaleEffect(x: 1, y: -1)
+                        .frame(width: width, height: height * Self.reflectionShare, alignment: .top)
+                        .clipped()
+                        .opacity(0.3)
+                        .overlay {
+                            LinearGradient(colors: [Palette.night.opacity(0.2), Palette.night], startPoint: .top,
+                                           endPoint: .bottom)
+                        }
+                        .offset(y: height + 6)
+                        .allowsHitTesting(false)
+                }
+            }
+            .scaleEffect(grows && focused ? 1.08 : 1, anchor: .bottom)
+            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: focused)
+            .accessibilityLabel(game.name)
+    }
+
+    private func face(width: CGFloat, shape: RoundedRectangle) -> some View {
         ArtView(url: game.art.cover, game: game, side: height)
             .frame(width: width, height: height)
             .saturation(game.canRunHere ? 1 : 0.35)
@@ -757,10 +882,17 @@ struct CoverCard: View {
                 if !game.canRunHere {
                     Text("Windows")
                         .font(.system(size: 11, weight: .semibold))
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 7)
                         .padding(.vertical, 3)
                         .background(.black.opacity(0.6), in: Capsule())
-                        .padding(6)
+                        .padding(7)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if badge && game.canRunHere {
+                    RunsHereBadge()
+                        .padding(8)
+                        .transition(.opacity)
                 }
             }
             .overlay(alignment: .bottom) {
@@ -774,41 +906,226 @@ struct CoverCard: View {
                     .padding(.bottom, 8)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            // Light catching the top of the cover, as on glass.
             .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(.white.opacity(focused ? 0.35 : 0.06), lineWidth: focused ? 1.5 : 1)
+                LinearGradient(stops: [.init(color: .white.opacity(0.12), location: 0),
+                                       .init(color: .white.opacity(0), location: 0.35)],
+                               startPoint: .top, endPoint: .bottom)
             }
-            .shadow(color: focused ? Palette.accent.opacity(0.75) : .black.opacity(0.45),
-                    radius: focused ? 18 : 8, y: focused ? 0 : 4)
-            .scaleEffect(focused ? 1.08 : 1, anchor: .bottom)
-            .animation(.spring(response: 0.32, dampingFraction: 0.86), value: focused)
-            .accessibilityLabel(game.name)
+            .clipShape(shape)
     }
 }
 
-private struct FocusCaption: View {
-    let game: Game?
-    let download: StoreDownload?
+// A game MetalDeck can run: the mark, and what it runs.
+private struct RunsHereBadge: View {
+    var body: some View {
+        HStack(spacing: 5) {
+            BrandMark(color: .white)
+                .frame(width: 12, height: 13)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("LINUX")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .tracking(0.6)
+                Text("RUNS HERE")
+                    .font(.system(size: 6.5, weight: .semibold))
+                    .tracking(0.4)
+                    .opacity(0.75)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(Glass(shape: RoundedRectangle(cornerRadius: 7, style: .continuous)))
+    }
+}
+
+// The focused game under the first row: what it is, and Play.
+private struct HomeInfo: View {
+    let game: Game
+    @ObservedObject var state: HomeState
+    @ObservedObject var service: SteamService
+    @ObservedObject var pad: PadInput
+    let insets: EdgeInsets
 
     var body: some View {
-        if let game {
-            VStack(alignment: .leading, spacing: 3) {
+        let play = homePlay(game, service: service)
+        let download = service.downloads[game.id]
+        HStack(alignment: .center, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
                 Text(game.name)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 26, weight: .bold))
                     .foregroundStyle(Palette.primary)
                     .lineLimit(1)
-                Text(facts(game))
-                    .font(.system(size: 13).monospacedDigit())
-                    .foregroundStyle(Palette.secondary)
+                    .minimumScaleFactor(0.7)
+                    .shadow(color: .black.opacity(0.45), radius: 8, y: 2)
+                HStack(spacing: 8) {
+                    Label(formatLastPlayed(game.lastPlayed, now: Date(), calendar: .current), systemImage: "clock")
+                    Text("·")
+                    Label(formatPlaytime(minutes: game.playtimeMinutes), systemImage: "gamecontroller.fill")
+                    Text("·")
+                    Label(installStatus(game, download: download), systemImage: statusSymbol(download))
+                }
+                .labelStyle(InfoLabelStyle())
+                .font(.system(size: 14).monospacedDigit())
+                .foregroundStyle(Palette.secondary)
+                .lineLimit(1)
+                let chips = facts
+                if !chips.isEmpty {
+                    Text(chips.joined(separator: "  •  "))
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                        .foregroundStyle(Palette.secondary)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .background {
+                            let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            shape.fill(.white.opacity(0.05)).overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 1))
+                        }
+                }
             }
-            .animation(nil, value: game.id)
+            Spacer(minLength: 12)
+            VStack(spacing: 8) {
+                HStack(spacing: 12) {
+                    PlayButton(play: play) { state.actions?.primary(game) }
+                    Button {
+                        Feedback.play(.select)
+                        state.page = game.id
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(Palette.primary)
+                            .frame(width: 50, height: 50)
+                            .background(Glass(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)))
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("Details")
+                }
+                if pad.connected && play.enabled {
+                    HStack(spacing: 5) {
+                        Image(systemName: pad.glyphs[.a] ?? "a.circle")
+                        Text(play.title.capitalized)
+                    }
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.secondary)
+                    .padding(.trailing, 62)
+                }
+            }
+        }
+        .padding(.leading, insets.leading + 24)
+        .padding(.trailing, insets.trailing + 44)
+        .animation(nil, value: game.id)
+    }
+
+    private func statusSymbol(_ download: StoreDownload?) -> String {
+        if download != nil { return "arrow.down.circle.fill" }
+        guard game.canRunHere else { return "xmark.octagon.fill" }
+        switch game.install {
+        case .installed: return "checkmark.seal.fill"
+        case .downloading: return "pause.circle.fill"
+        case .notInstalled: return "icloud.and.arrow.down"
         }
     }
 
-    private func facts(_ game: Game) -> String {
-        [formatLastPlayed(game.lastPlayed, now: Date(), calendar: .current), formatPlaytime(minutes: game.playtimeMinutes),
-         installStatus(game, download: download)].joined(separator: " · ")
+    // What is known for sure: its size on this device, what it is built for, and Steam's word on controllers.
+    private var facts: [String] {
+        var facts: [String] = []
+        if case .installed(_, let bytes) = game.install, bytes > 0 { facts.append(formatSize(bytes: bytes)) }
+        facts.append(game.canRunHere ? "Linux" : "Windows")
+        switch game.details.controller {
+        case .full: facts.append("Full controller support")
+        case .partial: facts.append("Partial controller support")
+        case nil: break
+        }
+        return facts
+    }
+}
+
+private struct InfoLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.icon.font(.system(size: 12, weight: .semibold))
+            configuration.title
+        }
+    }
+}
+
+// What Play does for a game on the home, the way its page's main button would.
+struct HomePlay: Equatable {
+    let title: String
+    let symbol: String
+    let enabled: Bool
+    var busy = false
+}
+
+@MainActor
+func homePlay(_ game: Game, service: SteamService) -> HomePlay {
+    if service.launching == game.id { return HomePlay(title: "STARTING", symbol: "play.fill", enabled: false, busy: true) }
+    guard game.canRunHere else { return HomePlay(title: "WINDOWS ONLY", symbol: "xmark.octagon", enabled: false) }
+    if let download = service.downloads[game.id] {
+        let title = download.total > 0 ? "\(Int(min(download.done, download.total) * 100 / download.total))%" : "PREPARING"
+        return HomePlay(title: title, symbol: "arrow.down", enabled: false, busy: true)
+    }
+    switch game.install {
+    case .installed: return HomePlay(title: "PLAY", symbol: "play.fill", enabled: service.canPlay)
+    case .downloading: return HomePlay(title: "RESUME", symbol: "arrow.down.to.line", enabled: service.canInstall)
+    case .notInstalled: return HomePlay(title: "INSTALL", symbol: "arrow.down.to.line", enabled: service.canInstall)
+    }
+}
+
+private struct PlayButton: View {
+    let play: HomePlay
+    let run: () -> Void
+
+    var body: some View {
+        Button(action: run) {
+            HStack(spacing: 10) {
+                if play.busy {
+                    ProgressView().tint(.white)
+                } else {
+                    Image(systemName: play.symbol).font(.system(size: 17, weight: .black))
+                }
+                Text(play.title)
+                    .font(.system(size: 18, weight: .heavy))
+                    .tracking(0.6)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(play.enabled ? .white : Palette.secondary)
+            .padding(.horizontal, 26)
+            .frame(minWidth: 150, minHeight: 50)
+            .background {
+                let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+                if play.enabled {
+                    shape.fill(LinearGradient(colors: [Color(red: 0.38, green: 0.68, blue: 1),
+                                                       Color(red: 0.12, green: 0.42, blue: 0.96)],
+                                              startPoint: .top, endPoint: .bottom))
+                        .overlay {
+                            shape.fill(LinearGradient(colors: [.white.opacity(0.3), .white.opacity(0)],
+                                                      startPoint: .top, endPoint: .center))
+                                .padding(2)
+                        }
+                        .overlay(shape.strokeBorder(Color(red: 0.74, green: 0.9, blue: 1).opacity(0.9), lineWidth: 1.5))
+                        .background {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(Palette.glow.opacity(0.55), lineWidth: 1.5)
+                                .padding(-5)
+                        }
+                        .shadow(color: Palette.glow.opacity(0.6), radius: 14)
+                } else {
+                    Glass(shape: shape)
+                }
+            }
+        }
+        .buttonStyle(PressStyle())
+        .disabled(!play.enabled)
+        .animation(.easeInOut(duration: 0.2), value: play)
+    }
+}
+
+// Buttons sink a little under a finger.
+private struct PressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
@@ -827,6 +1144,9 @@ private struct TopBar: View {
     let search: () -> Void
     let menu: () -> Void
     let quick: () -> Void
+    let section: HomeSection
+    let padConnected: Bool
+    @StateObject private var network = NetworkStatus()
     @State private var battery = UIDevice.current.batteryLevel
     @State private var charging = false
     // Plugging in pops the battery and lights it once; the first read after the bar appears doesn't.
@@ -834,27 +1154,31 @@ private struct TopBar: View {
     @State private var batteryRead = false
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             Button {
                 menu()
             } label: {
                 Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Palette.primary)
-                    .frame(width: 36, height: 28)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .frame(width: 34, height: 34)
+                    .background(Glass(shape: Circle()))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Menu")
-            BrandMark(color: Palette.primary)
-                .frame(width: 20)
-                .padding(.leading, 4)
-            Text("MetalDeck")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Palette.primary)
-            BarButton(symbol: "magnifyingglass", label: "Search", action: search)
-                .padding(.leading, 8)
-            BarButton(symbol: "square.grid.2x2", label: "Library", action: library)
+            HStack(spacing: 8) {
+                BrandMark(color: Palette.primary)
+                    .frame(width: 20, height: 22)
+                Text("MetalDeck")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Palette.primary)
+            }
+            .frame(height: 34)
+            .overlay(alignment: .bottom) { SectionLine(active: section == .home, wide: true).offset(y: 5) }
+            .padding(.leading, 4)
+            .padding(.trailing, 6)
+            BarButton(symbol: "magnifyingglass", label: "Search", active: false, action: search)
+            BarButton(symbol: "square.grid.2x2", label: "Library", active: section == .library, action: library)
             Spacer()
             if let downloads {
                 Button {
@@ -863,7 +1187,7 @@ private struct TopBar: View {
                 } label: {
                     Chip {
                         Image(systemName: downloads.paused ? "pause.circle.fill" : "arrow.down.circle.fill")
-                            .foregroundStyle(downloads.paused ? Palette.waiting : Palette.accent)
+                            .foregroundStyle(downloads.paused ? Palette.waiting : Palette.glow)
                         Text(downloads.name ?? "\(downloads.count) downloads").lineLimit(1).frame(maxWidth: 140)
                         if let fraction = downloads.fraction { Text("\(Int((fraction * 100).rounded(.down)))%") }
                     }
@@ -872,52 +1196,70 @@ private struct TopBar: View {
                 .accessibilityLabel("Downloads")
                 .transition(.opacity)
             }
-            if let tap = statusTap {
+            HStack(spacing: 14) {
+                if let tap = statusTap {
+                    Button {
+                        Feedback.play(.select)
+                        tap()
+                    } label: {
+                        account
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    account
+                }
                 Button {
-                    Feedback.play(.select)
-                    tap()
+                    quick()
                 } label: {
-                    statusChip
+                    HStack(spacing: 12) {
+                        TimelineView(.everyMinute) { context in
+                            Text(context.date, format: .dateTime.hour().minute())
+                        }
+                        if battery >= 0 {
+                            HStack(spacing: 5) {
+                                Image(systemName: batterySymbol)
+                                    .foregroundStyle(batteryTint)
+                                    .scaleEffect(plugPulse ? 1.18 : 1)
+                                    .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: plugPulse ? 6 : 0)
+                                if charging {
+                                    Image(systemName: "bolt.fill")
+                                        .font(.system(size: 10, weight: .bold))
+                                        .foregroundStyle(Palette.ready)
+                                        .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: 4)
+                                        .padding(.leading, -3)
+                                        .transition(.scale(scale: 0.1).combined(with: .opacity))
+                                }
+                                Text("\(Int((battery * 100).rounded()))%")
+                            }
+                        }
+                        Image(systemName: network.symbol)
+                            .foregroundStyle(network.online ? Palette.primary.opacity(0.9) : Palette.problem)
+                        if padConnected {
+                            Image(systemName: "gamecontroller.fill")
+                                .transition(.scale.combined(with: .opacity))
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            } else {
-                statusChip
+                .accessibilityLabel("Quick settings")
             }
-            Button {
-                quick()
-            } label: {
-                Chip {
-                    TimelineView(.everyMinute) { context in
-                        Text(context.date, format: .dateTime.hour().minute())
-                    }
-                    if battery >= 0 {
-                        Image(systemName: batterySymbol)
-                            .foregroundStyle(batteryTint)
-                            .scaleEffect(plugPulse ? 1.18 : 1)
-                            .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: plugPulse ? 6 : 0)
-                        if charging {
-                            Image(systemName: "bolt.fill")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(Palette.ready)
-                                .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: 4)
-                                .padding(.leading, -3)
-                                .transition(.scale(scale: 0.1).combined(with: .opacity))
-                        }
-                        Text("\(Int((battery * 100).rounded()))%")
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Quick settings")
+            .font(.system(size: 15, weight: .medium).monospacedDigit())
+            .foregroundStyle(Palette.primary.opacity(0.92))
+            .padding(.leading, 6)
+            .padding(.trailing, 16)
+            .frame(height: 38)
+            .background(Glass(shape: Capsule()))
+            .animation(.easeInOut(duration: 0.25), value: padConnected)
         }
         .padding(.leading, edgeRowMargin(insets.leading) + 24)
         .padding(.trailing, edgeRowMargin(insets.trailing) + 24)
-        .padding(.top, insets.top + 8)
-        .padding(.bottom, 8)
+        .padding(.top, insets.top + 10)
+        .padding(.bottom, 10)
         .background(alignment: .top) {
-            LinearGradient(colors: [Palette.background.opacity(0.75), Palette.background.opacity(0)],
+            LinearGradient(colors: [Palette.night.opacity(0.8), Palette.night.opacity(0)],
                            startPoint: .top, endPoint: .bottom)
-                .padding(.bottom, -18)
+                .padding(.bottom, -22)
         }
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
@@ -973,14 +1315,24 @@ private struct TopBar: View {
         }
     }
 
-    private var statusChip: some View {
-        Chip {
-            AccountBadge(avatar: service.storeState.isSignedIn ? service.avatar : nil, ring: statusColor)
+    // The avatar with the engine's state as a dot on it, and the account or what it waits for.
+    private var account: some View {
+        HStack(spacing: 8) {
+            AccountBadge(avatar: service.storeState.isSignedIn ? service.avatar : nil, ring: .clear, size: 26)
+                .overlay(alignment: .bottomTrailing) {
+                    Circle()
+                        .fill(statusColor)
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().strokeBorder(Palette.night, lineWidth: 1.5))
+                        .shadow(color: statusColor.opacity(0.7), radius: 3)
+                }
             Text(statusText)
+                .lineLimit(1)
             if let action = statusAction {
                 Image(systemName: action.symbol).font(.system(size: 11, weight: .bold))
             }
         }
+        .contentShape(Rectangle())
     }
 
     // Signed in, the chip opens the account, as Settings' Steam account does.
@@ -1031,6 +1383,7 @@ private struct TopBar: View {
 private struct BarButton: View {
     let symbol: String
     let label: String
+    let active: Bool
     let action: () -> Void
 
     var body: some View {
@@ -1038,18 +1391,33 @@ private struct BarButton: View {
             Feedback.play(.select)
             action()
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: symbol)
                 Text(label)
             }
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(Palette.primary.opacity(0.9))
-            .padding(.horizontal, 12)
-            .frame(height: 28)
-            .background(.ultraThinMaterial, in: Capsule())
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Palette.primary.opacity(active ? 1 : 0.9))
+            .padding(.horizontal, 16)
+            .frame(height: 34)
+            .background(Glass(shape: Capsule(), lit: active))
+            .overlay(alignment: .bottom) { SectionLine(active: active, wide: false).offset(y: 5) }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+    }
+}
+
+// Under the bar's places: lit under the one shown, faint under the others.
+private struct SectionLine: View {
+    let active: Bool
+    let wide: Bool
+
+    var body: some View {
+        Capsule()
+            .fill(active ? Palette.glow : .white.opacity(0.16))
+            .frame(width: wide ? 64 : 30, height: 2.5)
+            .shadow(color: Palette.glow.opacity(active ? 0.9 : 0), radius: 5)
+            .animation(.easeInOut(duration: 0.25), value: active)
     }
 }
 
@@ -1060,10 +1428,32 @@ struct Chip<Content: View>: View {
         HStack(spacing: 6) { content }
             .font(.system(size: 13).monospacedDigit())
             .foregroundStyle(Palette.primary.opacity(0.9))
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .background(.ultraThinMaterial, in: Capsule())
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(Glass(shape: Capsule()))
     }
+}
+
+// The connection the bar shows: Wi-Fi, mobile data, a cable, or none.
+final class NetworkStatus: ObservableObject {
+    @Published private(set) var symbol = "wifi"
+    @Published private(set) var online = true
+    private let monitor = NWPathMonitor()
+
+    init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            let symbol = !online ? "wifi.slash" : path.usesInterfaceType(.wifi) ? "wifi"
+                : path.usesInterfaceType(.cellular) ? "cellularbars" : "network"
+            DispatchQueue.main.async {
+                self?.online = online
+                self?.symbol = symbol
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "MetalDeck.network", qos: .utility))
+    }
+
+    deinit { monitor.cancel() }
 }
 
 private struct NoticeBanner: View {

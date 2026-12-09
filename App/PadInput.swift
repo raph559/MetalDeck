@@ -426,14 +426,20 @@ final class InputRouter: HomeActions {
             }
         case .home:
             switch button {
+            // A plays or installs as the home's Play does; a game it can't start opens on its page, which says why.
             case .a:
-                if let game = state.focusedGame {
+                guard let game = state.focusedGame else { break }
+                if homePlay(game, service: service).enabled {
+                    primary(game)
+                } else {
                     Feedback.play(.select)
                     state.page = game.id
                 }
             case .x:
-                Feedback.play(.select)
-                state.openLibrary()
+                if let game = state.focusedGame {
+                    Feedback.play(.select)
+                    state.page = game.id
+                }
             case .y:
                 Feedback.play(.select)
                 state.openSearch(withPad: true)

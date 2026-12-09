@@ -140,6 +140,39 @@ enum Palette {
     static let waiting = Color(red: 0.88, green: 0.64, blue: 0.23)
     static let problem = Color(red: 0.90, green: 0.36, blue: 0.36)
     static let idle = Color(white: 0.5)
+    // The light of a focused cover and of Play: a brighter, cooler accent.
+    static let glow = Color(red: 0.32, green: 0.66, blue: 1.0)
+    static let night = Color(red: 0x0b / 255, green: 0x10 / 255, blue: 0x1c / 255)
+}
+
+// The home's glass: a dark see-through fill, a rim lit from above and a soft shadow under it.
+struct Glass<S: InsettableShape>: View {
+    let shape: S
+    var lit = false
+
+    var body: some View {
+        shape.fill(.ultraThinMaterial)
+            .overlay(shape.fill(Palette.night.opacity(0.42)))
+            .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(lit ? 0.42 : 0.2), .white.opacity(0.03)],
+                                                       startPoint: .top, endPoint: .bottom), lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+    }
+}
+
+extension CGImage {
+    // The picture's mean colour, brightened and saturated enough to light the room behind it.
+    var glowColor: Color? {
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(self, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
+        UIColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255, blue: CGFloat(pixel[2]) / 255, alpha: 1)
+            .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
+        return Color(hue: hue, saturation: min(saturation * 1.5, 0.95), brightness: max(brightness, 0.75))
+    }
 }
 
 // A full-screen page's column, inside the safe area, starting at the home's margin.
