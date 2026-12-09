@@ -74,17 +74,10 @@ struct GamePage: View {
                     .onChange(of: focus.item) { _ in reveal(proxy) }
                     .onChange(of: focus.tab) { _ in reveal(proxy) }
                 }
-                // Once the page has scrolled, its own night colour behind the bar, whole down to the bar's foot, 104
-                // units down, then fading out: what scrolls there goes dark instead of blurring into smears, Play's
-                // light with it.
-                LinearGradient(stops: [.init(color: Self.night.opacity(0.96), location: 0),
-                                       .init(color: Self.night.opacity(0.96), location: 104 / 174),
-                                       .init(color: Self.night.opacity(0.55), location: 0.8),
-                                       .init(color: Self.night.opacity(0), location: 1)],
-                               startPoint: .top, endPoint: .bottom)
+                // Whole down to the bar's foot, 104 units down, then fading out: halfway through it reaches as far
+                // below the bar as the bar's 35 units above it.
+                BarBlur(shown: risen, solid: 104 / 174)
                     .frame(height: p(174))
-                    .opacity(risen ? 1 : 0)
-                    .animation(.easeOut(duration: 0.25), value: risen)
                     .allowsHitTesting(false)
                 bar(p)
                 if let menu = state.pageMenu {
