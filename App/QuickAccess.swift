@@ -416,7 +416,7 @@ struct QuickAccessPanel: View {
         // Nearly opaque: what is behind, the home's art or the game, made the notes hard to read.
         .background(Color(hex: 0x0b0f18, opacity: 0.95))
         .overlay(alignment: .leading) {
-            Color.white.opacity(0.09).frame(width: u.line(3))
+            Color(hex: 0xbed7d7, opacity: 0.14).frame(width: u.line(3))
         }
         .onAppear {
             settings.readBrightness()
@@ -512,7 +512,7 @@ private struct QuickRow: View {
                 // A note that wraps takes a little more under it than the mockup's single line does.
                 ViewThatFits(in: .horizontal) {
                     text.fixedSize()
-                    text.fixedSize(horizontal: false, vertical: true).padding(.bottom, u(2.5))
+                    text.fixedSize(horizontal: false, vertical: true).padding(.bottom, u(0.75))
                 }
                 .frame(width: u(1088), alignment: .leading)
                 .padding(.leading, u(157))
