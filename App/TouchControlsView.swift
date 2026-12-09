@@ -12,6 +12,8 @@ final class TouchControlsView: UIView {
     private var clicking: Set<Int> = []
     private var sent = TouchFrame()
     private var padSent = false
+    // Counts releaseAll, which a Guide sent can run from inside send by opening the menu.
+    private var releases = 0
     private var carry = MotionCarry()
     private var link: CADisplayLink?
     private var lastTick: CFTimeInterval = 0
@@ -147,6 +149,7 @@ final class TouchControlsView: UIView {
 
     // Everything let go: the controls hide, a menu opens, a controller connects, MetalDeck leaves the screen.
     func releaseAll() {
+        releases += 1
         holds = [:]
         clicking = []
         armsHeld = [:]
@@ -155,8 +158,7 @@ final class TouchControlsView: UIView {
         for view in views.values { view.reset() }
     }
 
-    // The engine lets the on-screen controller go with the connected one's releases (one going, for instance): what the
-    // controls still hold goes again, the wheel's steps aside.
+    // After the engine let the on-screen controller go: what the controls still hold goes again, the wheel's steps aside.
     func resend() {
         let events = touchEvents(from: TouchFrame(), to: sent).filter { event in
             if case .mouse(let button, _) = event { return !button.isWheel }
@@ -218,9 +220,10 @@ final class TouchControlsView: UIView {
                 drive(control, finger: finger, view: view, frame: &frame)
             }
         }
-        send(touchEvents(from: sent, to: frame))
+        let events = touchEvents(from: sent, to: frame)
         sent = frame
-        follow(frame.moving)
+        send(events)
+        follow(sent.moving)
     }
 
     private func drive(_ control: TouchControl, finger: Hold, view: TouchControlView, frame: inout TouchFrame) {
@@ -249,14 +252,18 @@ final class TouchControlsView: UIView {
                        offset: CGPoint(x: dx, y: dy), clicked: clicked)
     }
 
+    // The engine runs the guide handler inside MDTouchSetPad: a Guide let go can open the menu, which lets everything go
+    // before this returns; what was left to send is then out of date.
     private func send(_ events: [TouchEvent]) {
+        let round = releases
         for event in events {
+            guard releases == round else { return }
             switch event {
             case .pad(let pad):
                 var state = MDTouchPad(buttons: pad.buttons, lx: pad.lx, ly: pad.ly, rx: pad.rx, ry: pad.ry, lt: pad.lt,
                                        rt: pad.rt, hatX: pad.hatX, hatY: pad.hatY)
-                MDTouchSetPad(&state)
                 padSent = true
+                MDTouchSetPad(&state)
             case .key(let keysym, let down):
                 MDTouchKey(keysym, down)
             case .mouse(let button, let down):

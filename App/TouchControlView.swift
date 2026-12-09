@@ -82,12 +82,14 @@ final class TouchControlView: UIView {
         self.control = control
         alpha = CGFloat(control.opacity)
         let glyph = glyphFor(control)
-        label.text = glyph.text
-        label.textColor = glyph.color
-        symbol.image = glyph.symbol.flatMap { UIImage(systemName: $0) }
+        // A symbol this iOS doesn't have leaves the control its words.
+        let image = glyph.symbol.flatMap { UIImage(systemName: $0) }
+        symbol.image = image
         symbol.tintColor = TouchLook.glyph
-        label.isHidden = glyph.text == nil
-        symbol.isHidden = glyph.symbol == nil
+        symbol.isHidden = image == nil
+        label.text = image == nil ? glyph.text : nil
+        label.textColor = glyph.color
+        label.isHidden = label.text == nil
         setNeedsLayout()
     }
 
@@ -99,7 +101,7 @@ final class TouchControlView: UIView {
         case .stick:
             return (control.label, TouchLook.glyph.withAlphaComponent(0.7), nil)
         case .button, .trigger:
-            if control.outputs == [.pad(.guide)] { return (nil, TouchLook.glyph, "xbox.logo") }
+            if control.outputs == [.pad(.guide)] { return (GamepadInput.guide.label, TouchLook.glyph, "xbox.logo") }
             if control.outputs.count == 1, case .pad(let input) = control.outputs[0] {
                 return (input.label, TouchLook.letter(input), nil)
             }

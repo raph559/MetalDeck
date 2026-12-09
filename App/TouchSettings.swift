@@ -29,11 +29,11 @@ func touchSettingItems(state: HomeState) -> [SettingItem] {
         SettingItem(id: "touchHaptics", symbol: "waveform.path", title: "Taps",
                     note: "A light tap of the Taptic Engine as a control is pressed",
                     value: .toggle(touch.haptics) { touch.haptics = $0 }),
-        SettingItem(id: "touchControllerGames", symbol: "gamecontroller.fill", title: "Layout for controller games",
-                    note: "Games Steam lists with controller support",
+        SettingItem(id: "touchControllerGames", symbol: "gamecontroller.fill", title: TouchFamily.controller.title,
+                    note: "The layout for games Steam lists with controller support",
                     value: .action("Edit") { touch.edit(.controller) }),
-        SettingItem(id: "touchKeyboardGames", symbol: "keyboard", title: "Layout for keyboard and mouse games",
-                    note: "The other games: the controls press keys and the mouse",
+        SettingItem(id: "touchKeyboardGames", symbol: "keyboard", title: TouchFamily.keyboard.title,
+                    note: "The layout for the others: its controls press keys and the mouse",
                     value: .action("Edit") { touch.edit(.keyboard) }),
     ]
     let note = own == 1 ? "1 game has a layout of its own, made over it" : "\(own) games have a layout of their own, made over them"

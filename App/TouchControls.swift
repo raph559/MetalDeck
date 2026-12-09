@@ -1,4 +1,5 @@
 import Combine
+import GameController
 import UIKit
 
 // The on-screen controls: when they show, which layout the game in front plays with, and the layouts kept.
@@ -79,9 +80,18 @@ final class TouchControls: ObservableObject {
                 guard let self, connected != self.controllerConnected else { return }
                 self.controllerConnected = connected
                 self.update()
-                if self.shown { self.overlay.resend() }
             }
             .store(in: &cancellables)
+        // The engine lets the on-screen controller go as any controller comes or goes, a second one too; what the
+        // controls hold goes again once its own handler has run.
+        for name in [Notification.Name.GCControllerDidConnect, .GCControllerDidDisconnect] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, self.shown else { return }
+                    self.overlay.resend()
+                }
+            }
+        }
     }
 
     // What is in front: a game with nothing over it, which game, and which family's layout it starts from.
