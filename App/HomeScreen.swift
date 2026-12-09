@@ -989,6 +989,7 @@ private struct CoverRow: View {
     @State private var under: UInt32?
     // The focused cover's ring, one for the row, gliding from cover to cover.
     @Namespace private var ring
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         let u = layout
@@ -1005,6 +1006,13 @@ private struct CoverRow: View {
                     }
                     // On the stack itself: the covers are what the scroll view reports.
                     .modifier(ScrollTargets())
+                    // The ring's line goes over the covers it crosses on its way; its light stays behind them.
+                    .overlay(alignment: .topLeading) {
+                        if open && !calm {
+                            SelectionLine(cover: u(CoverSize.focused), unit: u.unit)
+                                .matchedGeometryEffect(id: "line", in: ring, properties: .frame, isSource: false)
+                        }
+                    }
                     .frame(height: u(open ? RowHeight.openCovers : CoverSize.other.height), alignment: .top)
                     .padding(.leading, leading(open))
                     // Scrolling ends with the last cover at the content's right margin.
@@ -1149,9 +1157,12 @@ private struct HomeCard: View {
             }
             .clipShape(shape)
             .overlay(shape.strokeBorder(.white.opacity(focused ? 0.1 : 0.18), lineWidth: u.line(2)))
+            // The ring's line follows the focused cover; the others are matched to nothing, which keeps them as
+            // they are.
+            .matchedGeometryEffect(id: focused && !calm ? "line" : "cover \(game.id)", in: ring)
             .background {
                 if focused {
-                    SelectionFrame(cover: u(CoverSize.focused), unit: u.unit)
+                    SelectionFrame(cover: u(CoverSize.focused), unit: u.unit, line: calm)
                         .modifier(Glides(id: "ring", in: ring, moving: !calm))
                         .transition(.opacity)
                 }

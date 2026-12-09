@@ -78,6 +78,8 @@ struct SelectionFrame: View {
     var colors: [UInt32] = []
     // How low a ring in `colors` lets its light fall as it breathes; nil keeps it still. The home's always breathes.
     var breathing: Float?
+    // Without its line, for a screen that draws the line above the covers and SelectionLine there.
+    var line = true
 
     var body: some View {
         Group {
@@ -86,9 +88,11 @@ struct SelectionFrame: View {
                     BreathingImage(image: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors,
                                                             part: .light),
                                    low: colors.isEmpty ? 0.74 : breathing ?? 1)
-                    Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors,
-                                                     part: .shape))
-                        .resizable()
+                    if line {
+                        Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors,
+                                                         part: .shape))
+                            .resizable()
+                    }
                 }
             } else {
                 Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors))
@@ -97,6 +101,19 @@ struct SelectionFrame: View {
         }
         .padding(-HomeArt.selectionReach * unit)
         .allowsHitTesting(false)
+    }
+}
+
+// A selection ring's line alone, sized as SelectionFrame is: around a cover of `cover`.
+struct SelectionLine: View {
+    let cover: CGSize
+    let unit: CGFloat
+
+    var body: some View {
+        Image(uiImage: HomeArt.selection(cover: cover, unit: unit, part: .shape))
+            .resizable()
+            .padding(-HomeArt.selectionReach * unit)
+            .allowsHitTesting(false)
     }
 }
 
