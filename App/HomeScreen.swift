@@ -1269,7 +1269,7 @@ private struct HomeCard: View {
         let pixel = size.width / CGFloat(ArtLoader.reflectionWidth)
         return CoverReflection(game: game, focused: focused)
             .frame(width: CGFloat(picture.width) * pixel, height: CGFloat(picture.height) * pixel)
-            .offset(y: size.height + layout(6) - CGFloat(ArtLoader.reflectionPad) * pixel)
+            .offset(y: size.height + layout(6) - CGFloat(ArtLoader.reflectionTop) * pixel)
     }
 }
 

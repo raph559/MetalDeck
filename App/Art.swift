@@ -6,9 +6,10 @@ import UIKit
 // Steam's library art, decoded off the main thread at the size it is shown, never at full size.
 actor ArtLoader {
     static let shared = ArtLoader()
-    // A reflection's picture: the cover drawn this wide, with this much room around it for its softened edges.
+    // A reflection's picture: the cover drawn this wide, with room beside and above it for its blurred edges.
     static let reflectionWidth = 200
-    static let reflectionPad = 8
+    static let reflectionSide = 24
+    static let reflectionTop = 8
     private nonisolated(unsafe) let cache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
         cache.totalCostLimit = 120 << 20
@@ -28,44 +29,50 @@ actor ArtLoader {
         cache.object(forKey: key as NSString)
     }
 
-    // How opaque a reflection is below the foot of its cover, by distance in cover heights, as measured on the home's
-    // mockup: the focused cover's is fainter and shorter.
-    private static let rowFade: [(at: CGFloat, alpha: CGFloat)] = [
-        (0, 0.26), (0.049, 0.26), (0.086, 0.21), (0.109, 0.175), (0.148, 0.13), (0.2, 0.095), (0.226, 0.08),
-        (0.252, 0.045), (0.278, 0.02), (0.317, 0),
-    ]
-    private static let focusedFade: [(at: CGFloat, alpha: CGFloat)] = [
-        (0, 0.11), (0.07, 0.1), (0.082, 0.09), (0.094, 0.07), (0.107, 0.045), (0.119, 0.024), (0.131, 0.015),
-        (0.15, 0),
-    ]
+    // How a reflection fades under the foot of its cover, by distance in cover heights: as strong as at the foot over
+    // `flat`, then falling on a curve to nothing at `length`. The focused cover's is fainter and shorter.
+    private struct Fade {
+        let strength: Float
+        let flat: Float
+        let length: Float
 
-    // The picture's size in pixels, its cover's foot `reflectionPad` rows from its top.
-    nonisolated static func reflectionSize(focused: Bool) -> (width: Int, height: Int) {
-        let fade = focused ? focusedFade : rowFade
-        let length = Int((CGFloat(reflectionWidth * 3 / 2) * (fade.last?.at ?? 0)).rounded(.up))
-        return (reflectionWidth + 2 * reflectionPad, reflectionPad + length)
+        func alpha(at depth: Float) -> Float {
+            depth <= flat ? strength : strength * pow(max(1 - (depth - flat) / (length - flat), 0), 1.5)
+        }
     }
 
-    // A cover reflected on the floor under it: mirrored, softened as by a blur of about 3 mockup units, and fading
-    // out. It is all in the pixels, so nothing is blurred or masked while the row moves. A game without art reflects
-    // the tile drawn in its place.
+    private nonisolated static func fade(focused: Bool) -> Fade {
+        focused ? Fade(strength: 0.12, flat: 0.04, length: 0.15) : Fade(strength: 0.28, flat: 0.05, length: 0.29)
+    }
+
+    // The blur grows with the distance from the foot, much more down than across, as on a varnished floor: boxes of
+    // these sizes in pixels, three passes each, from the foot's to the one at the end of a row cover's reflection.
+    private static let reflectionBlurs: [(down: Int, across: Int)] = [(5, 5), (9, 7), (13, 7), (19, 9), (25, 11), (33, 11)]
+
+    // The picture's size in pixels, its cover's foot `reflectionTop` rows from its top.
+    nonisolated static func reflectionSize(focused: Bool) -> (width: Int, height: Int) {
+        let length = Int((Float(reflectionWidth * 3 / 2) * fade(focused: focused).length).rounded(.up))
+        return (reflectionWidth + 2 * reflectionSide, reflectionTop + length)
+    }
+
+    // A cover reflected on the floor under it: mirrored and a little shortened, sharp at its foot and blurring as it
+    // goes down, its colours softened, fading out. It is all in the pixels, so nothing is blurred or masked while the
+    // row moves. A game without art reflects the tile drawn in its place.
     func reflection(of game: Game, focused: Bool) -> CGImage? {
         let key = Self.reflectionKey(game, focused: focused)
         if let cached = cachedReflection(key) { return cached }
-        let width = Self.reflectionWidth, coverHeight = width * 3 / 2, pad = Self.reflectionPad
+        let width = Self.reflectionWidth, coverHeight = width * 3 / 2, top = Self.reflectionTop
         guard let cover = game.art.cover.flatMap({ image($0, maxPixel: coverHeight) })
                 ?? Self.tile(game, width: width, height: coverHeight),
               let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let size = Self.reflectionSize(focused: focused)
-        let length = size.height - pad
         guard let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
                                       bytesPerRow: size.width * 4, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let data = context.data else { return nil }
         context.interpolationQuality = .high
-        context.saveGState()
-        context.translateBy(x: CGFloat(pad), y: CGFloat(length))
-        context.scaleBy(x: 1, y: -1)
+        context.translateBy(x: CGFloat(Self.reflectionSide), y: CGFloat(size.height - top))
+        context.scaleBy(x: 1, y: -0.88)
         let card = CGRect(x: 0, y: 0, width: width, height: coverHeight)
         let corner = CGFloat(width) * 0.075
         context.addPath(CGPath(roundedRect: card, cornerWidth: corner, cornerHeight: corner, transform: nil))
@@ -75,64 +82,80 @@ actor ArtLoader {
         let drawn = CGSize(width: CGFloat(cover.width) * scale, height: CGFloat(cover.height) * scale)
         context.draw(cover, in: CGRect(x: (card.width - drawn.width) / 2, y: (card.height - drawn.height) / 2,
                                        width: drawn.width, height: drawn.height))
-        let rim = card.insetBy(dx: 0.75, dy: 0.75)
-        context.addPath(CGPath(roundedRect: rim, cornerWidth: corner - 0.75, cornerHeight: corner - 0.75, transform: nil))
-        context.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.18))
-        context.setLineWidth(1.5)
-        context.strokePath()
-        context.restoreGState()
-        Self.soften(data.assumingMemoryBound(to: UInt8.self), width: size.width, height: size.height,
-                    rowBytes: context.bytesPerRow, box: 5, passes: 3)
-        let fade = focused ? Self.focusedFade : Self.rowFade
-        guard let gradient = CGGradient(colorsSpace: space, colors: fade.map {
-            CGColor(red: 0, green: 0, blue: 0, alpha: $0.alpha)
-        } as CFArray, locations: fade.map { (CGFloat(pad) + $0.at * CGFloat(coverHeight)) / CGFloat(size.height) })
-        else { return nil }
-        context.setBlendMode(.destinationIn)
-        context.drawLinearGradient(gradient, start: CGPoint(x: 0, y: size.height), end: .zero,
-                                   options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        Self.blurAndFade(data.assumingMemoryBound(to: UInt8.self), width: size.width, height: size.height,
+                         rowBytes: context.bytesPerRow, top: top, coverHeight: coverHeight,
+                         fade: Self.fade(focused: focused))
         guard let image = context.makeImage() else { return nil }
         cache.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
         return image
     }
 
-    // Passes of a box of `box` pixels, close to a Gaussian blur; past the edges the picture goes on as it ends.
-    private static func soften(_ pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, rowBytes: Int, box: Int,
-                               passes: Int) {
+    // Each row takes the blur its distance from the foot calls for, between the two nearest of `reflectionBlurs`.
+    // Distances count in cover heights, so the focused and the row pictures blur alike where both reach.
+    private static func blurAndFade(_ pixels: UnsafeMutablePointer<UInt8>, width: Int, height: Int, rowBytes: Int,
+                                    top: Int, coverHeight: Int, fade: Fade) {
+        var source = [SIMD4<Float>](repeating: .zero, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let at = y * rowBytes + x * 4
+                let pixel = SIMD4<Float>(Float(pixels[at]), Float(pixels[at + 1]), Float(pixels[at + 2]),
+                                         Float(pixels[at + 3])) / 255
+                let grey = (pixel.x + pixel.y + pixel.z) / 3
+                var soft = pixel * 0.88 + SIMD4(repeating: grey * 0.12)
+                soft.w = pixel.w
+                source[y * width + x] = soft
+            }
+        }
+        let levels = reflectionBlurs.map { box(source, width: width, height: height, down: $0.down, across: $0.across) }
+        let sigmas = reflectionBlurs.map { (Float($0.down * $0.down - 1) / 4).squareRoot() }
+        let deepest = Self.fade(focused: false).length
+        for y in 0..<height {
+            let depth = Float(max(y - top, 0)) / Float(coverHeight)
+            let sigma = sigmas[0] + (sigmas[sigmas.count - 1] - sigmas[0]) * min(depth / deepest, 1)
+            var level = 0
+            while level < sigmas.count - 2 && sigmas[level + 1] < sigma { level += 1 }
+            let mix = min(max((sigma - sigmas[level]) / (sigmas[level + 1] - sigmas[level]), 0), 1)
+            let alpha = fade.alpha(at: depth) * 255
+            for x in 0..<width {
+                let near = levels[level][y * width + x], far = levels[level + 1][y * width + x]
+                let value = (near + (far - near) * mix) * alpha
+                // A little noise before rounding keeps the faint fade from banding.
+                var hash = UInt32(truncatingIfNeeded: x &* 374_761_393 &+ y &* 668_265_263)
+                hash = (hash ^ (hash >> 13)) &* 1_274_126_177
+                let noise = Float(hash >> 24) / 256 - 0.5
+                let opacity = min(max((value.w + noise).rounded(), 0), 255)
+                let at = y * rowBytes + x * 4
+                pixels[at] = UInt8(min(max((value.x + noise).rounded(), 0), opacity))
+                pixels[at + 1] = UInt8(min(max((value.y + noise).rounded(), 0), opacity))
+                pixels[at + 2] = UInt8(min(max((value.z + noise).rounded(), 0), opacity))
+                pixels[at + 3] = UInt8(opacity)
+            }
+        }
+    }
+
+    // Three passes of a box `across` pixels wide and `down` pixels tall, close to a Gaussian blur; past the edges the
+    // picture goes on as it ends.
+    private static func box(_ source: [SIMD4<Float>], width: Int, height: Int, down: Int, across: Int)
+        -> [SIMD4<Float>] {
+        var values = source
+        var line = [SIMD4<Float>](repeating: .zero, count: max(width, height))
+        for _ in 0..<3 {
+            for y in 0..<height { smooth(&values, start: y * width, stride: 1, count: width, box: across, line: &line) }
+            for x in 0..<width { smooth(&values, start: x, stride: width, count: height, box: down, line: &line) }
+        }
+        return values
+    }
+
+    private static func smooth(_ values: inout [SIMD4<Float>], start: Int, stride: Int, count: Int, box: Int,
+                               line: inout [SIMD4<Float>]) {
         let reach = box / 2
-        var values = [Float](repeating: 0, count: width * height * 4)
-        for y in 0..<height {
-            for x in 0..<width * 4 { values[y * width * 4 + x] = Float(pixels[y * rowBytes + x]) }
-        }
-        var scratch = values
-        for _ in 0..<passes {
-            for y in 0..<height {
-                for x in 0..<width {
-                    for channel in 0..<4 {
-                        var sum: Float = 0
-                        for step in -reach...reach {
-                            sum += values[(y * width + min(max(x + step, 0), width - 1)) * 4 + channel]
-                        }
-                        scratch[(y * width + x) * 4 + channel] = sum / Float(box)
-                    }
-                }
-            }
-            for y in 0..<height {
-                for x in 0..<width {
-                    for channel in 0..<4 {
-                        var sum: Float = 0
-                        for step in -reach...reach {
-                            sum += scratch[(min(max(y + step, 0), height - 1) * width + x) * 4 + channel]
-                        }
-                        values[(y * width + x) * 4 + channel] = sum / Float(box)
-                    }
-                }
-            }
-        }
-        for y in 0..<height {
-            for x in 0..<width * 4 {
-                pixels[y * rowBytes + x] = UInt8(min(max(values[y * width * 4 + x].rounded(), 0), 255))
-            }
+        for i in 0..<count { line[i] = values[start + i * stride] }
+        var sum = SIMD4<Float>.zero
+        for step in -reach...reach { sum += line[min(max(step, 0), count - 1)] }
+        let scale = 1 / Float(box)
+        for i in 0..<count {
+            values[start + i * stride] = sum * scale
+            sum += line[min(i + reach + 1, count - 1)] - line[max(i - reach, 0)]
         }
     }
 
