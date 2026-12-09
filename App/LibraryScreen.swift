@@ -490,19 +490,3 @@ private struct KeyCap: View {
         .animation(.easeOut(duration: 0.12), value: focused)
     }
 }
-
-// A part of the library coming in from `offset` when the screen opens; with Reduce Motion it only fades in.
-private struct Entrance: ViewModifier {
-    let shown: Bool
-    let offset: CGSize
-    let delay: Double
-    let calm: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .offset(shown || calm ? .zero : offset)
-            .opacity(shown ? 1 : 0)
-            .animation(calm ? .easeOut(duration: 0.25) : .spring(response: 0.5, dampingFraction: 0.86).delay(delay),
-                       value: shown)
-    }
-}

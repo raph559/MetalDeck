@@ -473,6 +473,7 @@ struct HomeScreen: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         GeometryReader { geometry in
@@ -497,7 +498,7 @@ struct HomeScreen: View {
             }
             .ignoresSafeArea()
             .animation(.easeInOut(duration: 0.35), value: state.page)
-            .animation(.easeInOut(duration: 0.3), value: state.section)
+            .animation(.easeInOut(duration: 0.35), value: state.section)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.menuOpen)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.quickOpen)
             .animation(.easeOut(duration: 0.2), value: state.powerOpen)
@@ -548,43 +549,49 @@ struct HomeScreen: View {
         ZStack {
             Palette.background
             Backdrop(game: state.focusedGame, layout: layout)
-            if state.showsSignIn(service) {
-                SignInPanel { state.cover = .signIn }
-            } else {
-                LibraryRows(state: state, service: service, pad: pad, layout: layout)
+            // The home steps back while another screen or a game's page is in front of it; its room stays.
+            let covered = state.section != .home || state.page != nil
+            ZStack {
+                if state.showsSignIn(service) {
+                    SignInPanel { state.cover = .signIn }
+                } else {
+                    LibraryRows(state: state, service: service, pad: pad, layout: layout)
+                }
+                VStack(spacing: 0) {
+                    TopBar(service: service, layout: layout,
+                           downloads: downloadSummary(library: state.library, service: service),
+                           openDownloads: { state.show(.downloads) },
+                           openSignIn: { state.cover = .signIn },
+                           library: { state.openLibrary() },
+                           search: { state.openSearch(withPad: false) },
+                           menu: { state.actions?.openMenu() },
+                           quick: { state.actions?.openQuick() },
+                           section: state.section, padConnected: pad.connected)
+                    Spacer()
+                }
+                .background(alignment: .top) { TopBlur(layout: layout) }
             }
-            VStack(spacing: 0) {
-                TopBar(service: service, layout: layout,
-                       downloads: downloadSummary(library: state.library, service: service),
-                       openDownloads: { state.show(.downloads) },
-                       openSignIn: { state.cover = .signIn },
-                       library: { state.openLibrary() },
-                       search: { state.openSearch(withPad: false) },
-                       menu: { state.actions?.openMenu() },
-                       quick: { state.actions?.openQuick() },
-                       section: state.section, padConnected: pad.connected)
-                Spacer()
-            }
-            .background(alignment: .top) { TopBlur(layout: layout) }
+            .scaleEffect(covered && !calm ? 0.94 : 1)
             switch state.section {
             case .library:
+                // The library brings its own parts in one after the other.
                 LibraryScreen(state: state, service: service, pad: pad, insets: insets)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .transition(.asymmetric(insertion: .opacity, removal: .screen(calm: calm)))
                     .zIndex(0.8)
             case .downloads:
                 DownloadsScreen(state: state, service: service, pad: pad, insets: insets)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .transition(.screen(calm: calm))
                     .zIndex(0.8)
             case .settings:
                 SettingsScreen(state: state, settings: state.settings, service: service, pad: pad, insets: insets)
-                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                    .transition(.screen(calm: calm))
                     .zIndex(0.8)
             case .home:
                 EmptyView()
             }
             if let game = state.pageGame {
                 GamePage(game: game, state: state, service: service, insets: insets, padConnected: pad.connected)
-                    .transition(.opacity)
+                    .transition(.screen(calm: calm))
                     .zIndex(1)
             }
             if showsHints {

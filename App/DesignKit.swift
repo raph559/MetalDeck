@@ -36,6 +36,30 @@ struct HomeLayout {
     var barTrailing: CGFloat { column - 115 * unit }
 }
 
+// A part of a screen coming in from `offset` when the screen opens; with Reduce Motion it only fades in.
+struct Entrance: ViewModifier {
+    let shown: Bool
+    let offset: CGSize
+    let delay: Double
+    let calm: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .offset(shown || calm ? .zero : offset)
+            .opacity(shown ? 1 : 0)
+            .animation(calm ? .easeOut(duration: 0.25) : .spring(response: 0.5, dampingFraction: 0.86).delay(delay),
+                       value: shown)
+    }
+}
+
+extension AnyTransition {
+    // A screen coming forward over the one it leaves, or going back into it, while that one steps back to 0.94;
+    // with Reduce Motion it only fades.
+    static func screen(calm: Bool) -> AnyTransition {
+        calm ? .opacity : .opacity.combined(with: .scale(scale: 1.04))
+    }
+}
+
 // Buttons sink a little under a finger.
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {

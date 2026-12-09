@@ -7,6 +7,7 @@ struct GamePage: View {
     let insets: EdgeInsets
     let padConnected: Bool
     @State private var entered = false
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     private var store: StoreDetails? { state.store[game.id] }
 
@@ -26,6 +27,8 @@ struct GamePage: View {
                     ScrollView(.vertical, showsIndicators: false) {
                         VStack(alignment: .leading, spacing: 0) {
                             content(size: size)
+                                .modifier(Entrance(shown: entered, offset: CGSize(width: -40, height: 0), delay: 0.06,
+                                                   calm: calm))
                                 .padding(.leading, insets.leading + 32)
                                 .padding(.top, insets.top + 60)
                                 .padding(.bottom, max(insets.bottom, 14) + 10)
@@ -44,6 +47,7 @@ struct GamePage: View {
                 backButton
                     .padding(.leading, edgeRowMargin(insets.leading) + 32)
                     .padding(.top, insets.top + 14)
+                    .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: -20), delay: 0, calm: calm))
                 if let shot = state.viewer, let shots = store?.screenshots, shots.indices.contains(shot) {
                     ScreenshotViewer(shots: shots, index: shot, size: size, insets: insets,
                                      show: { state.showShot($0) }, close: { state.viewer = nil })
@@ -91,7 +95,7 @@ struct GamePage: View {
             .frame(width: size.width, height: size.height)
             .blur(radius: blurred && game.art.heroBlur == nil ? 24 : 0)
             .clipped()
-            .scaleEffect(entered ? 1 : 1.04)
+            .scaleEffect(entered || calm ? 1 : 1.04)
     }
 
     private func content(size: CGSize) -> some View {
