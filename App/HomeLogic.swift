@@ -535,6 +535,16 @@ enum StoreState: Equatable {
         case .error: return "Offline"
         }
     }
+
+    // For the log, without the account's name.
+    var logWord: String {
+        switch self {
+        case .connecting: return "connecting"
+        case .signedIn: return "signed in"
+        case .notSignedIn: return "not signed in"
+        case .error: return "unreachable"
+        }
+    }
 }
 
 // A saved login Steam refused, or one that no longer decrypts: only signing in again helps. The EResults are Steam's
@@ -940,6 +950,37 @@ enum SteamLaunchStep: Equatable {
 func steamLaunchStep(owned: Bool, playingBlocked: Bool) -> SteamLaunchStep {
     if !owned { return .notOwned }
     return playingBlocked ? .askTakeOver : .play
+}
+
+// What a game started now would go without, for the question Play asks before it starts.
+enum LaunchShortfall: Equatable {
+    case noInternet, noSteam
+}
+
+// Without Steam for games no game finds Steam, signed in or not, so only the internet counts then.
+func launchShortfall(internet: Bool, steamForGames: Bool, steamConnected: Bool) -> LaunchShortfall? {
+    if !internet { return .noInternet }
+    return steamForGames && !steamConnected ? .noSteam : nil
+}
+
+// Play's warning, answered true to play anyway. Without a live session a game gets the account's last saved licenses,
+// or no account at all, and Steam doesn't hear that it plays. MetalDeck serves games no Steam Cloud, achievements or
+// multiplayer even online, so the warning doesn't name them.
+func offlinePrompt(_ game: Game, missing: LaunchShortfall, steamForGames: Bool, signedOut: Bool, device: String,
+                   answer: @escaping (Bool) -> Void) -> Prompt {
+    let cause: String
+    switch missing {
+    case .noInternet: cause = "This \(device) isn't connected to the internet."
+    case .noSteam: cause = signedOut ? "MetalDeck isn't signed in to Steam." : "MetalDeck isn't connected to Steam."
+    }
+    let effect = steamForGames
+        ? "The game can't reach Steam online: if it needs Steam, it may not start, "
+            + "and Steam won't count the time played."
+        : "The game's online features won't work."
+    return Prompt(title: game.name, message: "\(cause) \(effect)",
+                  choices: [PromptChoice(title: "Cancel", role: .cancel) { answer(false) },
+                            PromptChoice(title: "Play anyway", role: .normal) { answer(true) }],
+                  question: "Play \(game.name) offline?", eyebrow: "Play", layout: .row, game: game, focus: 1)
 }
 
 // What a launched game does while it has drawn nothing yet, from the engine's figures: no percentage, only what is

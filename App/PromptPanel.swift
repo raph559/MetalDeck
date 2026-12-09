@@ -110,6 +110,8 @@ private struct PromptCard: View {
         let shape = RoundedRectangle(cornerRadius: p(18), style: .continuous)
         return ArtView(url: game.art.cover, game: game, side: p(432))
             .frame(width: p(288), height: p(432))
+            .background(LaunchProbe(game: game.id, depth: 3, corner: p(18),
+                                    art: LaunchArt(url: game.art.cover, side: p(432))))
             .clipShape(shape)
             .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: p.line(2)))
             .offset(x: p(316), y: p(316))

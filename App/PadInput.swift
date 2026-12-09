@@ -571,7 +571,7 @@ final class InputRouter: HomeActions {
                 return
             }
             guard service.canPlay else { return }
-            let asks = game.launches.count > 1 && service.keptLaunch(for: game) == nil
+            let asks = (game.launches.count > 1 && service.keptLaunch(for: game) == nil) || service.shortfall != nil
             Feedback.play(asks ? .select : .launch)
             service.play(game)
         case .notInstalled, .downloading:
@@ -618,7 +618,7 @@ final class InputRouter: HomeActions {
             state.viewer = index
         case .launch(let index)?:
             guard game.launches.indices.contains(index), service.canPlay else { return }
-            Feedback.play(.launch)
+            Feedback.play(service.shortfall == nil ? .launch : .select)
             service.play(game, with: game.launches[index], keeping: service.keptLaunch(for: game) != nil)
         case .keep?:
             Feedback.play(.select)

@@ -290,6 +290,11 @@ enum StoreBridge {
         }.value
     }
 
+    // A Steam session is logged on. A lost connection ends it while MetalDeck still reads as signed in.
+    static func loggedOn() -> Bool {
+        takeJSON(md_stores_status())["signedIn"] as? Bool ?? false
+    }
+
     // What a game may ask Steam about, before it starts; an error when no account or licenses are known.
     static func steamPrepare(appId: UInt32, steamRoot: String, registryVdf: String, libraryGuest: String,
                              language: String) async -> Result<SteamServicePrepared, StoreError> {
