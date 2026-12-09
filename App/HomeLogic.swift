@@ -1034,6 +1034,13 @@ func barMargins(leading: Double, trailing: Double, unit: Double) -> (leading: Do
     return (barMargin(column: column, offset: 112.5 * unit), barMargin(column: column, offset: 115 * unit))
 }
 
+// Every screen's sizes are the mockups' on the iPhone 16 Pro, 402 points high in landscape. Another screen follows its
+// height within limits, so an iPad grows them a quarter; its width changes how much fits, never how large things are.
+func screenScale(height: Double) -> Double { min(max(height / 402, 0.9), 1.25) }
+
+// Points per mockup unit, for a mockup drawn `designHeight` units high for the iPhone 16 Pro.
+func mockupUnit(height: Double, designHeight: Double) -> Double { 402 / designHeight * screenScale(height: height) }
+
 // The battery's colour in the top bar: yellow under half, orange under 30 %, red under 20 %, green while charging.
 enum BatteryLevel: Equatable { case normal, low, lower, critical, charging }
 
