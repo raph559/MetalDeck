@@ -9,6 +9,7 @@ use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo
 use crate::steam::plan::{AppPlan, TargetOs};
 use crate::steam::register::{self, InstalledDepot, LibraryRoot, SharedInstall, Takeover};
 use crate::steam::session::Session;
+use crate::steam::update;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -331,10 +332,13 @@ pub fn run(
         journal.discard();
         return json!({"ok": true, "alreadyInstalled": true});
     }
-    if takeover == Takeover::Update {
-        // Updates stay with the Steam client: it removes files a new build dropped.
-        return fail("update_in_steam");
-    }
+    let updating = takeover == Takeover::Update;
+    // Read before the update rewrites the manifest: the files these builds listed are what a new build may drop.
+    let before = if updating {
+        update::installed_manifests(&req.game_library, req.app_id)
+    } else {
+        Vec::new()
+    };
     if takeover == Takeover::TookOver {
         journal.discard();
     }
@@ -434,9 +438,12 @@ pub fn run(
     };
     let ca = req.ca_bundle_path.as_str();
 
-    if let Err(err) =
+    let started = if updating {
+        register::begin_update_acf(&req.game_library, &plan)
+    } else {
         register::write_started_acf(&req.game_library, &plan, session.steam_id, now_unix())
-    {
+    };
+    if let Err(err) = started {
         return fail(format!("app manifest: {err}"));
     }
     let (library, app_id, to_download) = (req.game_library.clone(), req.app_id, plan.download_bytes());
@@ -534,6 +541,16 @@ pub fn run(
     }
 
     progress.phase(PHASE_REGISTERING);
+    if updating {
+        let removed = update::remove_dropped(
+            session, &game_servers, &journal, ca, req.app_id, &before, &game_depots, &game_dir, cancel, &log,
+        );
+        log(&format!("update: {removed} file(s) the new build dropped removed"));
+        if cancelled() {
+            progress.stopped();
+            return fail("cancelled");
+        }
+    }
     let now = now_unix();
     let owner = session.steam_id;
     for (_, install) in &shared_jobs {

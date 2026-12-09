@@ -11,6 +11,7 @@ use crate::steam::plan::TargetOs;
 use crate::steam::register::{self, LibraryRoot};
 use crate::steam::session;
 use crate::steam::signin;
+use crate::steam::update;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -279,6 +280,23 @@ pub extern "C" fn md_stores_load_collections() -> *mut c_char {
     };
     match live.collections() {
         Ok(read) => to_c_json(collections::to_json(&read)),
+        Err(err) => to_c_json(json!({"ok": false, "error": err})),
+    }
+}
+
+/// One batched ask for the installed games' public builds. `installed_json` is `[[app id, build in its manifest], ...]`.
+#[no_mangle]
+pub extern "C" fn md_stores_check_updates(installed_json: *const c_char) -> *mut c_char {
+    let Some(live) = session::current() else {
+        return to_c_json(json!({"ok": false, "error": "not_signed_in"}));
+    };
+    let Some(installed) = c_str_opt(installed_json)
+        .and_then(|text| serde_json::from_str::<Vec<(u32, u64)>>(&text).ok())
+    else {
+        return to_c_json(json!({"ok": false, "error": "bad_request"}));
+    };
+    match update::check(&live, &installed) {
+        Ok(found) => to_c_json(found),
         Err(err) => to_c_json(json!({"ok": false, "error": err})),
     }
 }

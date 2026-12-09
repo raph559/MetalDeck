@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 pub const STATE_UPDATE_REQUIRED: u64 = 2;
 pub const STATE_FULLY_INSTALLED: u64 = 4;
+pub const STATE_UPDATE_STARTED: u64 = 1024;
 /// StateFlags bits that mean "not a finished install": update required, files missing or
 /// corrupt, update running/paused/started, uninstalling, reconfiguring, validating, adding files,
 /// preallocating, downloading, staging, committing, update stopping.
@@ -78,7 +79,8 @@ pub enum Takeover {
     Fresh,
     /// Fully installed at the build being installed: nothing to do.
     AlreadyInstalled,
-    /// Fully installed at another build: left to the Steam client, which updates it.
+    /// Installed at another build, or an update of it stopped part way: the install runs over the files there and
+    /// brings the game to the new build (`begin_update_acf`).
     Update,
     /// A half-finished client download was taken over: its `downloading/<appid>` and
     /// `temp/<appid>` staging went; its manifest stays so its user settings carry into the one
@@ -105,7 +107,7 @@ pub fn takeover(
         if state_is_finished(flags) && kv::get_u64(acf, "buildid") == build_id {
             return Ok(Takeover::AlreadyInstalled);
         }
-        // A build is on disk (e.g. 6: installed, update required): updating it is the client's.
+        // A build is on disk (installed, or with an update required or running): this run updates it.
         if flags & STATE_FULLY_INSTALLED != 0 {
             return Ok(Takeover::Update);
         }
@@ -405,6 +407,32 @@ pub fn write_started_acf(
     kv::write_file(&path, &root)
 }
 
+/// Before an update's first file lands: the installed game's manifest keeps its build, depots and settings until
+/// the update finishes, and reads as the client writes it while one runs (`StateFlags` 1030: installed, update
+/// required, update started) toward `plan`'s build. An update already running toward that build keeps how far it got.
+pub fn begin_update_acf(library: &LibraryRoot, plan: &AppPlan) -> Result<(), String> {
+    let path = library.acf_path(plan.app_id);
+    let mut root = kv::parse_file(&path)
+        .filter(|r| r.name.eq_ignore_ascii_case("AppState"))
+        .ok_or_else(|| "no app manifest to update".to_string())?;
+    let flags = kv::get_u64(&root, "StateFlags");
+    let resumed =
+        flags & STATE_UPDATE_STARTED != 0 && kv::get_u64(&root, "TargetBuildID") == plan.build_id;
+    kv::set(
+        &mut root,
+        "StateFlags",
+        (flags | STATE_UPDATE_REQUIRED | STATE_UPDATE_STARTED).to_string(),
+    );
+    kv::set(&mut root, "TargetBuildID", plan.build_id.to_string());
+    kv::set(&mut root, "BytesToDownload", plan.download_bytes().to_string());
+    kv::set(&mut root, "BytesToStage", plan.install_bytes().to_string());
+    if !resumed {
+        kv::set(&mut root, "BytesDownloaded", "0");
+        kv::set(&mut root, "BytesStaged", "0");
+    }
+    kv::write_file(&path, &root)
+}
+
 fn set_default(node: &mut KVNode, key: &str, value: &str) {
     if node.child(key).is_none() {
         kv::set(node, key, value);
@@ -584,14 +612,14 @@ pub fn ensure_default_library(steam_root: &Path, guest_path: &str) -> Result<(),
     Ok(())
 }
 
-/// Records how much of a started install is downloaded, so a paused one shows how far it got.
+/// Records how much of a started install or update is downloaded, so a paused one shows how far it got.
 /// A missing or finished manifest is left alone.
 pub fn record_downloaded(library: &LibraryRoot, app_id: u32, bytes: u64) -> Result<(), String> {
     let path = library.acf_path(app_id);
     let Some(mut acf) = kv::parse_file(&path) else {
         return Ok(());
     };
-    if kv::get_u64(&acf, "StateFlags") & STATE_FULLY_INSTALLED != 0 {
+    if state_is_finished(kv::get_u64(&acf, "StateFlags")) {
         return Ok(());
     }
     let bytes = bytes.min(kv::get_u64(&acf, "BytesToDownload"));
@@ -1121,13 +1149,13 @@ mod tests {
         .unwrap();
         fs::create_dir_all(steamapps.join("downloading/291550")).unwrap();
         assert_eq!(takeover(&fx.sd, 291550, 26465982).unwrap(), Takeover::Update);
-        assert!(steamapps.join("downloading/291550").exists()); // the client's update staging stays
+        assert!(steamapps.join("downloading/291550").exists());
         fs::write(fx.sd.acf_path(291550), BRAWLHALLA_ACF).unwrap();
         assert_eq!(
             takeover(&fx.sd, 291550, 26465982).unwrap(),
             Takeover::AlreadyInstalled
         );
-        assert_eq!(takeover(&fx.sd, 291550, 1).unwrap(), Takeover::Update); // left to the client
+        assert_eq!(takeover(&fx.sd, 291550, 1).unwrap(), Takeover::Update);
         assert!(state_is_finished(4));
         assert!(!state_is_finished(6));
         assert!(!state_is_finished(1));
@@ -1284,6 +1312,72 @@ mod tests {
         write_started_acf(&library, &plan, 1, 2).unwrap();
         assert_eq!(kv::get_u64(&kv::parse_file(&library.acf_path(42)).unwrap(), "StateFlags"), 4);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_update_keeps_the_installed_build_until_it_finishes_and_then_carries_the_new_one() {
+        let fx = Fixture::new("update");
+        register_brawlhalla(&fx);
+        let mut next = brawlhalla_plan();
+        next.build_id = 26465983;
+        next.depots = vec![crate::steam::plan::PlannedDepot {
+            depot_id: 291551,
+            manifest_id: 77,
+            size: 5000,
+            download: 1000,
+            dlc_app_id: 0,
+        }];
+        assert_eq!(takeover(&fx.sd, 291550, 26465983).unwrap(), Takeover::Update);
+        begin_update_acf(&fx.sd, &next).unwrap();
+        let acf = kv::parse_file(&fx.sd.acf_path(291550)).unwrap();
+        assert_eq!(kv::get_u64(&acf, "StateFlags"), 1030);
+        assert!(!state_is_finished(kv::get_u64(&acf, "StateFlags")));
+        assert_eq!(kv::get_u64(&acf, "buildid"), 26465982);
+        assert_eq!(kv::get_u64(&acf, "TargetBuildID"), 26465983);
+        assert_eq!(kv::get_u64(&acf, "BytesToDownload"), 1000);
+        assert_eq!(kv::get_u64(&acf, "BytesDownloaded"), 0);
+        assert_eq!(installed_manifest(&acf, 291551), Some(4224536525702420323));
+        assert_eq!(takeover(&fx.sd, 291550, 26465983).unwrap(), Takeover::Update);
+
+        record_downloaded(&fx.sd, 291550, 400).unwrap();
+        begin_update_acf(&fx.sd, &next).unwrap();
+        let resumed = kv::parse_file(&fx.sd.acf_path(291550)).unwrap();
+        assert_eq!(kv::get_u64(&resumed, "BytesDownloaded"), 400);
+
+        next.build_id = 26465984;
+        begin_update_acf(&fx.sd, &next).unwrap();
+        let newer = kv::parse_file(&fx.sd.acf_path(291550)).unwrap();
+        assert_eq!(kv::get_u64(&newer, "TargetBuildID"), 26465984);
+        assert_eq!(kv::get_u64(&newer, "BytesDownloaded"), 0);
+
+        write_game_acf(
+            &fx.sd,
+            &GameRegistration {
+                plan: &next,
+                owner_steam_id: OWNER,
+                depots: &[InstalledDepot { depot_id: 291551, manifest_id: 77, size: 5000, dlc_app_id: 0 }],
+                shared: &[(228988, 228980)],
+                install_scripts: &[],
+                bytes_downloaded: 1000,
+                bytes_staged: 5000,
+                now: 1794027999,
+            },
+        )
+        .unwrap();
+        let done = kv::parse_file(&fx.sd.acf_path(291550)).unwrap();
+        assert_eq!(kv::get_u64(&done, "StateFlags"), 4);
+        assert_eq!(kv::get_u64(&done, "buildid"), 26465984);
+        assert_eq!(installed_manifest(&done, 291551), Some(77));
+        assert_eq!(takeover(&fx.sd, 291550, 26465984).unwrap(), Takeover::AlreadyInstalled);
+        let _ = fs::remove_dir_all(&fx.base);
+    }
+
+    #[test]
+    fn an_update_needs_an_installed_manifest_to_start_from() {
+        let fx = Fixture::new("update_none");
+        assert!(begin_update_acf(&fx.sd, &brawlhalla_plan()).is_err());
+        assert!(!fx.sd.acf_path(291550).exists());
+        let _ = fs::remove_dir_all(&fx.base);
     }
 
     #[test]

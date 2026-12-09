@@ -38,6 +38,7 @@ pub mod session;
 pub mod signin;
 pub mod steam_directory;
 pub mod transport;
+pub mod update;
 pub mod vdf;
 pub mod wire_format;
 pub mod ws_connection;

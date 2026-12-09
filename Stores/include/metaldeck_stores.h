@@ -25,6 +25,9 @@ void md_stores_sign_out(const char *steam_root, const char *registry_vdf, bool c
 char *md_stores_load_library(void);
 // The account's library collections, read only: {"ok", "collections": [{"id", "name", "apps"}]}.
 char *md_stores_load_collections(void);
+// One batched ask for the installed games' public builds: installed_json is [[app id, build in its manifest], ...];
+// answers {"ok", "answered", "updates": [{"appId", "installed", "public"}]}, the games whose public build differs.
+char *md_stores_check_updates(const char *installed_json);
 
 // free_bytes: the space the install may take; a negative value skips the check.
 char *md_stores_install_app(uint32_t app_id,
