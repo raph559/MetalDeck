@@ -85,6 +85,7 @@ struct BarButton: View {
                 Text(label)
             }
             .font(.system(size: u(31), weight: .medium))
+            .tracking(u(-0.8))
             .foregroundStyle(Color(hex: 0xfefcfb))
             .padding(.horizontal, u(30))
             .frame(height: u.barHeight)
@@ -222,6 +223,7 @@ struct StatusCapsule: View {
             TimelineView(.everyMinute) { context in
                 Text(context.date, format: .dateTime.hour().minute())
             }
+            .tracking(u(library ? 0 : -0.7))
             .padding(.leading, u(m.timeGap))
             if battery >= 0 {
                 batteryIcon
@@ -382,8 +384,8 @@ private struct CapsuleMeasures {
     let timeGap, batteryGap, percentGap, percent, networkGap, padGap, padWidth: CGFloat
 
     static let home = CapsuleMeasures(height: 73.5, leading: 10.5, trailing: 25, avatar: 53.5, nameGap: 15,
-                                      text: 29.4, timeGap: 36, batteryGap: 26, percentGap: 13, percent: 29.4,
-                                      networkGap: 24, padGap: 22, padWidth: 39)
+                                      text: 29.4, timeGap: 32, batteryGap: 21.5, percentGap: 10, percent: 29.4,
+                                      networkGap: 21, padGap: 19, padWidth: 39)
     static let library = CapsuleMeasures(height: 71.4, leading: 9, trailing: 30.8, avatar: 54.8, nameGap: 14,
                                          text: 32.7, timeGap: 25.2, batteryGap: 25.2, percentGap: 11.2, percent: 27.1,
                                          networkGap: 23.8, padGap: 26.3, padWidth: 40)
@@ -399,12 +401,13 @@ private struct BarAvatar: View {
 
     var body: some View {
         ZStack {
-            Circle().fill(.white.opacity(0.1))
+            // Inside a ring, a dark gap keeps the picture off it.
+            Circle().fill(ring == nil ? .white.opacity(0.1) : Color(hex: 0x10362f))
             if let image {
                 Image(decorative: image, scale: 1)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: size * (ring == nil ? 1 : 0.86), height: size * (ring == nil ? 1 : 0.86))
+                    .frame(width: size * (ring == nil ? 1 : 0.8), height: size * (ring == nil ? 1 : 0.8))
                     .clipShape(Circle())
             } else {
                 Image(systemName: "person.fill")
@@ -414,7 +417,7 @@ private struct BarAvatar: View {
         }
         .frame(width: size, height: size)
         .overlay {
-            if let ring { Circle().strokeBorder(ring, lineWidth: size * 0.06) }
+            if let ring { Circle().strokeBorder(ring, lineWidth: size * 0.07) }
         }
         .overlay {
             if let dot {

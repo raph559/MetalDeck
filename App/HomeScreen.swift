@@ -499,7 +499,6 @@ struct HomeScreen: View {
             }
             VStack(spacing: 0) {
                 TopBar(service: service, layout: layout,
-                       scrim: state.focus.row > (state.rows.firstIndex { !$0.isEmpty } ?? 0),
                        downloads: downloadSummary(library: state.library, service: service),
                        openDownloads: { state.show(.downloads) },
                        openSignIn: { state.cover = .signIn },
@@ -630,7 +629,7 @@ private struct Backdrop: View {
     let game: Game?
     let layout: HomeLayout
     @State private var shown: Game?
-    @State private var light = Color(hex: 0xbf6739)
+    @State private var light = Color(hex: 0x9e551b)
 
     var body: some View {
         let u = layout
@@ -640,9 +639,10 @@ private struct Backdrop: View {
                                    .init(color: Color(hex: 0x11141e), location: 0.68),
                                    .init(color: Color(hex: 0x0e131d), location: 0.9)],
                            startPoint: .top, endPoint: .bottom)
-            glow(Color(hex: 0x1c3c66), 0.55, x: u.size.width - u(450), y: u(300), radius: u(520))
-            glow(Color(hex: 0x1d4866), 0.45, x: u.column - u(30), y: u(250), radius: u(380))
-            glow(light, 0.46, x: u.column + u(330), y: u(250), radius: u(490))
+            // Fitted to the mockup's colours.
+            glow(Color(hex: 0x173668), 0.8, x: u.size.width - u(488), y: u(427), radius: u(477))
+            glow(Color(hex: 0x259edc), 0.575, x: u.column + u(95), y: u(337), radius: u(355))
+            glow(light, 0.6, x: u.column + u(373), y: u(325), radius: u(393))
         }
         .frame(width: u.size.width, height: u.size.height)
         .clipped()
@@ -667,11 +667,40 @@ private struct Backdrop: View {
     }
 }
 
+// How far the rows have scrolled up.
+private struct RowsOffset: PreferenceKey {
+    static let space = "rows"
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+// A blur behind the top bar for the rows that run up under it, fading out below the bar. It is only there while they
+// do: a blur is drawn again on every frame of what moves behind it.
+private struct TopBlur: View {
+    let layout: HomeLayout
+
+    var body: some View {
+        let night = Color(hex: 0x0e131d)
+        ZStack {
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.55),
+                                             .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            LinearGradient(stops: [.init(color: night.opacity(0.8), location: 0),
+                                   .init(color: night.opacity(0.5), location: 0.55),
+                                   .init(color: night.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
+        }
+        .frame(height: layout(215) + layout.top)
+        .allowsHitTesting(false)
+    }
+}
+
 private struct LibraryRows: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
     let layout: HomeLayout
+    @State private var underBar = false
 
     var body: some View {
         let u = layout
@@ -697,11 +726,31 @@ private struct LibraryRows: View {
                     Color.clear.frame(height: max(u.size.height - u(RowHeight.above + RowHeight.open) - u.top, 0))
                 }
                 .animation(.spring(response: 0.4, dampingFraction: 0.9), value: state.focus.row)
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear.preference(key: RowsOffset.self,
+                                               value: geometry.frame(in: .named(RowsOffset.space)).minY)
+                    }
+                }
+            }
+            .coordinateSpace(name: RowsOffset.space)
+            .onPreferenceChange(RowsOffset.self) { offset in
+                let under = offset < -u(24)
+                if under != underBar { underBar = under }
             }
             .onAppear { show(state.focus.row, with: proxy, animation: nil) }
             .onChange(of: state.focus.row) { row in
                 show(row, with: proxy, animation: .spring(response: 0.4, dampingFraction: 0.9))
             }
+        }
+        .overlay(alignment: .top) {
+            ZStack(alignment: .top) {
+                Color.clear.frame(height: 0)
+                if underBar {
+                    TopBlur(layout: u).transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: underBar)
         }
     }
 
@@ -724,6 +773,7 @@ private struct RowTitle: View {
         HStack(spacing: 0) {
             Text(title)
                 .font(.system(size: u(focused ? 35 : 36), weight: .semibold))
+                .tracking(u(-0.9))
                 .foregroundStyle(Color(hex: focused ? 0xdcf0ff : 0xafb4bd))
             if focused {
                 Circle()
@@ -755,7 +805,7 @@ private struct RowTitle: View {
 private struct CoverRow: View {
     // Room the scroll view keeps above and below the covers for the light and the reflections it would clip.
     private static let roomAbove: CGFloat = 100
-    private static let roomBelow: CGFloat = 140
+    private static let roomBelow: CGFloat = 190
     let index: Int
     let games: [Game]
     @ObservedObject var state: HomeState
@@ -780,8 +830,8 @@ private struct CoverRow: View {
                     }
                     .frame(height: u(open ? RowHeight.openCovers : CoverSize.other.height), alignment: .top)
                     .padding(.leading, leading(open))
-                    // The last cover can come to the focused place too.
-                    .padding(.trailing, max(u.size.width - leading(open) - slot(open: open, focused: open), 0))
+                    // Scrolling ends with the last cover at the content's right margin.
+                    .padding(.trailing, u.column - u(open ? 16.5 : 15.8))
                     .padding(.top, u(Self.roomAbove))
                     .padding(.bottom, u(Self.roomBelow))
                 }
@@ -1021,9 +1071,10 @@ private struct RunsHereBadge: View {
                 .overlay { BrandMark(color: Color(hex: 0x101216)).frame(width: u(20), height: u(21.5)) }
             VStack(alignment: .leading, spacing: 0) {
                 Text("LINUX")
-                    .font(.system(size: max(u(16), 6), weight: .bold))
+                    .font(.system(size: u(15.8), weight: .bold))
                 Text("RUNS HERE")
-                    .font(.system(size: max(u(12.5), 5)))
+                    .font(.system(size: u(12)))
+                    .tracking(u(-0.6))
                     .opacity(0.85)
             }
         }
@@ -1057,6 +1108,7 @@ private struct HeroDetail: View {
             Group {
                 Text(game.name)
                     .font(.system(size: u(50), weight: .bold))
+                    .tracking(u(-1))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
@@ -1084,6 +1136,7 @@ private struct HeroDetail: View {
                     Text(play.title.capitalized)
                 }
                 .font(.system(size: u(23)))
+                .tracking(u(-1.4))
                 .foregroundStyle(Color(hex: 0x959ead))
                 .frame(width: u(265), height: u(30))
                 .offset(x: actions, y: u(181.5))
@@ -1103,6 +1156,7 @@ private struct HeroDetail: View {
             fact(statusSymbol(download), width: 26, installStatus(game, download: download))
         }
         .font(.system(size: u(26)).monospacedDigit())
+        .tracking(u(-1.4))
         .foregroundStyle(Color(hex: 0xa6acb3))
         .lineLimit(1)
     }
@@ -1117,6 +1171,7 @@ private struct HeroDetail: View {
             }
         }
         .font(.system(size: u(22.3)).monospacedDigit())
+        .tracking(u(-1.3))
         .foregroundStyle(Color(hex: 0xafb4bd))
         .lineLimit(1)
         .padding(.horizontal, u(16.5))
@@ -1229,6 +1284,7 @@ private struct PlayButton: View {
                 .frame(width: u(27), height: u(31))
                 Text(play.title)
                     .font(.system(size: u(36.5), weight: .bold))
+                    .tracking(u(-1.7))
                     .lineLimit(1)
                     .minimumScaleFactor(0.5)
             }
@@ -1260,8 +1316,6 @@ func homeInsets(_ safe: EdgeInsets, housing: HousingSide?) -> EdgeInsets {
 private struct TopBar: View {
     @ObservedObject var service: SteamService
     let layout: HomeLayout
-    // Darkens behind the bar once rows have scrolled up under it.
-    let scrim: Bool
     let downloads: DownloadSummary?
     let openDownloads: () -> Void
     let openSignIn: () -> Void
@@ -1294,14 +1348,6 @@ private struct TopBar: View {
         .padding(.leading, u.barLeading)
         .padding(.trailing, u.barTrailing)
         .padding(.top, u.barTop)
-        .background(alignment: .top) {
-            LinearGradient(colors: [Color(hex: 0x0d111b, opacity: 0.92), Color(hex: 0x0d111b, opacity: 0)],
-                           startPoint: .top, endPoint: .bottom)
-                .frame(height: u(210) + u.top)
-                .opacity(scrim ? 1 : 0)
-                .animation(.easeInOut(duration: 0.3), value: scrim)
-                .allowsHitTesting(false)
-        }
     }
 
     private var menuButton: some View {
@@ -1329,6 +1375,7 @@ private struct TopBar: View {
                 .frame(width: u(46), height: u(50))
             Text("MetalDeck")
                 .font(.system(size: u(35.5), weight: .semibold))
+                .tracking(u(-0.9))
                 .foregroundStyle(Color(hex: 0xfcfeff))
                 .overlay {
                     BarLine(width: u(170), colors: [Color(hex: 0x2fb4ff, opacity: 0), Color(hex: 0x6ff3fc),

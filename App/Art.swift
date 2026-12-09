@@ -6,7 +6,7 @@ import UIKit
 actor ArtLoader {
     static let shared = ArtLoader()
     // How much of a cover's height its reflection takes.
-    static let reflectionShare: CGFloat = 0.31
+    static let reflectionShare: CGFloat = 0.36
     private nonisolated(unsafe) let cache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
         cache.totalCostLimit = 120 << 20
@@ -22,26 +22,42 @@ actor ArtLoader {
         cache.object(forKey: "\(url.path)#reflection" as NSString)
     }
 
-    // The foot of a cover mirrored and fading out, as on a glossy floor: drawn small, so scaling it up blurs it, and
-    // with the fade in its pixels, so nothing is masked while the row moves.
+    // A cover seen in a pane of glass under it: its foot mirrored and soft, under a milky veil, with the pane's rim
+    // around it, fading out. It is all in the pixels, so nothing is blurred or masked while the row moves.
     func reflection(_ url: URL) -> CGImage? {
         if let cached = cachedReflection(url) { return cached }
+        // The picture is decoded well under the size it is drawn, which softens it; the rim stays sharp.
         guard let cover = image(url, maxPixel: 108), let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        let width = cover.width, height = Int((CGFloat(cover.height) * Self.reflectionShare).rounded())
+        let width = 192
+        let full = CGRect(x: 0, y: 0, width: CGFloat(width),
+                          height: CGFloat(width) * CGFloat(cover.height) / CGFloat(max(cover.width, 1)))
+        let height = Int((full.height * Self.reflectionShare).rounded())
         guard height > 0, let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                                                   bytesPerRow: 0, space: space,
                                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let fade = CGGradient(colorsSpace: space, colors: [0.23, 0.13, 0.04, 0].map {
+              let fade = CGGradient(colorsSpace: space, colors: [1, 0.78, 0.33, 0].map {
                   CGColor(red: 0, green: 0, blue: 0, alpha: $0)
-              } as CFArray, locations: [0, 0.5, 0.8, 1]) else { return nil }
+              } as CFArray, locations: [0, 0.3, 0.65, 1]) else { return nil }
+        context.interpolationQuality = .high
         context.saveGState()
         context.translateBy(x: 0, y: CGFloat(height))
         context.scaleBy(x: 1, y: -1)
-        let full = CGRect(x: 0, y: 0, width: width, height: cover.height)
-        let radius = CGFloat(width) * 0.08
-        context.addPath(CGPath(roundedRect: full, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        let radius = full.width * 0.075
+        let pane = CGPath(roundedRect: full.insetBy(dx: 1, dy: 1), cornerWidth: radius, cornerHeight: radius,
+                          transform: nil)
+        context.saveGState()
+        context.addPath(pane)
         context.clip()
+        context.setAlpha(0.2)
         context.draw(cover, in: full)
+        context.setAlpha(1)
+        context.setFillColor(CGColor(red: 0.76, green: 0.82, blue: 0.96, alpha: 0.055))
+        context.fill(full)
+        context.restoreGState()
+        context.addPath(pane)
+        context.setStrokeColor(CGColor(red: 0.85, green: 0.9, blue: 1, alpha: 0.12))
+        context.setLineWidth(2)
+        context.strokePath()
         context.restoreGState()
         context.setBlendMode(.destinationIn)
         context.drawLinearGradient(fade, start: CGPoint(x: 0, y: height), end: .zero, options: [])
@@ -227,24 +243,42 @@ enum HomeArt {
             // A given corner is the cover's: the ring turns around it, as far off as its sides are.
             let radius = corner.map { $0 + (11 - 2.25) * unit } ?? 30 * unit
             let path = UIBezierPath(roundedRect: ring, cornerRadius: radius).cgPath
-            for (blur, alpha) in [(70.0, 0.75), (24.0, 0.95)] {
-                context.saveGState()
-                context.setShadow(offset: .zero, blur: blur * unit, color: color(colors.last ?? 0x1f9ee8, alpha).cgColor)
-                context.addPath(path)
-                context.setLineWidth(4.5 * unit)
-                context.setStrokeColor(color(colors.first ?? 0x6fd7f8).cgColor)
-                context.strokePath()
-                context.restoreGState()
-            }
             if colors.count > 1 {
+                for (blur, alpha) in [(70.0, 0.75), (24.0, 0.95)] {
+                    context.saveGState()
+                    context.setShadow(offset: .zero, blur: blur * unit, color: color(colors[1], alpha).cgColor)
+                    context.addPath(path)
+                    context.setLineWidth(4.5 * unit)
+                    context.setStrokeColor(color(colors[0]).cgColor)
+                    context.strokePath()
+                    context.restoreGState()
+                }
                 stroke(context, path, width: 4.5 * unit, from: CGPoint(x: ring.minX, y: ring.midY),
                        to: CGPoint(x: ring.maxX, y: ring.midY),
                        colors: colors.enumerated().map { (CGFloat($0) / CGFloat(colors.count - 1), color($1)) })
             } else {
+                light(context, around: ring.insetBy(dx: -2.25 * unit, dy: -2.25 * unit), radius: radius + 2.25 * unit,
+                      unit: unit)
                 stroke(context, path, width: 4.5 * unit, from: CGPoint(x: ring.midX, y: ring.minY),
                        to: CGPoint(x: ring.midX, y: ring.maxY),
-                       colors: [(0, color(0x8fe2f6)), (0.4, color(0x6fd9fa)), (1, color(0x4a8fd8))])
+                       colors: [(0, color(0x80d6fa)), (0.4, color(0x65cdfc)), (1, color(0x4a8fd8))])
             }
+        }
+    }
+
+    // The light around the home's ring, falling off as the mockup's does: nested shapes from the outside in, each
+    // adding what the ones around it lack. A shadow's blur would not scale with the screen.
+    private static func light(_ context: CGContext, around edge: CGRect, radius: CGFloat, unit: CGFloat) {
+        let reach = selectionReach - 11
+        var covered: CGFloat = 0
+        for distance in stride(from: reach, through: 0, by: -1.5) {
+            let strength = 0.24 * exp(-distance / 27) * (1 - (distance / reach) * (distance / reach))
+            let added = max(strength - covered, 0) / (1 - covered)
+            covered = max(strength, covered)
+            let shape = edge.insetBy(dx: -distance * unit, dy: -distance * unit)
+            context.addPath(UIBezierPath(roundedRect: shape, cornerRadius: radius + distance * unit).cgPath)
+            context.setFillColor(color(0x4abcff, added).cgColor)
+            context.fillPath()
         }
     }
 
@@ -257,7 +291,7 @@ enum HomeArt {
             let outer = CGRect(origin: .zero, size: canvas).insetBy(dx: playReach * unit, dy: playReach * unit)
             let outerPath = UIBezierPath(roundedRect: outer, cornerRadius: 28 * unit).cgPath
             context.saveGState()
-            context.setShadow(offset: .zero, blur: 44 * unit, color: color(0x1c7fe6, 0.85).cgColor)
+            context.setShadow(offset: .zero, blur: 44 * unit, color: color(0x1c7fe6, 0.7).cgColor)
             context.addPath(outerPath)
             context.setFillColor(color(0x17486a).cgColor)
             context.fillPath()
@@ -281,10 +315,10 @@ enum HomeArt {
             let rim = UIBezierPath(roundedRect: body.insetBy(dx: unit, dy: unit), cornerRadius: 20 * unit).cgPath
             stroke(context, rim, width: 2 * unit, from: body.origin, to: CGPoint(x: body.minX, y: body.maxY),
                    colors: [(0, color(0x9aeefa, 0.9)), (0.5, color(0x62c6f4, 0.65)), (1, color(0x7fd8f6, 0.85))])
-            glint(context, at: CGPoint(x: body.midX, y: body.minY + 1.5 * unit), width: 96 * unit, height: 7 * unit,
-                  color: color(0xd8ffff))
-            glint(context, at: CGPoint(x: body.midX, y: body.maxY - 1.5 * unit), width: 84 * unit, height: 6 * unit,
-                  color: color(0xb4f2ff, 0.9))
+            glint(context, at: CGPoint(x: body.midX, y: body.minY + 1.5 * unit), width: 74 * unit, height: 5.5 * unit,
+                  color: color(0xb4ffff, 0.85))
+            glint(context, at: CGPoint(x: body.midX, y: body.maxY - 1.5 * unit), width: 62 * unit, height: 4.5 * unit,
+                  color: color(0x9ce6ff, 0.65))
         }
     }
 
@@ -363,11 +397,14 @@ extension CGImage {
             }
             if isWarm { weight += saturation * brightness }
         }
-        let picked = weight > CGFloat(side * side) * 0.04 ? warm.map { $0 / weight } : mean
+        let isWarm = weight > CGFloat(side * side) * 0.04
+        let picked = isWarm ? warm.map { $0 / weight } : mean
         var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0, alpha: CGFloat = 0
         UIColor(red: picked[0], green: picked[1], blue: picked[2], alpha: 1)
             .getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        return Color(hue: hue, saturation: min(saturation * 1.3, 0.8), brightness: max(brightness, 0.75))
+        // A warm light leans to amber, as the mockup's does, rather than to red.
+        return Color(hue: isWarm ? (hue + 0.02).truncatingRemainder(dividingBy: 1) : hue,
+                     saturation: min(saturation * 1.5, 0.83), brightness: 0.62)
     }
 }
 
