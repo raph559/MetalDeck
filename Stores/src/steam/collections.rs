@@ -16,11 +16,18 @@ pub struct Collection {
     pub apps: Vec<u32>,
 }
 
+/// The collections to browse, and how many entries were left out for each reason, for the log.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Collections {
     pub list: Vec<Collection>,
-    /// How many are left out because Steam fills them from a filter rather than a list.
+    /// Collections Steam fills from a filter rather than a list.
     pub dynamic: usize,
+    pub deleted: usize,
+    pub hidden: usize,
+    pub unreadable: usize,
+    pub unnamed: usize,
+    /// Keys of the namespace that are not collections.
+    pub other: usize,
 }
 
 fn app_ids(value: &Value, key: &str) -> BTreeSet<u32> {
@@ -37,19 +44,24 @@ pub fn parse(entries: &[CCloudConfigStoreEntry]) -> Collections {
     let mut read = Collections::default();
     for entry in entries {
         let Some(suffix) = entry.key.strip_prefix(PREFIX) else {
+            read.other += 1;
             continue;
         };
         if entry.is_deleted {
+            read.deleted += 1;
             continue;
         }
         let Ok(value) = serde_json::from_str::<Value>(&entry.value) else {
+            read.unreadable += 1;
             continue;
         };
         let id = value["id"].as_str().unwrap_or(suffix);
         if id == "hidden" {
+            read.hidden += 1;
             continue;
         }
         let Some(name) = value["name"].as_str().filter(|name| !name.is_empty()) else {
+            read.unnamed += 1;
             continue;
         };
         if value.get("filterSpec").is_some_and(|spec| !spec.is_null()) {
@@ -66,6 +78,19 @@ pub fn parse(entries: &[CCloudConfigStoreEntry]) -> Collections {
     read.list
         .sort_by_cached_key(|collection| (collection.name.to_lowercase(), collection.id.clone()));
     read
+}
+
+pub fn summary(read: &Collections, entries: usize) -> String {
+    format!(
+        "{entries} entries, {} listed, left out: {} other keys, {} deleted, {} hidden, {} filtered, {} unnamed, {} unreadable",
+        read.list.len(),
+        read.other,
+        read.deleted,
+        read.hidden,
+        read.dynamic,
+        read.unnamed,
+        read.unreadable
+    )
 }
 
 pub fn to_json(read: &Collections) -> Value {
@@ -145,6 +170,27 @@ mod tests {
         assert_eq!(read.list.len(), 1);
         assert_eq!(read.list[0].id, "favorite");
         assert_eq!(read.dynamic, 1);
+        assert_eq!(
+            (read.deleted, read.hidden, read.unreadable, read.unnamed, read.other),
+            (1, 1, 1, 1, 1)
+        );
+    }
+
+    #[test]
+    fn the_log_line_says_what_was_left_out_and_why() {
+        let read = Collections {
+            list: Vec::new(),
+            dynamic: 2,
+            deleted: 30,
+            hidden: 1,
+            unreadable: 0,
+            unnamed: 3,
+            other: 60,
+        };
+        assert_eq!(
+            summary(&read, 96),
+            "96 entries, 0 listed, left out: 60 other keys, 30 deleted, 1 hidden, 2 filtered, 3 unnamed, 0 unreadable"
+        );
     }
 
     #[test]

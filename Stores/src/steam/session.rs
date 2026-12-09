@@ -523,10 +523,8 @@ impl Session {
             CCloudConfigStoreDownloadResponse::deserialize(&body).ok_or("unreadable answer")?;
         let read = collections::parse(&response.entries);
         crate::steam::log(&format!(
-            "collections: {} entries, {} listed, {} filtered ones left out",
-            response.entries.len(),
-            read.list.len(),
-            read.dynamic
+            "collections: {}",
+            collections::summary(&read, response.entries.len())
         ));
         Ok(read)
     }
