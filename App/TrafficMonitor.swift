@@ -1,14 +1,13 @@
 import Combine
 import Foundation
 
-// What the downloads move, read from Stores twice a second while something downloads or Downloads is on screen: all of
-// them together for Downloads' graph, and each running one for its card.
+// What the downloads move, read from Stores twice a second while something downloads: all of them together for
+// Downloads' graph, and each running one for its card. Nothing is read, and no timer runs, while nothing downloads.
 @MainActor
 final class TrafficMonitor: ObservableObject {
     @Published private(set) var history = TrafficHistory()
     @Published private(set) var games: [UInt32: TrafficHistory] = [:]
     private var running: [UInt32] = []
-    private var watchers = 0
     private var reading: Task<Void, Never>?
     private var following: AnyCancellable?
 
@@ -20,15 +19,8 @@ final class TrafficMonitor: ObservableObject {
         }
     }
 
-    // Downloads came on screen, or left it.
-    func watch(_ on: Bool) {
-        watchers = max(watchers + (on ? 1 : -1), 0)
-        update()
-    }
-
     private func update() {
-        let wanted = !running.isEmpty || watchers > 0
-        if wanted, reading == nil {
+        if !running.isEmpty, reading == nil {
             reading = Task { [weak self] in
                 while !Task.isCancelled {
                     guard let self else { return }
@@ -36,10 +28,12 @@ final class TrafficMonitor: ObservableObject {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                 }
             }
-        } else if !wanted, let task = reading {
+        } else if running.isEmpty, let task = reading {
             task.cancel()
             reading = nil
+            // What moved up to the stop, then the graph stands still.
             read()
+            history.stop()
         }
     }
 

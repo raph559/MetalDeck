@@ -13,9 +13,11 @@ struct TrafficTotals: Equatable {
     var disk: UInt64
 }
 
-// What the downloads moved over the last `span` seconds, from the counters Stores keeps since MetalDeck opened, read
-// about twice a second. Each point is the rate over the two seconds before it, so a chunk written in one go reads as
-// what it is over time, not as a spike.
+// What the downloads moved over the last `span` seconds of downloading, from the counters Stores keeps since MetalDeck
+// opened, read about twice a second while something downloads. Each point is the rate over the two seconds before it,
+// so a chunk written in one go reads as what it is over time, not as a spike. While nothing downloads, nothing is read:
+// the points stay as they were and the speeds read 0, and the next download carries on half a second after where the
+// last one stopped, so a pause leaves no flat stretch.
 struct TrafficHistory: Equatable {
     struct Point: Equatable {
         let time: TimeInterval
@@ -35,14 +37,32 @@ struct TrafficHistory: Equatable {
     // The highest rates since MetalDeck opened, and what moved since.
     private(set) var peak = TrafficRates.zero
     private(set) var totals = TrafficTotals(network: 0, disk: 0)
+    // Nothing downloads, as before the first download.
+    private(set) var stopped = true
+    // The uptime spent stopped, taken out of the graph's own time.
+    private var shift: TimeInterval = 0
 
     init(span: TimeInterval = 120) {
         self.span = span
     }
 
-    var current: TrafficRates { points.last?.rates ?? .zero }
+    var current: TrafficRates { stopped ? .zero : points.last?.rates ?? .zero }
 
-    mutating func record(network: UInt64, disk: UInt64, at time: TimeInterval) {
+    // The graph's own time at an uptime, which stands still while nothing downloads.
+    func time(at uptime: TimeInterval) -> TimeInterval {
+        stopped ? readings.last?.time ?? uptime - shift : uptime - shift
+    }
+
+    mutating func stop() {
+        stopped = true
+    }
+
+    mutating func record(network: UInt64, disk: UInt64, at uptime: TimeInterval) {
+        if stopped {
+            if let last = readings.last { shift = uptime - (last.time + 0.5) }
+            stopped = false
+        }
+        let time = uptime - shift
         if let last = readings.last {
             guard time > last.time else { return }
             // A gap in the readings with nothing moved is drawn flat, not as a slope across it.

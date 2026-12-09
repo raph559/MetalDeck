@@ -6,15 +6,18 @@ enum TrafficColor {
     static let disk = Palette.ready
 }
 
-// Downloads' graph: what all the downloads move over the last two minutes, the network and the disk, each with its
-// speed now, its peak and its total since MetalDeck opened, and the speed limit as a dashed line while it is on. The
-// curves scroll as time passes, and the scale eases to the highest value shown.
+// Downloads' graph: what all the downloads moved over their last two minutes, the network and the disk, each with its
+// speed now, its peak and its total since MetalDeck opened, in the unit speeds show in, and the speed limit as a dashed
+// line while it is on. The curves scroll while something downloads and stand still otherwise, the speeds reading 0;
+// the scale eases to the highest value shown.
 struct TrafficCard<Control: View>: View {
     @ObservedObject var traffic: TrafficMonitor
     let layout: SettingsLayout
-    let downloading: Bool
-    // The speed limit while it is on, in tenths of MB/s.
-    let limitTenths: Int?
+    let unit: SpeedUnit
+    // The speed limit while it is on, in bytes a second.
+    let limit: UInt64?
+    // What the graph says while nothing downloads, beside its scale rather than over its curves.
+    let status: String?
     @ViewBuilder let control: Control
     @State private var scale = EasedScale(100_000)
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -22,7 +25,7 @@ struct TrafficCard<Control: View>: View {
     var body: some View {
         let s = layout
         let history = traffic.history
-        let target = history.scale(limit: limitTenths.map { Double(limitBytes(tenths: $0)) })
+        let target = history.scale(limit: limit.map(Double.init))
         VStack(alignment: .leading, spacing: s(22)) {
             HStack(alignment: .top, spacing: s(44)) {
                 legend("Network", color: TrafficColor.network, now: history.current.network,
@@ -32,8 +35,26 @@ struct TrafficCard<Control: View>: View {
                 Spacer(minLength: s(20))
                 control
             }
-            plot(history, s)
-                .frame(height: s(170))
+            VStack(alignment: .leading, spacing: s(8)) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(formatSpeed(scale.target, unit: unit))
+                        .font(.system(size: s(20)).monospacedDigit())
+                        .foregroundStyle(Color(hex: 0x6f7889))
+                        .contentTransition(.opacity)
+                    Spacer(minLength: s(20))
+                    if let status {
+                        Text(status)
+                            .font(.system(size: s(24), weight: .semibold))
+                            .tracking(s.closing(24))
+                            .foregroundStyle(Color(hex: 0xacb5c2))
+                            .transition(.opacity)
+                    }
+                }
+                .animation(.easeInOut(duration: 0.3), value: status)
+                .animation(.easeInOut(duration: 0.3), value: scale.target)
+                plot(history, s)
+                    .frame(height: s(146))
+            }
         }
         .padding(.horizontal, s(34))
         .padding(.vertical, s(28))
@@ -54,11 +75,11 @@ struct TrafficCard<Control: View>: View {
                     .tracking(s(1.2))
                     .foregroundStyle(Color(hex: 0x8f97a7))
             }
-            Text(formatRate(bytesPerSecond: now))
+            Text(formatSpeed(now, unit: unit))
                 .font(.system(size: s(38), weight: .bold).monospacedDigit())
                 .foregroundStyle(.white)
                 .contentTransition(.opacity)
-            Text("Peak \(formatRate(bytesPerSecond: peak)) · \(formatSize(bytes: Int64(clamping: total)))")
+            Text("Peak \(formatSpeed(peak, unit: unit)) · \(formatSize(bytes: Int64(clamping: total)))")
                 .font(.system(size: s(22)).monospacedDigit())
                 .foregroundStyle(Color(hex: 0x8f97a7))
                 .contentTransition(.opacity)
@@ -68,43 +89,25 @@ struct TrafficCard<Control: View>: View {
         .accessibilityElement(children: .combine)
     }
 
-    // Under Reduce Motion the curves move a reading at a time instead of scrolling; with nothing moving, they rest.
+    // The curves scroll a frame at a time while something downloads, or a reading at a time under Reduce Motion, and
+    // stand still with no timer while nothing does.
     private func plot(_ history: TrafficHistory, _ s: SettingsLayout) -> some View {
-        let resting = !downloading && history.points.allSatisfy { $0.rates == .zero }
-        return TimelineView(.animation(minimumInterval: calm ? 0.5 : 1.0 / 30, paused: resting)) { _ in
+        TimelineView(.animation(minimumInterval: calm ? 0.5 : 1.0 / 30, paused: history.stopped)) { _ in
             Canvas { canvas, size in
                 let uptime = ProcessInfo.processInfo.systemUptime
-                let now = calm ? history.points.last?.time ?? uptime : uptime
-                draw(history, in: canvas, size: size, now: now, top: scale.value(at: uptime, calm: calm), s)
+                let still = calm || history.stopped
+                // The newest reading comes in at the right edge as the one after it is read.
+                let end = still ? history.points.last?.time ?? 0 : history.time(at: uptime) - 0.5
+                draw(history, in: canvas, size: size, end: end, top: scale.value(at: uptime, calm: calm), s)
             }
         }
         .clipped()
-        .overlay(alignment: .topLeading) {
-            Text(formatRate(bytesPerSecond: scale.target))
-                .font(.system(size: s(20)).monospacedDigit())
-                .foregroundStyle(Color(hex: 0x6f7889))
-                .contentTransition(.opacity)
-                .animation(.easeInOut(duration: 0.3), value: scale.target)
-                .allowsHitTesting(false)
-        }
-        .overlay {
-            if !downloading {
-                Text("Nothing downloading")
-                    .font(.system(size: s(28), weight: .semibold))
-                    .tracking(s.closing(28))
-                    .foregroundStyle(Color(hex: 0xacb5c2))
-                    .transition(.opacity)
-            }
-        }
-        .animation(.easeInOut(duration: 0.3), value: downloading)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(downloading ? "Download speeds over the last two minutes" : "Nothing downloading")
+        .accessibilityLabel(status ?? "Download speeds over the last two minutes")
     }
 
-    private func draw(_ history: TrafficHistory, in canvas: GraphicsContext, size: CGSize, now: TimeInterval,
+    private func draw(_ history: TrafficHistory, in canvas: GraphicsContext, size: CGSize, end: TimeInterval,
                       top: Double, _ s: SettingsLayout) {
-        // The newest reading comes in at the right edge as the one after it is read.
-        let end = now - 0.5
         let x = { (time: TimeInterval) in size.width * CGFloat(1 - (end - time) / history.span) }
         let y = { (rate: Double) in size.height * CGFloat(1 - min(rate / max(top, 1), 1.04)) }
         var floor = Path()
@@ -129,14 +132,14 @@ struct TrafficCard<Control: View>: View {
                               style: StrokeStyle(lineWidth: s(4), lineCap: .round, lineJoin: .round))
             }
         }
-        if let limitTenths {
-            let level = y(Double(limitBytes(tenths: limitTenths)))
+        if let limit {
+            let level = y(Double(limit))
             var dashes = Path()
             dashes.move(to: CGPoint(x: 0, y: level))
             dashes.addLine(to: CGPoint(x: size.width, y: level))
             canvas.stroke(dashes, with: .color(.white.opacity(0.55)),
                           style: StrokeStyle(lineWidth: s(2.5), dash: [s(12), s(10)]))
-            let label = canvas.resolve(Text("Limit \(limitTitle(tenths: limitTenths))")
+            let label = canvas.resolve(Text("Limit \(limitTitle(limit, unit: unit))")
                 .font(.system(size: s(20), weight: .semibold).monospacedDigit())
                 .foregroundColor(.white.opacity(0.75)))
             canvas.draw(label, at: CGPoint(x: size.width - s(6), y: level - s(6)), anchor: .bottomTrailing)
@@ -175,6 +178,7 @@ struct HeroSpeeds: View {
     @ObservedObject var traffic: TrafficMonitor
     let appid: UInt32
     let left: String?
+    let unit: SpeedUnit
     let layout: SettingsLayout
 
     var body: some View {
@@ -191,8 +195,8 @@ struct HeroSpeeds: View {
         }
         .animation(.easeInOut(duration: 0.2), value: rates)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Network \(formatRate(bytesPerSecond: rates.network)), disk "
-                            + "\(formatRate(bytesPerSecond: rates.disk))" + (left.map { ", \($0)" } ?? ""))
+        .accessibilityLabel("Network \(formatSpeed(rates.network, unit: unit)), disk "
+                            + "\(formatSpeed(rates.disk, unit: unit))" + (left.map { ", \($0)" } ?? ""))
     }
 
     private func speed(_ rate: Double, color: Color, _ s: SettingsLayout) -> some View {
@@ -200,7 +204,7 @@ struct HeroSpeeds: View {
             Circle()
                 .fill(color)
                 .frame(width: s(13), height: s(13))
-            Text(formatRate(bytesPerSecond: rate))
+            Text(formatSpeed(rate, unit: unit))
                 .foregroundStyle(.white)
                 .contentTransition(.opacity)
         }

@@ -29,10 +29,12 @@ final class SteamService: ObservableObject {
     @Published private(set) var uninstalling: Set<UInt32> = []
     // Downloads the player cancelled, from the question until their files are gone.
     @Published private(set) var cancelling: Set<UInt32> = []
-    // The download speed limit every download shares: on or off, and the last value typed in tenths of MB/s, which
-    // stays when it is turned off.
+    // The download speed limit every download shares: on or off, and the last value set in bytes a second, which stays
+    // when it is turned off. Speeds show in MB/s or Mbps, the limit's value too, without the unit changing it.
     @Published private(set) var limitOn = SteamService.readLimit().on
-    @Published private(set) var limitTenths = SteamService.readLimit().tenths
+    @Published private(set) var limitValue = SteamService.readLimit().bytes
+    @Published private(set) var speedUnit =
+        SpeedUnit(rawValue: UserDefaults.standard.integer(forKey: SteamService.speedUnitKey)) ?? .megabytes
     // What the downloads move, apart from the service so that only what draws it follows it twice a second.
     let traffic = TrafficMonitor()
     @Published var notice: Notice?
@@ -65,7 +67,10 @@ final class SteamService: ObservableObject {
     static let steamForGamesKey = "steamForGames"
     static let autoUpdateKey = "autoUpdate"
     private static let limitOnKey = "downloadLimitOn"
+    private static let limitBytesKey = "downloadLimitBytes"
+    // Where build 204 kept the value, in tenths of MB/s.
     private static let limitTenthsKey = "downloadLimitTenths"
+    private static let speedUnitKey = "speedUnit"
     // Where builds 201 and 202 kept the limit, in bytes a second.
     private static let legacyLimitKey = "downloadLimit"
     // How often Steam is asked again about the installed games' builds while MetalDeck is open.
@@ -840,14 +845,20 @@ final class SteamService: ObservableObject {
         stopEngine()
     }
 
-    var downloadLimit: UInt64 { limitOn ? limitBytes(tenths: limitTenths) : 0 }
+    var downloadLimit: UInt64 { limitOn ? limitValue : 0 }
 
     // Turns the limit on at a value typed by touch or with the controller. It reaches the downloads already running.
-    func setDownloadLimit(tenths: Int) {
-        guard limitTenthsRange.contains(tenths) else { return }
+    func setDownloadLimit(bytes: UInt64) {
+        guard bytes > 0 else { return }
         limitOn = true
-        limitTenths = tenths
+        limitValue = bytes
         saveLimit()
+    }
+
+    func setSpeedUnit(_ unit: SpeedUnit) {
+        guard unit != speedUnit else { return }
+        speedUnit = unit
+        UserDefaults.standard.set(unit.rawValue, forKey: Self.speedUnitKey)
     }
 
     // Off keeps the value for next time.
@@ -859,14 +870,15 @@ final class SteamService: ObservableObject {
 
     private func saveLimit() {
         UserDefaults.standard.set(limitOn, forKey: Self.limitOnKey)
-        UserDefaults.standard.set(limitTenths, forKey: Self.limitTenthsKey)
+        UserDefaults.standard.set(Int(clamping: limitValue), forKey: Self.limitBytesKey)
         StoreBridge.setDownloadLimit(bytesPerSecond: downloadLimit)
-        log?("MetalDeck: download speed limit \(limitOn ? limitTitle(tenths: limitTenths) : "off")")
+        log?("MetalDeck: download speed limit \(limitOn ? formatSpeed(Double(limitValue), unit: speedUnit) : "off")")
     }
 
-    private static func readLimit() -> (on: Bool, tenths: Int) {
+    private static func readLimit() -> (on: Bool, bytes: UInt64) {
         let defaults = UserDefaults.standard
         return keptLimit(on: defaults.object(forKey: limitOnKey) as? Bool,
+                         bytes: defaults.object(forKey: limitBytesKey) as? Int,
                          tenths: defaults.object(forKey: limitTenthsKey) as? Int,
                          legacyBytes: defaults.integer(forKey: legacyLimitKey))
     }

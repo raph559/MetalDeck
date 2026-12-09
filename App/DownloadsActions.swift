@@ -151,7 +151,7 @@ extension InputRouter {
         case .a, .menu:
             guard rolled.canSet else { return }
             Feedback.play(.confirm)
-            service.setDownloadLimit(tenths: rolled.tenths)
+            service.setDownloadLimit(bytes: limitBytes(steps: rolled.steps, unit: rolled.unit))
             wheels = nil
         case .b:
             Feedback.play(.back)
@@ -161,8 +161,8 @@ extension InputRouter {
         }
     }
 
-    // A on the switch turns the limit off, or goes straight to its value to turn it on; A on the value rolls it, from
-    // the last value set. Whether the limit was turned off, which takes the value away.
+    // A on the switch turns the limit off, or goes straight to its value to turn it on; A on the value rolls it, in the
+    // unit speeds show in, from the last value set. Whether the limit was turned off, which takes the value away.
     func pressLimit(_ stop: LimitStop, wheels: inout LimitWheels?) -> Bool {
         if stop == .toggle && service.limitOn {
             Feedback.play(.toggle(on: false))
@@ -170,7 +170,7 @@ extension InputRouter {
             return true
         }
         Feedback.play(.select)
-        wheels = LimitWheels(tenths: service.limitTenths)
+        wheels = LimitWheels(steps: limitSteps(service.limitValue, unit: service.speedUnit), unit: service.speedUnit)
         return false
     }
 }

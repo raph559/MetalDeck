@@ -3,9 +3,10 @@ import SwiftUI
 // What A and B do while the controller rolls the limit's value.
 let limitWheelHints = [PadHint(buttons: [.a], label: "Set"), PadHint(buttons: [.b], label: "Cancel")]
 
-// The download speed limit's two controls, in Settings and in Downloads: the switch, and beside it the value in MB/s,
-// which a finger types on iOS's keyboard and the controller rolls digit by digit. Turning the switch on goes straight
-// to the value, and the limit only changes once a value is set: leaving the value unset leaves the switch off.
+// The download speed limit's two controls, in Settings and in Downloads: the switch, and beside it the value in the
+// unit speeds show in, which a finger types on iOS's keyboard and the controller rolls digit by digit. Turning the
+// switch on goes straight to the value, and the limit only changes once a value is set: leaving the value unset leaves
+// the switch off.
 struct LimitControl: View {
     @ObservedObject var service: SteamService
     let layout: SettingsLayout
@@ -16,6 +17,8 @@ struct LimitControl: View {
     var typingChanged: (Bool) -> Void = { _ in }
     @State private var typing = false
     @State private var text = ""
+    // The unit the value is being typed in.
+    @State private var typingUnit = SpeedUnit.megabytes
     // The field held the keyboard once: only then does losing it set the value.
     @State private var held = false
     @FocusState private var fieldFocused: Bool
@@ -69,19 +72,21 @@ struct LimitControl: View {
                 .transition(.opacity)
         } else if typing {
             HStack(spacing: s(12)) {
-                TextField("", text: $text, prompt: Text("0.0").foregroundColor(Color(hex: 0x6f7889)))
-                    .keyboardType(.decimalPad)
+                TextField("", text: $text,
+                          prompt: Text(typingUnit.tenths ? "0.0" : "0").foregroundColor(Color(hex: 0x6f7889)))
+                    .keyboardType(typingUnit.tenths ? .decimalPad : .numberPad)
                     .focused($fieldFocused)
                     .multilineTextAlignment(.trailing)
                     .monospacedDigit()
                     .frame(width: s(120))
                     .onChange(of: text) { typed in
-                        let kept = limitFieldText(typed)
+                        let kept = limitFieldText(typed, unit: typingUnit)
                         if kept != typed { text = kept }
                     }
-                Text("MB/s")
+                Text(typingUnit.title)
                     .foregroundStyle(Color(hex: 0xacb5c2))
-                ValueButton(symbol: "checkmark", enabled: limitTenths(field: text) != nil, layout: s, action: commit)
+                ValueButton(symbol: "checkmark", enabled: limitSteps(field: text, unit: typingUnit) != nil,
+                            layout: s, action: commit)
                     .accessibilityLabel("Set")
                 ValueButton(symbol: "xmark", enabled: true, layout: s, action: cancel)
                     .accessibilityLabel("Cancel")
@@ -98,7 +103,7 @@ struct LimitControl: View {
         } else {
             Button(action: edit) {
                 ValuePill(layout: s, leading: 26, trailing: 26, spacing: 0) {
-                    Text(limitTitle(tenths: service.limitTenths))
+                    Text(limitTitle(service.limitValue, unit: service.speedUnit))
                         .monospacedDigit()
                         .lineLimit(1)
                         .contentTransition(.opacity)
@@ -107,15 +112,15 @@ struct LimitControl: View {
                 .background { if stop == .value { ControlRing(layout: s) } }
             }
             .buttonStyle(PressStyle())
-            .animation(.easeInOut(duration: 0.2), value: service.limitTenths)
+            .animation(.easeInOut(duration: 0.2), value: limitTitle(service.limitValue, unit: service.speedUnit))
             .accessibilityLabel("Speed limit")
-            .accessibilityValue(limitTitle(tenths: service.limitTenths))
+            .accessibilityValue(limitTitle(service.limitValue, unit: service.speedUnit))
             .transition(.opacity)
         }
     }
 
-    // The switch by touch: off it goes, leaving any value being typed, or on it goes straight to the value, from the last
-    // one typed.
+    // The switch by touch: off it goes, leaving any value being typed, or on it goes straight to the value, from the
+    // last one set.
     private func toggle() {
         if typing {
             cancel()
@@ -131,7 +136,8 @@ struct LimitControl: View {
     }
 
     private func edit() {
-        text = limitFieldStart(tenths: service.limitTenths)
+        typingUnit = service.speedUnit
+        text = limitFieldStart(service.limitValue, unit: typingUnit)
         held = false
         typing = true
         // The field has to be on screen before it can take the keyboard.
@@ -142,9 +148,9 @@ struct LimitControl: View {
     private func commit() {
         typing = false
         fieldFocused = false
-        guard let tenths = limitTenths(field: text) else { return }
+        guard let steps = limitSteps(field: text, unit: typingUnit) else { return }
         Feedback.play(.confirm)
-        service.setDownloadLimit(tenths: tenths)
+        service.setDownloadLimit(bytes: limitBytes(steps: steps, unit: typingUnit))
     }
 
     private func cancel() {
@@ -189,8 +195,8 @@ private struct ValueButton: View {
     }
 }
 
-// The value as the controller rolls it: three digits, a point and a tenth, leading zeros dimmed, the digit it is on lit
-// with its arrows. A digit rolls up into place as it goes up, and down as it goes down.
+// The value as the controller rolls it: three digits, a point and a tenth in MB/s, four digits in Mbps, leading zeros
+// dimmed, the digit it is on lit with its arrows. A digit rolls up into place as it goes up, and down as it goes down.
 private struct LimitWheelsView: View {
     let wheels: LimitWheels
     let layout: SettingsLayout
@@ -200,13 +206,13 @@ private struct LimitWheelsView: View {
         let s = layout
         HStack(spacing: s(2)) {
             ForEach(0..<4, id: \.self) { index in
-                if index == 3 {
+                if index == 3 && wheels.unit.tenths {
                     Text(".")
                         .font(.system(size: s(34), weight: .bold))
                 }
                 wheel(index, s)
             }
-            Text("MB/s")
+            Text(wheels.unit.title)
                 .font(.system(size: s(26), weight: .semibold))
                 .foregroundStyle(Color(hex: 0xacb5c2))
                 .padding(.leading, s(10))
@@ -216,7 +222,7 @@ private struct LimitWheelsView: View {
                    value: wheels)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Speed limit")
-        .accessibilityValue(limitTitle(tenths: wheels.tenths))
+        .accessibilityValue(limitTitle(limitBytes(steps: wheels.steps, unit: wheels.unit), unit: wheels.unit))
     }
 
     private func wheel(_ index: Int, _ s: SettingsLayout) -> some View {

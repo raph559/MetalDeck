@@ -75,6 +75,12 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
                 SettingItem(id: limitSettingID, symbol: "speedometer", title: "Limit download speed",
                             note: "Every download shares it, the running ones too",
                             value: .toggle(service.limitOn) { _ in }),
+                SettingItem(id: "speedUnit", symbol: "number", title: "Show speeds in",
+                            note: "Megabytes or megabits a second; sizes stay in bytes",
+                            value: .choice(SpeedUnit.allCases.map(\.title), service.speedUnit.rawValue,
+                                           SpeedUnit.allCases.map { _ in true }) { index in
+                                service.setSpeedUnit(SpeedUnit(rawValue: index) ?? .megabytes)
+                            }),
             ]),
             SettingsSection(title: "Startup", items: [
                 SettingItem(id: "startup", symbol: "sparkles", title: "Startup animation",

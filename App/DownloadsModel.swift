@@ -179,7 +179,7 @@ struct DownloadLines: Equatable {
     let pace: String
 }
 
-func downloadLines(_ entry: DownloadEntry, rate: Double?) -> DownloadLines {
+func downloadLines(_ entry: DownloadEntry, rate: Double?, unit: SpeedUnit = .megabytes) -> DownloadLines {
     func part(_ done: Int64, of total: Int64) -> String {
         let percent = Int((Double(min(done, total)) / Double(total) * 100).rounded(.down))
         return "\(percent)% · \(formatSize(bytes: min(done, total))) of \(formatSize(bytes: total))"
@@ -198,7 +198,7 @@ func downloadLines(_ entry: DownloadEntry, rate: Double?) -> DownloadLines {
             guard download.total > 0 else { return DownloadLines(state: state, done: "Working out the size", pace: "") }
             var pace = ""
             if let rate {
-                pace = formatRate(bytesPerSecond: rate)
+                pace = formatSpeed(rate, unit: unit)
                 if let left = remainingSeconds(done: download.done, total: download.total, bytesPerSecond: rate) {
                     pace += " · " + formatRemaining(seconds: left)
                 }

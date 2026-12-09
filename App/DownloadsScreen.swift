@@ -90,19 +90,18 @@ struct DownloadsScreen: View {
                 state.show(.home)
             }
         })
-        .task {
-            await readSpaceEvery(5, games: { gamesBytes(state.library, downloads: service.downloads) }) {
-                spaceReading = $0
+        // The free space is read every few seconds while something downloads, and once otherwise.
+        .task(id: service.downloads.isEmpty) {
+            let games = { gamesBytes(state.library, downloads: service.downloads) }
+            if service.downloads.isEmpty {
+                let taken = games()
+                if let free = await deviceFreeSpace() { spaceReading = SpaceReading(free: free, games: taken) }
+            } else {
+                await readSpaceEvery(5, games: games) { spaceReading = $0 }
             }
         }
-        .onAppear {
-            follow(shown)
-            service.traffic.watch(true)
-        }
-        .onDisappear {
-            service.traffic.watch(false)
-            state.downloadsPlace.wheels = nil
-        }
+        .onAppear { follow(shown) }
+        .onDisappear { state.downloadsPlace.wheels = nil }
         .onChange(of: shown.map(\.id)) { _ in follow(shown) }
     }
 
@@ -193,10 +192,17 @@ struct DownloadsScreen: View {
         .place(x: left, y: top, width: width, height: height, alignment: .topLeading)
     }
 
+    // While nothing downloads, the graph says whether every download is paused or there is none.
+    private var trafficStatus: String? {
+        guard service.downloads.isEmpty else { return nil }
+        let entries = downloadEntries(library: state.library, service: service)
+        return entries.contains { $0.group == .paused } ? "Paused" : "Nothing downloading"
+    }
+
     // The graph of what all the downloads move, and the speed limit they share beside it.
     private func trafficCard(_ s: SettingsLayout, place: DownloadsPlace) -> some View {
-        TrafficCard(traffic: service.traffic, layout: s, downloading: !service.downloads.isEmpty,
-                    limitTenths: service.limitOn ? service.limitTenths : nil) {
+        TrafficCard(traffic: service.traffic, layout: s, unit: service.speedUnit,
+                    limit: service.limitOn ? service.limitValue : nil, status: trafficStatus) {
             HStack(spacing: s(10)) {
                 Text("Limit download speed")
                     .font(.system(size: s(26), weight: .semibold))
@@ -223,8 +229,8 @@ struct DownloadsScreen: View {
             empty(s, filter: filter)
                 .transition(.opacity)
         } else {
-            // Speeds and times left move on each second.
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
+            // Speeds and times left move on each second while something downloads.
+            TimelineView(.animation(minimumInterval: 1, paused: service.downloads.isEmpty)) { _ in
                 sectionsView(s, sections: sections, focusedID: focusedID, now: ProcessInfo.processInfo.systemUptime)
             }
             .transition(.opacity)
@@ -265,8 +271,10 @@ struct DownloadsScreen: View {
         let rest = large == nil ? section.entries : Array(section.entries.dropFirst())
         VStack(alignment: .leading, spacing: s(24)) {
             if let large {
-                DownloadHero(entry: large, lines: downloadLines(large, rate: service.rate(of: large.id, at: now)),
-                             traffic: service.traffic, left: timeLeft(large, now: now),
+                DownloadHero(entry: large,
+                             lines: downloadLines(large, rate: service.rate(of: large.id, at: now),
+                                                  unit: service.speedUnit),
+                             traffic: service.traffic, left: timeLeft(large, now: now), unit: service.speedUnit,
                              canAct: large.canAct(service), focused: focusedID == large.id, layout: s,
                              light: rowLight, act: { act(large) },
                              cancel: large.cancellable ? { askCancel(large) } : nil, open: { open(large) },
@@ -277,7 +285,9 @@ struct DownloadsScreen: View {
             if !rest.isEmpty {
                 VStack(spacing: 0) {
                     ForEach(Array(rest.enumerated()), id: \.element.id) { index, entry in
-                        DownloadRow(entry: entry, lines: downloadLines(entry, rate: service.rate(of: entry.id, at: now)),
+                        DownloadRow(entry: entry,
+                                    lines: downloadLines(entry, rate: service.rate(of: entry.id, at: now),
+                                                         unit: service.speedUnit),
                                     canAct: entry.canAct(service), focused: focusedID == entry.id, layout: s,
                                     light: rowLight, act: { act(entry) },
                                     cancel: entry.cancellable ? { askCancel(entry) } : nil, open: { open(entry) },
@@ -397,6 +407,7 @@ private struct DownloadHero: View {
     let lines: DownloadLines
     let traffic: TrafficMonitor
     let left: String?
+    let unit: SpeedUnit
     let canAct: Bool
     let focused: Bool
     let layout: SettingsLayout
@@ -439,7 +450,7 @@ private struct DownloadHero: View {
                     Text(lines.done)
                         .foregroundStyle(.white)
                     Spacer(minLength: s(20))
-                    HeroSpeeds(traffic: traffic, appid: entry.id, left: left, layout: s)
+                    HeroSpeeds(traffic: traffic, appid: entry.id, left: left, unit: unit, layout: s)
                 }
                 .font(.system(size: s(29), weight: .medium).monospacedDigit())
                 .tracking(s.closing(29))
