@@ -22,6 +22,9 @@ struct MenuLayout {
 
     // How far quick settings' rows keep from the right edge, for the same reason.
     var trailingMargin: CGFloat { max(insets.trailing + 12, 83 * unit) }
+
+    var sideMenuWidth: CGFloat { 1272 * unit + leadingShift }
+    var quickWidth: CGFloat { (1286 + 40) * unit + trailingMargin }
 }
 
 // A light blur of what is behind, the game or the home, without the grey tint SwiftUI's materials lay over theirs:
@@ -38,7 +41,7 @@ struct MenuBlur: UIViewRepresentable {
     }
 
     final class BlurView: UIView {
-        private static let strength: CGFloat = 0.11
+        private static let strength: CGFloat = 0.1
         private static let length: CGFloat = 0.2
         private var effectView: UIVisualEffectView?
         private var animator: UIViewPropertyAnimator?
@@ -177,7 +180,7 @@ struct MenuHints: View {
         let fill: Double
 
         static let side = Measures(height: 116, leading: 52, trailing: 50, glyph: 60, gap: 26, spacing: 60, text: 45,
-                                   fill: 0.15)
+                                   fill: 0.09)
         static let panel = Measures(height: 89, leading: 36, trailing: 36, glyph: 49, gap: 24, spacing: 56, text: 41,
                                     fill: 0.11)
     }

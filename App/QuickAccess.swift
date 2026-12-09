@@ -149,8 +149,9 @@ final class EngineSettings: ObservableObject {
         let off = MetalSessionController.generationOff
         let mode = session.generationMode
         let now = session.generating || session.gameOnScreen
+        let note = "Interpolate frames between game frames"
         let toggle = SettingItem(id: "generation", symbol: "square.stack.3d.up.fill", title: "Frame generation",
-                                 note: "Interpolate frames between game frames" + (now ? "" : ". From the next game started"),
+                                 note: now ? note : "\(note). From the next game started",
                                  value: .toggle(mode != off) {
                                      session.generationMode = $0 ? PinguinFrameGenerationPreset() : off
                                  })
@@ -413,7 +414,7 @@ struct QuickAccessPanel: View {
         .padding(.trailing, u.trailingMargin)
         .frame(maxHeight: .infinity, alignment: .top)
         // Nearly opaque: what is behind, the home's art or the game, made the notes hard to read.
-        .background(Color(hex: 0x0a0f18, opacity: 0.95))
+        .background(Color(hex: 0x0c111a, opacity: 0.95))
         .overlay(alignment: .leading) {
             Color.white.opacity(0.09).frame(width: u.line(3))
         }

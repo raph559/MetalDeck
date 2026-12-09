@@ -173,9 +173,9 @@ struct SideMenu: View {
                 .padding(.leading, u(254) + u.leadingShift)
                 .padding(.bottom, u(97))
         }
-        .frame(width: u(1272) + u.leadingShift)
+        .frame(width: u.sideMenuWidth)
         .frame(maxHeight: .infinity)
-        .background(Palette.background.opacity(0.94))
+        .background(Color(hex: 0x12161f, opacity: 0.95))
         .overlay(alignment: .trailing) {
             Color.white.opacity(0.09).frame(width: u.line(3))
         }
@@ -687,7 +687,7 @@ struct MenusOver: View {
                 if menu {
                     SideMenu(state: state, service: service, pad: pad, game: game, inGame: inGame, layout: layout)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                        .transition(calm ? .opacity : .move(edge: .leading))
+                        .transition(calm ? .opacity : .offset(x: -layout.sideMenuWidth))
                     MenuClock(layout: layout)
                         .frame(height: layout(60))
                         .padding(.top, layout(67))
@@ -698,7 +698,7 @@ struct MenusOver: View {
                 if quick {
                     QuickAccessPanel(state: state, settings: state.settings, pad: pad, inGame: inGame, layout: layout)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                        .transition(calm ? .opacity : .move(edge: .trailing))
+                        .transition(calm ? .opacity : .offset(x: layout.quickWidth))
                     MenuHints(pad: pad, hints: [(.a, "Select"), (.b, "Close")], measures: .panel, layout: layout)
                         .padding(.leading, layout(41))
                         .padding(.bottom, layout(42))
