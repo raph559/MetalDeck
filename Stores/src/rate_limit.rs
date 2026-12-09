@@ -1,6 +1,8 @@
 //! The download speed limit every fetch shares. A request starts once the bytes of the requests before it are paid
 //! for at the limit; the transfer itself then runs at full speed, so its timeouts and the stall checks see nothing of
-//! the limit. The limit is read at each request, so a new one reaches the downloads already running.
+//! the limit. The limit is read at each request, so a new one reaches the downloads already running. A request is paid
+//! for in the bytes its download reports, which for a compressed chunk are more than came over the network: the speed
+//! shown settles at the limit, and the network stays under it.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -64,8 +66,13 @@ impl RateLimiter {
 
     /// A request of `bytes` starts: the next ones wait until it is paid for.
     pub fn take(&self, bytes: u64, now: Instant) {
+        self.settle(0, bytes, now);
+    }
+
+    /// A request that took `taken` when it started counted `counted` once done: the difference is owed, or given back.
+    pub fn settle(&self, taken: u64, counted: u64, now: Instant) {
         self.with_bucket(now, |tokens, _| {
-            *tokens -= bytes as f64;
+            *tokens += taken as f64 - counted as f64;
             Duration::ZERO
         });
     }
@@ -148,6 +155,20 @@ mod tests {
         assert_eq!(limiter.wait(now), Duration::ZERO);
         limiter.set(MB);
         assert_eq!(limiter.wait(now), Duration::ZERO, "lifting the limit forgets the debt");
+    }
+
+    #[test]
+    fn a_request_is_paid_for_in_the_bytes_it_counted() {
+        let limiter = RateLimiter::new();
+        limiter.set(MB);
+        let now = Instant::now();
+        limiter.take(MB, now);
+        assert_eq!(limiter.wait(now), Duration::from_millis(500));
+        // Decompressed, the chunk wrote three times what came over the network.
+        limiter.settle(MB, 3 * MB, now);
+        assert_eq!(limiter.wait(now), Duration::from_millis(2_500));
+        limiter.settle(3 * MB, MB, now);
+        assert_eq!(limiter.wait(now), Duration::from_millis(500));
     }
 
     #[test]

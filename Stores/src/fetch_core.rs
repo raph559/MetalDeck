@@ -253,6 +253,7 @@ mode={}",
                             in_flight.fetch_sub(raw_len, Ordering::Relaxed);
                             let verdict = match res {
                                 Ok(credited) => {
+                                    opts.limit.settle(reserve_bytes(item), credited, Instant::now());
                                     let total = bytes_credited
                                         .fetch_add(credited, Ordering::Relaxed)
                                         + credited;
@@ -333,6 +334,11 @@ mode={}",
                             } else {
                                 match sink.on_finish(item, total_len) {
                                     Ok(extra) => {
+                                        opts.limit.settle(
+                                            reserve_bytes(item),
+                                            total_len + extra,
+                                            Instant::now(),
+                                        );
                                         let total = bytes_credited
                                             .fetch_add(extra, Ordering::Relaxed)
                                             + extra;
@@ -2336,11 +2342,13 @@ mod tests {
         assert!(outcome.ok(), "{outcome:?}");
         assert!(free < Duration::from_secs(1), "took {free:?} without a limit");
 
-        let (outcome, elapsed) = limited_fetch(own_limit(1_000_000), &AtomicBool::new(false));
+        let (outcome, elapsed) = limited_fetch(own_limit(2_000_000), &AtomicBool::new(false));
         assert!(outcome.ok(), "{outcome:?}");
         assert_eq!(outcome.items_ok, 24);
-        // Half a second at the limit starts at once, and one request more, which goes into debt; the other 1.8 MB of
-        // the 2.4 wait their turn at 1 MB/s.
+        // The sink counts each 100 kB body twice, as a compressed chunk counts more once written: the download
+        // reports 4.8 MB. Half a second at the limit starts at once, and the last request is paid for after it ran;
+        // the other 3.6 MB wait their turn at 2 MB/s.
+        assert_eq!(outcome.bytes_credited, 4_800_000);
         assert!(elapsed >= Duration::from_millis(1_750), "took {elapsed:?}");
         assert!(elapsed < Duration::from_secs(6), "took {elapsed:?}");
     }
