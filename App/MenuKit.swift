@@ -41,7 +41,7 @@ struct MenuBlur: UIViewRepresentable {
     }
 
     final class BlurView: UIView {
-        private static let strength: CGFloat = 0.1
+        private static let strength: CGFloat = 0.09
         private static let length: CGFloat = 0.2
         private var effectView: UIVisualEffectView?
         private var animator: UIViewPropertyAnimator?
@@ -173,51 +173,37 @@ struct FocusPlate: View {
     }
 }
 
-// The connected controller's own button symbols and what each does here, in a pill. Each mockup draws it its own size.
-struct MenuHints: View {
-    struct Measures {
-        let height, leading, trailing, glyph, gap, spacing, text: CGFloat
-        let fill: Double
-
-        static let side = Measures(height: 116, leading: 52, trailing: 50, glyph: 60, gap: 26, spacing: 60, text: 45,
-                                   fill: 0.09)
-        static let panel = Measures(height: 89, leading: 36, trailing: 36, glyph: 49, gap: 24, spacing: 56, text: 41,
-                                    fill: 0.11)
-    }
-
-    @ObservedObject var pad: PadInput
+// The side menu's hint pill, larger than the HintPill other screens and quick settings use.
+struct SideHints: View {
+    let glyphs: [PadButton: String]
     let hints: [(PadButton, String)]
-    let measures: Measures
     let layout: MenuLayout
 
     var body: some View {
         let u = layout
-        let m = measures
-        if pad.connected {
-            HStack(spacing: u(m.spacing)) {
-                ForEach(hints.indices, id: \.self) { index in
-                    let (button, label) = hints[index]
-                    HStack(spacing: u(m.gap)) {
-                        Image(systemName: pad.glyphs[button] ?? "circle")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: u(m.glyph), height: u(m.glyph))
-                        Text(label)
-                            .font(.system(size: u(m.text), weight: .medium))
-                            .fixedSize()
-                            .id(label)
-                            .transition(.opacity)
-                    }
+        HStack(spacing: u(60)) {
+            ForEach(hints.indices, id: \.self) { index in
+                let (button, label) = hints[index]
+                HStack(spacing: u(26)) {
+                    Image(systemName: glyphs[button] ?? "circle")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: u(60), height: u(60))
+                    Text(label)
+                        .font(.system(size: u(45), weight: .medium))
+                        .fixedSize()
+                        .id(label)
+                        .transition(.opacity)
                 }
             }
-            .foregroundStyle(Color(hex: 0xd7dae1))
-            .padding(.leading, u(m.leading))
-            .padding(.trailing, u(m.trailing))
-            .frame(height: u(m.height))
-            .background(Capsule().fill(Color(hex: 0xe2e8f6, opacity: m.fill)))
-            .animation(.easeOut(duration: 0.2), value: hints.map(\.1))
-            .allowsHitTesting(false)
         }
+        .foregroundStyle(Color(hex: 0xd7dae1))
+        .padding(.leading, u(52))
+        .padding(.trailing, u(50))
+        .frame(height: u(116))
+        .background(Capsule().fill(Color(hex: 0xe2e8f6, opacity: 0.09)))
+        .animation(.easeOut(duration: 0.2), value: hints.map(\.1))
+        .allowsHitTesting(false)
     }
 }
 

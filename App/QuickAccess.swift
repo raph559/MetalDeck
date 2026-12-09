@@ -441,6 +441,9 @@ struct QuickAccessPanel: View {
                 }
             }
             .animation(calm ? .easeOut(duration: 0.18) : .spring(response: 0.3, dampingFraction: 0.84), value: id)
+            // Not before the row it lights has come in.
+            .opacity(shown ? 1 : 0)
+            .animation(.easeOut(duration: 0.25).delay(0.14), value: shown)
         }
     }
 
@@ -553,7 +556,7 @@ private struct QuickRow: View {
                 if let text {
                     Text(text).font(.system(size: u(45)).monospacedDigit())
                 }
-                Image(systemName: "chevron.right").font(.system(size: u(48), weight: .bold))
+                Image(systemName: "chevron.right").font(.system(size: u(44), weight: .bold))
             }
             .foregroundStyle(Color(hex: 0x8f94a0))
             .padding(.trailing, u(68))
@@ -636,7 +639,7 @@ private struct QuickSelector: View {
             item.step(by: step)
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: u(48), weight: .bold))
+                .font(.system(size: u(44), weight: .bold))
                 .foregroundStyle(Color(hex: 0x8f94a0))
                 .opacity(enabled ? 1 : 0.35)
                 .frame(width: u(90), height: u(96))

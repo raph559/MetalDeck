@@ -102,6 +102,8 @@ private struct MenuRows<Item: Hashable, Row: View>: View {
     let focus: Int?
     // The home's section on screen, marked more faintly than the aimed row.
     var current: Int?
+    // False while the rows come in, so the plate does not show before its row.
+    var lit = true
     let layout: MenuLayout
     @ViewBuilder let row: (Int, Item) -> Row
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -130,6 +132,8 @@ private struct MenuRows<Item: Hashable, Row: View>: View {
                 }
             }
             .animation(calm ? .easeOut(duration: 0.18) : .spring(response: 0.28, dampingFraction: 0.82), value: focus)
+            .opacity(lit ? 1 : 0)
+            .animation(.easeOut(duration: 0.25).delay(0.14), value: lit)
         }
     }
 }
@@ -167,11 +171,13 @@ struct SideMenu: View {
         }
         .offset(x: u.leadingShift)
         .overlay(alignment: .bottomLeading) {
-            MenuHints(pad: pad, hints: [(.a, "Select"), (.b, state.powerOpen ? "Back" : inGame ? "Resume" : "Close")],
-                      measures: .side, layout: u)
-                .modifier(Entrance(shown: shown, offset: CGSize(width: 0, height: u(50)), delay: 0.12, calm: calm))
-                .padding(.leading, u(254) + u.leadingShift)
-                .padding(.bottom, u(97))
+            if pad.connected {
+                SideHints(glyphs: pad.glyphs,
+                          hints: [(.a, "Select"), (.b, state.powerOpen ? "Back" : inGame ? "Resume" : "Close")], layout: u)
+                    .modifier(Entrance(shown: shown, offset: CGSize(width: 0, height: u(50)), delay: 0.12, calm: calm))
+                    .padding(.leading, u(254) + u.leadingShift)
+                    .padding(.bottom, u(97))
+            }
         }
         .frame(width: u.sideMenuWidth)
         .frame(maxHeight: .infinity)
@@ -193,7 +199,7 @@ struct SideMenu: View {
     private func menu(_ items: [SideMenuItem]) -> some View {
         let current = inGame ? nil : items.firstIndex(of: sideMenuItem(for: state.section))
         let focus = pad.connected && items.indices.contains(state.menuFocus) ? state.menuFocus : nil
-        return MenuRows(items: items, focus: focus, current: current, layout: layout) { index, item in
+        return MenuRows(items: items, focus: focus, current: current, lit: shown, layout: layout) { index, item in
             MenuRow(title: item.title, symbol: item.symbol,
                     tint: item == .closeGame ? Color(hex: 0xf67270) : .white, detail: detail(item), layout: layout) {
                 state.actions?.choose(item)
@@ -678,9 +684,9 @@ struct MenusOver: View {
             let menu = appeared && state.menuOpen
             let quick = appeared && state.quickOpen
             ZStack {
-                MenuBlur(shown: menu || quick, delay: inGame ? 0.24 : 0)
+                MenuBlur(shown: menu || quick, delay: inGame ? 0.28 : 0)
                     .allowsHitTesting(false)
-                Color(hex: 0x04070c, opacity: 0.6)
+                Color(hex: 0x04070c, opacity: 0.64)
                     .opacity(menu || quick ? 1 : 0)
                     .onTapGesture { state.actions?.dismissMenus() }
                     .allowsHitTesting(menu || quick)
@@ -688,6 +694,9 @@ struct MenusOver: View {
                     SideMenu(state: state, service: service, pad: pad, game: game, inGame: inGame, layout: layout)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                         .transition(calm ? .opacity : .offset(x: -layout.sideMenuWidth))
+                }
+                // The home's top bar already has the time and the battery.
+                if menu && inGame {
                     MenuClock(layout: layout)
                         .frame(height: layout(60))
                         .padding(.top, layout(67))
@@ -699,7 +708,10 @@ struct MenusOver: View {
                     QuickAccessPanel(state: state, settings: state.settings, pad: pad, inGame: inGame, layout: layout)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
                         .transition(calm ? .opacity : .offset(x: layout.quickWidth))
-                    MenuHints(pad: pad, hints: [(.a, "Select"), (.b, "Close")], measures: .panel, layout: layout)
+                }
+                if quick && pad.connected {
+                    // HintPill counts in units of the same mockups at 920 high.
+                    HintPill(glyphs: pad.glyphs, hints: [(.a, "Select"), (.b, "Close")], unit: layout(1376) / 920)
                         .padding(.leading, layout(41))
                         .padding(.bottom, layout(42))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
