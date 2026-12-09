@@ -64,4 +64,5 @@ Date of modification: 2026-12-09.
   Nothing is written to Steam. The message layout follows SteamDatabase's public protobuf
   definitions.
 - `fetch_core`: a request waits on a download speed limit shared by every fetch (`rate_limit`, new)
-  before it starts; the transfers themselves are not slowed.
+  before it starts; the transfers themselves are not slowed. `depot_writer` pays the limit for a chunk
+  once, in its decompressed size, however many places it is written to.

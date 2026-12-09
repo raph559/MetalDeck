@@ -94,6 +94,12 @@ pub trait FetchSink: Send + Sync {
         let _ = (item, total_len);
         Err(SinkError::Fatal("streaming not supported by this sink".to_string()))
     }
+
+    /// The bytes the speed limit counts for an item the sink credited `credited` bytes for: by default those.
+    fn paid(&self, item: &FetchItem, credited: u64) -> u64 {
+        let _ = item;
+        credited
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -253,7 +259,11 @@ mode={}",
                             in_flight.fetch_sub(raw_len, Ordering::Relaxed);
                             let verdict = match res {
                                 Ok(credited) => {
-                                    opts.limit.settle(reserve_bytes(item), credited, Instant::now());
+                                    opts.limit.settle(
+                                        reserve_bytes(item),
+                                        sink.paid(item, credited),
+                                        Instant::now(),
+                                    );
                                     let total = bytes_credited
                                         .fetch_add(credited, Ordering::Relaxed)
                                         + credited;
@@ -336,7 +346,7 @@ mode={}",
                                     Ok(extra) => {
                                         opts.limit.settle(
                                             reserve_bytes(item),
-                                            total_len + extra,
+                                            sink.paid(item, total_len + extra),
                                             Instant::now(),
                                         );
                                         let total = bytes_credited
@@ -2351,6 +2361,94 @@ mod tests {
         assert_eq!(outcome.bytes_credited, 4_800_000);
         assert!(elapsed >= Duration::from_millis(1_750), "took {elapsed:?}");
         assert!(elapsed < Duration::from_secs(6), "took {elapsed:?}");
+    }
+
+    /// Writes each body to three places, as a chunk several files share: it credits three copies and pays for one.
+    struct SharedChunkSink;
+
+    impl FetchSink for SharedChunkSink {
+        fn process(&self, _item: &FetchItem, body: Vec<u8>) -> Result<u64, SinkError> {
+            Ok(3 * body.len() as u64)
+        }
+
+        fn paid(&self, _item: &FetchItem, credited: u64) -> u64 {
+            credited / 3
+        }
+    }
+
+    #[test]
+    fn a_chunk_written_to_several_places_is_paid_for_once() {
+        let mut bodies = HashMap::new();
+        bodies.insert("/chunk".to_string(), vec![5u8; 100_000]);
+        let stub = start_stub(bodies, &[]);
+        let url = format!("{}/chunk", stub.base);
+        let items = (0..12u64)
+            .map(|id| FetchItem {
+                id,
+                urls: vec![url.clone()],
+                reserve: 100_000,
+                range: None,
+            })
+            .collect();
+        let mut options = opts("paid once");
+        options.limit = own_limit(1_000_000);
+        let started = Instant::now();
+        let outcome = run_fetch(
+            items,
+            &["127.0.0.1".to_string()],
+            &options,
+            &SharedChunkSink,
+            &AtomicBool::new(false),
+            &|_: u64, _: u64| {},
+            &|_: &str| {},
+        );
+        let elapsed = started.elapsed();
+        assert!(outcome.ok(), "{outcome:?}");
+        assert_eq!(outcome.bytes_credited, 3_600_000);
+        // 1.2 MB paid at 1 MB/s, half a second of it at once: about 0.6 s. Paying for the three copies would take 2.8 s.
+        assert!(elapsed >= Duration::from_millis(500), "took {elapsed:?}");
+        assert!(elapsed < Duration::from_millis(1_600), "took {elapsed:?}");
+    }
+
+    #[test]
+    fn at_the_floor_a_held_request_is_neither_a_stall_nor_a_timeout() {
+        // MetalDeck's lowest limit, 500 kB/s, and whole chunks of 1 MiB: each request waits up to 2.1 s before it
+        // starts, longer than the stall check's 1.5 s in tests and than the requests' own timeout, while two hosts
+        // deliver.
+        let mut bodies = HashMap::new();
+        bodies.insert("/chunk".to_string(), vec![5u8; 1_048_576]);
+        let (a, b) = (start_stub(bodies.clone(), &[]), start_stub(bodies, &[]));
+        let urls = [format!("{}/chunk", a.base), format!("{}/chunk", b.base)];
+        let items = (0..3u64)
+            .map(|id| FetchItem {
+                id,
+                urls: urls.to_vec(),
+                reserve: 1_048_576,
+                range: None,
+            })
+            .collect();
+        let mut options = opts("floor");
+        options.limit = own_limit(500_000);
+        options.timeout = Duration::from_secs(1);
+        let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let started = Instant::now();
+        let outcome = run_fetch(
+            items,
+            &[a.base.clone(), b.base.clone()],
+            &options,
+            &SharedChunkSink,
+            &AtomicBool::new(false),
+            &|_: u64, _: u64| {},
+            &|line: &str| lines.lock().unwrap().push(line.to_string()),
+        );
+        let elapsed = started.elapsed();
+        let lines = lines.lock().unwrap();
+        assert!(outcome.ok(), "outcome={outcome:?} lines={lines:?}");
+        assert_eq!(outcome.items_ok, 3);
+        assert!(!lines.iter().any(|l| l.starts_with("host-stall") || l.starts_with("fetch-error")), "{lines:?}");
+        // A quarter of a megabyte starts at once; the rest of the three chunks waits its turn: about 3.7 s.
+        assert!(elapsed >= Duration::from_millis(3_400), "took {elapsed:?}");
+        assert!(elapsed < Duration::from_secs(8), "took {elapsed:?}");
     }
 
     #[test]

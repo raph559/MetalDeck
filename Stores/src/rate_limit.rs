@@ -1,8 +1,9 @@
 //! The download speed limit every fetch shares. A request starts once the bytes of the requests before it are paid
 //! for at the limit; the transfer itself then runs at full speed, so its timeouts and the stall checks see nothing of
 //! the limit. The limit is read at each request, so a new one reaches the downloads already running. A request is paid
-//! for in the bytes its download reports, which for a compressed chunk are more than came over the network: the speed
-//! shown settles at the limit, and the network stays under it.
+//! for in what it brought once decompressed, which for a compressed chunk is more than came over the network: the speed
+//! shown settles at the limit, and the network stays under it. A chunk written to several places is paid for once, so a
+//! request never owes more than a chunk, 1 MiB.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;

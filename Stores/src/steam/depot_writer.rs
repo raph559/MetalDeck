@@ -234,6 +234,11 @@ impl FetchSink for ChunkSink<'_> {
         }
         Ok(credited)
     }
+
+    // A chunk written to several places came over the network once: the speed limit counts it once, decompressed.
+    fn paid(&self, item: &FetchItem, credited: u64) -> u64 {
+        self.chunks.get(item.id as usize).map_or(credited, |chunk| u64::from(chunk.cb_original))
+    }
 }
 
 struct Prepared {
