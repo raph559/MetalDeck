@@ -249,6 +249,9 @@ struct PageItems: Equatable {
     var shots = 0
     // Launch Options' entries; the switch that keeps the choice comes after them.
     var launches = 0
+    // Screenshots to a row, which the page's width sets.
+    var infoColumns = 2
+    var mediaColumns = 4
 }
 
 enum PageZone: Equatable {
@@ -261,9 +264,10 @@ enum PageTarget: Equatable {
 }
 
 // The controller's place on a game's page: Play and the buttons beside it, then the tabs, then what the tab shows.
-// Game Info lays its screenshots out two to a row and Media four, Launch Options its entries in a column.
+// Game Info lays its screenshots out two or one to a row and Media three or more, Launch Options its entries in a
+// column.
 struct PageFocus: Equatable {
-    static func columns(_ tab: PageTab) -> Int { tab == .media ? 4 : 2 }
+    private func rowLength(_ tab: PageTab) -> Int { max(tab == .media ? items.mediaColumns : items.infoColumns, 1) }
 
     private(set) var zone = PageZone.actions
     // 0 for Play, then the tools.
@@ -287,7 +291,7 @@ struct PageFocus: Equatable {
         switch tab {
         case .info: return items.shots > 0 ? offset + min(1, items.shots - 1) : nil
         case .media:
-            let last = min(Self.columns(.media), items.shots) - 1
+            let last = min(rowLength(.media), items.shots) - 1
             return last >= 2 ? last : nil
         case .launch: return nil
         }
@@ -417,7 +421,7 @@ struct PageFocus: Equatable {
             }
             return true
         }
-        let columns = Self.columns(tab), shot = item - offset
+        let columns = rowLength(tab), shot = item - offset
         let column = shot % columns, row = shot / columns
         switch direction {
         case .left:

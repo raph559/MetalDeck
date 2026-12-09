@@ -664,7 +664,7 @@ struct HomeScreen: View {
                     .zIndex(1)
             }
             if showsHints && pad.connected {
-                let unit = min(size.height / 920, size.width / 2000)
+                let unit = CGFloat(pageUnit(height: Double(size.height)))
                 HintPill(glyphs: pad.glyphs, hints: hints, unit: unit)
                     .padding(.trailing, max(edgeRowMargin(insets.trailing), unit * 28))
                     .padding(.bottom, max(insets.bottom, unit * 28))
@@ -1837,7 +1837,7 @@ private struct HeroDetail: View {
             .frame(width: u(83), height: u(83))
             .background(Glass(shape: RoundedRectangle(cornerRadius: u(19), style: .continuous), rim: u.line(2.5),
                               fill: 0.09))
-            .contentShape(Rectangle().inset(by: -8))
+            .contentShape(MinimumHit(reach: 8))
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Details")
@@ -1951,7 +1951,7 @@ private struct PlayButton: View {
                         .padding(u(9))
                 }
             }
-            .contentShape(Rectangle().inset(by: -6))
+            .contentShape(MinimumHit(reach: 6))
         }
         .buttonStyle(PressStyle())
         .disabled(!play.enabled)
@@ -1976,15 +1976,31 @@ private struct TopBar: View {
     let section: HomeSection
     let padConnected: Bool
 
+    // A narrow screen or window drops Search's and Library's words first, then MetalDeck's, rather than overflow.
     var body: some View {
         let u = layout
-        HStack(spacing: 0) {
+        ViewThatFits(in: .horizontal) {
+            bar(labels: true, word: true)
+            bar(labels: false, word: true)
+            bar(labels: false, word: false)
+        }
+        .frame(height: u.barHeight)
+        .padding(.leading, u.barLeading)
+        .padding(.trailing, u.barTrailing)
+        .padding(.top, u.barTop)
+    }
+
+    private func bar(labels: Bool, word: Bool) -> some View {
+        let u = layout
+        return HStack(spacing: 0) {
             menuButton
-            brand
+            brand(word: word)
                 .padding(.leading, u(35.5))
-            BarButton(symbol: "magnifyingglass", icon: 29, label: "Search", fill: 0.22, layout: u, action: search)
+            BarButton(symbol: "magnifyingglass", icon: 29, label: "Search", fill: 0.22, layout: u, labelShown: labels,
+                      action: search)
                 .padding(.leading, u(42))
-            BarButton(symbol: "square.grid.2x2", icon: 27.5, label: "Library", fill: 0.12, layout: u, action: library)
+            BarButton(symbol: "square.grid.2x2", icon: 27.5, label: "Library", fill: 0.12, layout: u,
+                      labelShown: labels, action: library)
                 .padding(.leading, u(21))
             Spacer(minLength: u(20))
             if let downloads {
@@ -1994,10 +2010,6 @@ private struct TopBar: View {
             }
             StatusCapsule(service: service, padConnected: padConnected, layout: u, quick: quick, openSignIn: openSignIn)
         }
-        .frame(height: u.barHeight)
-        .padding(.leading, u.barLeading)
-        .padding(.trailing, u.barTrailing)
-        .padding(.top, u.barTop)
     }
 
     private var menuButton: some View {
@@ -2012,30 +2024,41 @@ private struct TopBar: View {
             }
             .frame(width: u(77), height: u(74))
             .background(Glass(shape: Capsule(), rim: u.line(2.5)))
-            .contentShape(Rectangle().inset(by: -10))
+            .contentShape(MinimumHit(reach: 10))
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Menu")
     }
 
-    private var brand: some View {
+    @ViewBuilder
+    private func brand(word: Bool) -> some View {
         let u = layout
-        return HStack(spacing: u(25)) {
+        if word {
+            HStack(spacing: u(25)) {
+                HomeMark()
+                    .frame(width: u(46), height: u(50))
+                brandWord
+            }
+            .fixedSize()
+        } else {
             HomeMark()
                 .frame(width: u(46), height: u(50))
-            Text("MetalDeck")
-                .font(.system(size: u(35.5), weight: .semibold))
-                .tracking(u(-0.9))
-                .foregroundStyle(Color(hex: 0xfcfeff))
-                .overlay {
-                    BarLine(width: u(170), colors: [Color(hex: 0x2fb4ff, opacity: 0), Color(hex: 0x6ff3fc),
-                                                    Color(hex: 0x2fb4ff, opacity: 0)],
-                            glow: Color(hex: 0x35c8f5), layout: u)
-                        .opacity(section == .home ? 1 : 0.25)
-                        .offset(y: u(33))
-                }
         }
-        .fixedSize()
+    }
+
+    private var brandWord: some View {
+        let u = layout
+        return Text("MetalDeck")
+            .font(.system(size: u(35.5), weight: .semibold))
+            .tracking(u(-0.9))
+            .foregroundStyle(Color(hex: 0xfcfeff))
+            .overlay {
+                BarLine(width: u(170), colors: [Color(hex: 0x2fb4ff, opacity: 0), Color(hex: 0x6ff3fc),
+                                                Color(hex: 0x2fb4ff, opacity: 0)],
+                        glow: Color(hex: 0x35c8f5), layout: u)
+                    .opacity(section == .home ? 1 : 0.25)
+                    .offset(y: u(33))
+            }
     }
 
     private func downloadsChip(_ downloads: DownloadSummary) -> some View {
@@ -2055,7 +2078,7 @@ private struct TopBar: View {
             .padding(.horizontal, u(30))
             .frame(height: u.barHeight)
             .background(Glass(shape: Capsule(), rim: u.line(2.5)))
-            .contentShape(Rectangle().inset(by: -8))
+            .contentShape(MinimumHit(reach: 8))
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("Downloads")

@@ -1,0 +1,92 @@
+import Foundation
+
+// The home's mockup is 1125 units high on the iPhone 16 Pro, the game page's and the questions' 920.
+func homeUnit(height: Double) -> Double { mockupUnit(height: height, designHeight: 1125) }
+func pageUnit(height: Double) -> Double { mockupUnit(height: height, designHeight: 920) }
+
+// Apple's smallest comfortable tap is 44 points across: a target drawn smaller reaches past its drawing on each side,
+// at least `reach` points.
+func hitPad(_ length: Double, reach: Double = 0) -> Double { max(reach, (44 - length) / 2) }
+
+// The question screens follow their 2000 by 920 mockup: the heading at (315, 173), the game's cover at (316, 316),
+// 288 by 432, and the answers from x 680, 1005 wide, all in a block 1370 units wide. The mockup's frame stands in the
+// middle of the screen, and the block moves up if its answers would reach the controller's hints, which keep the
+// bottom left corner. A screen the block doesn't fit even then draws it smaller.
+struct QuestionFit: Equatable {
+    // Points per mockup unit, and where the mockup's frame starts, in points.
+    let unit: Double
+    let x: Double
+    let y: Double
+    // The hints' pill, in points.
+    let hintX: Double
+    let hintY: Double
+}
+
+enum QuestionMeasures {
+    static let left = 315.0, right = 1685.0, top = 173.0
+    // The cover's foot: the answers' block ends there, or lower when they are more.
+    static let coverBottom = 748.0
+    // From the hints' pill to the mockup's foot, the pill's height, and what the block keeps from it and the top.
+    static let hintRise = 88.0, hintHeight = 60.0, gap = 16.0
+}
+
+func questionFit(width: Double, height: Double, leading: Double, trailing: Double, top: Double,
+                 contentBottom: Double = QuestionMeasures.coverBottom) -> QuestionFit {
+    typealias M = QuestionMeasures
+    let base = pageUnit(height: height)
+    let margin = 16.0
+    // The block's height with the room it keeps above the hints and under the screen's top.
+    let tall = contentBottom - M.top + M.hintRise + M.gap
+    let wideFit = (width - leading - trailing - 2 * margin) / (M.right - M.left)
+    let tallFit = (height - top - margin) / tall
+    let unit = min(base, wideFit, tallFit)
+    let w = width / unit, h = height / unit
+    let leadingUnits = (leading + margin) / unit, trailingUnits = (trailing + margin) / unit
+    // The iPhone 16 Pro's screen is 2000.2 of these units wide, and the mockup's frame starts at its left edge.
+    var dx = (w - 874 / pageUnit(height: 402)) / 2
+    dx = max(dx, leadingUnits - M.left)
+    dx = min(dx, w - trailingUnits - M.right)
+    let hintTop = h - M.hintRise
+    var dy = (h - 920) / 2
+    dy = min(dy, hintTop - M.gap - contentBottom)
+    dy = max(dy, (top + margin) / unit - M.top)
+    return QuestionFit(unit: unit, x: dx * unit, y: dy * unit, hintX: max(28 * unit, leading), hintY: hintTop * unit)
+}
+
+// On a game's page the tools, 85 units each and 25 apart, end at the content's right edge beside Play's facts, which
+// start 400 units right of its left edge and take up to 760 units with their dividers. Where the facts would run into
+// them, the tools rise to the badge's line, whose right part is free.
+func pageToolsRaised(left: Double, right: Double, tools: Int) -> Bool {
+    let toolsWidth = Double(tools) * 85 + Double(max(tools - 1, 0)) * 25
+    return left + 400 + 760 + 40 > right - toolsWidth
+}
+
+// Game Info's screenshots stand two to a row beside the text, one when two would leave the text under 600 units.
+func infoShotColumns(width: Double) -> Int { width - 2 * 422 - 30 - 48 >= 600 ? 2 : 1 }
+
+// Media's screenshots: four to a row on the iPhone 16 Pro, 413 units wide; a wider page gets more of them rather than
+// larger ones, at most 430 units each, never fewer than three.
+func mediaColumns(width: Double) -> Int { max(3, Int(((width + 30) / 460).rounded(.up))) }
+
+// The launch screen's words and logo keep their iPhone 16 Pro size times the screen's scale, at the same share of the
+// screen's height, in the middle of its width.
+struct CurtainFrames: Equatable {
+    let unit: Double
+    let logo: (x: Double, y: Double, width: Double, height: Double)
+    let name: (x: Double, y: Double, width: Double, height: Double)
+
+    static func == (a: CurtainFrames, b: CurtainFrames) -> Bool {
+        a.unit == b.unit && a.logo == b.logo && a.name == b.name
+    }
+}
+
+func curtainFrames(width: Double, height: Double) -> CurtainFrames {
+    let scale = screenScale(height: height)
+    func centred(_ w: Double, _ h: Double) -> (x: Double, y: Double, width: Double, height: Double) {
+        let fw = min(w * scale, width), fh = h * scale
+        return (width / 2 - fw / 2, height * 0.4 - fh / 2, fw, fh)
+    }
+    // The iPhone 16 Pro's, 874 by 402 points: 42 and 60 hundredths of its width, 26 of its height.
+    return CurtainFrames(unit: homeUnit(height: height), logo: centred(0.42 * 874, 0.26 * 402),
+                         name: centred(0.6 * 874, 0.26 * 402))
+}

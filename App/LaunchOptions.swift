@@ -109,7 +109,7 @@ struct KeepSwitch: View {
             }
             .animation(.spring(response: 0.3, dampingFraction: 0.75), value: on)
             .animation(.easeOut(duration: 0.15), value: focused)
-            .contentShape(Rectangle())
+            .contentShape(MinimumHit())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
@@ -132,9 +132,17 @@ struct LaunchOptionsScreen: View {
         prompt.targets.indices.contains(state.promptFocus) ? prompt.targets[state.promptFocus] : nil
     }
 
+    // Where the entries, and the switch under them, end in the mockup's units.
+    private var contentBottom: Double {
+        let entries = 315 + Double(rows.count) * 139
+        return max(QuestionMeasures.coverBottom, prompt.flag == nil ? entries - 21 : entries + 58)
+    }
+
     var body: some View {
         GeometryReader { geometry in
-            let p = PageLayout(size: geometry.size, insets: insets)
+            let fit = questionFit(width: geometry.size.width, height: geometry.size.height, leading: insets.leading,
+                                  trailing: insets.trailing, top: insets.top, contentBottom: contentBottom)
+            let p = PageLayout(size: geometry.size, insets: insets, unit: CGFloat(fit.unit))
             let rowWidth = p(1005)
             let lit = rows.firstIndex { target == .choice($0) }
             ZStack(alignment: .topLeading) {
@@ -159,11 +167,11 @@ struct LaunchOptionsScreen: View {
                         .minimumScaleFactor(0.6)
                 }
                 .frame(width: p(1370), alignment: .leading)
-                .offset(x: p(315), y: p(173))
+                .offset(x: fit.x + p(315), y: fit.y + p(173))
                 .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: -p(30)), delay: 0, calm: calm))
                 if let game = prompt.game {
                     cover(game, p)
-                        .offset(x: p(316), y: p(316))
+                        .offset(x: fit.x + p(316), y: fit.y + p(316))
                         .modifier(Entrance(shown: entered, offset: CGSize(width: -p(60), height: 0), delay: 0.04,
                                            calm: calm))
                 }
@@ -195,10 +203,10 @@ struct LaunchOptionsScreen: View {
                     }
                 }
                 .animation(.spring(response: 0.32, dampingFraction: 0.86), value: lit)
-                .offset(x: p(680), y: p(315))
+                .offset(x: fit.x + p(680), y: fit.y + p(315))
                 if pad.connected {
                     HintPill(glyphs: pad.glyphs, hints: [(.a, "Select"), (.b, "Cancel")], unit: p.unit)
-                        .offset(x: max(p(28), insets.leading), y: p(832))
+                        .offset(x: fit.hintX, y: fit.hintY)
                         .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: p(40)), delay: 0.1,
                                            calm: calm))
                 }
