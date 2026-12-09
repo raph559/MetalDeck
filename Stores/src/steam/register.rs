@@ -584,17 +584,6 @@ pub fn ensure_default_library(steam_root: &Path, guest_path: &str) -> Result<(),
     Ok(())
 }
 
-/// Removes an unfinished app manifest (`StateFlags` without `STATE_FULLY_INSTALLED`) after cancel,
-/// leaving any downloaded chunks on disk so a later install resumes from them.
-pub fn remove_unfinished_acf(library: &LibraryRoot, app_id: u32) {
-    let path = library.acf_path(app_id);
-    let finished = kv::parse_file(&path)
-        .is_some_and(|acf| kv::get_u64(&acf, "StateFlags") & STATE_FULLY_INSTALLED != 0);
-    if !finished {
-        let _ = fs::remove_file(path);
-    }
-}
-
 /// Records how much of a started install is downloaded, so a paused one shows how far it got.
 /// A missing or finished manifest is left alone.
 pub fn record_downloaded(library: &LibraryRoot, app_id: u32, bytes: u64) -> Result<(), String> {

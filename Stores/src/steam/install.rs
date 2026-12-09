@@ -154,6 +154,7 @@ struct Progress<'a> {
     /// Records the bytes done in the app manifest, for a download stopped before it finishes.
     save: Option<Box<dyn Fn(u64) + Sync + 'a>>,
     saved: Mutex<Instant>,
+    latest: AtomicU64,
 }
 
 impl<'a> Progress<'a> {
@@ -166,10 +167,12 @@ impl<'a> Progress<'a> {
             last: Mutex::new(Instant::now() - PROGRESS_INTERVAL),
             save: None,
             saved: Mutex::new(Instant::now() - SAVE_INTERVAL),
+            latest: AtomicU64::new(0),
         }
     }
 
     fn save(&self, done: u64, force: bool) {
+        self.latest.store(done, Ordering::Relaxed);
         let Some(save) = &self.save else { return };
         {
             let mut saved = self.saved.lock().expect("progress poisoned");
@@ -211,6 +214,12 @@ impl<'a> Progress<'a> {
         let done = self.base.load(Ordering::Relaxed);
         self.emit(done, true);
         self.save(done, true);
+    }
+
+    /// A stopped download keeps its unfinished manifest with how far it got, so the library lists it as paused
+    /// and the files already written stay counted; removing the download is an uninstall.
+    fn stopped(&self) {
+        self.save(self.latest.load(Ordering::Relaxed), true);
     }
 
     /// Bytes complete before the phase starts (depots the journal has as finished), reported with its first line.
@@ -446,7 +455,7 @@ pub fn run(
             continue;
         }
         if cancelled() {
-            register::remove_unfinished_acf(&req.game_library, req.app_id);
+            progress.stopped();
             return fail("cancelled");
         }
         journal.begin_depot(prepared.depot_id);
@@ -464,7 +473,7 @@ pub fn run(
             &log,
         );
         if outcome.cancelled {
-            register::remove_unfinished_acf(&req.game_library, req.app_id);
+            progress.stopped();
             return fail("cancelled");
         }
         if let Some(err) = outcome.error {
@@ -491,7 +500,7 @@ pub fn run(
     progress.phase(PHASE_SHARED);
     for ((prepared, install), &done) in shared_jobs.iter().zip(&recorded) {
         if cancelled() {
-            register::remove_unfinished_acf(&req.game_library, req.app_id);
+            progress.stopped();
             return fail("cancelled");
         }
         if done {
@@ -514,7 +523,7 @@ pub fn run(
             &log,
         );
         if outcome.cancelled {
-            register::remove_unfinished_acf(&req.game_library, req.app_id);
+            progress.stopped();
             return fail("cancelled");
         }
         if let Some(err) = outcome.error {
@@ -672,6 +681,20 @@ mod tests {
         progress.finish_depot(300);
         progress.depot(50);
         assert_eq!(*saved.lock().unwrap(), vec![100, 300]);
+    }
+
+    #[test]
+    fn a_stop_saves_how_far_the_download_got() {
+        let recorder = Recorder(Mutex::new(Vec::new()));
+        let saved = Mutex::new(Vec::new());
+        let mut progress = Progress::new(&recorder);
+        progress.save = Some(Box::new(|done| saved.lock().unwrap().push(done)));
+        progress.total.store(1000, Ordering::Relaxed);
+        progress.phase(PHASE_DOWNLOADING);
+        progress.depot(100);
+        progress.depot(250);
+        progress.stopped();
+        assert_eq!(*saved.lock().unwrap(), vec![100, 250]);
     }
 
     #[test]
