@@ -46,12 +46,15 @@ struct PressStyle: ButtonStyle {
 }
 
 // The focused cover's ring and glow, to put behind a cover of this size. `unit` sets how far off it the ring stands.
+// `corner` is the cover's own corner radius, for a ring that follows it, and `colors` run across it from the left.
 struct SelectionFrame: View {
     let cover: CGSize
     let unit: CGFloat
+    var corner: CGFloat?
+    var colors: [UInt32] = []
 
     var body: some View {
-        Image(uiImage: HomeArt.selection(cover: cover, unit: unit))
+        Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors))
             .resizable()
             .padding(-HomeArt.selectionReach * unit)
             .allowsHitTesting(false)
@@ -122,6 +125,8 @@ struct BarLine: View {
 // The top bar's right end: the account with the engine's state on its picture, the time, the battery, the network and
 // the controller. The account signs in, reconnects or restarts as its state asks; the rest opens quick settings.
 struct StatusCapsule: View {
+    // Each screen's mockup draws it its own way.
+    enum Style { case home, library }
     static let textColor = Color(hex: 0xc5ccda)
 
     @ObservedObject var service: SteamService
@@ -129,6 +134,7 @@ struct StatusCapsule: View {
     let layout: HomeLayout
     let quick: () -> Void
     let openSignIn: () -> Void
+    var style = Style.home
     @StateObject private var network = NetworkStatus()
     @State private var battery = UIDevice.current.batteryLevel
     @State private var charging = false
@@ -136,8 +142,13 @@ struct StatusCapsule: View {
     @State private var plugPulse = false
     @State private var batteryRead = false
 
+    private var library: Bool { style == .library }
+    private var measures: CapsuleMeasures { library ? .library : .home }
+    private var iconColor: Color { library ? Color(hex: 0xd4dfe9) : Self.textColor }
+
     var body: some View {
         let u = layout
+        let m = measures
         HStack(spacing: 0) {
             if let tap = statusTap {
                 Button {
@@ -150,6 +161,12 @@ struct StatusCapsule: View {
             } else {
                 account
             }
+            if library {
+                Rectangle()
+                    .fill(.white.opacity(0.18))
+                    .frame(width: u.line(2), height: u(33.6))
+                    .padding(.leading, u(m.timeGap))
+            }
             Button {
                 quick()
             } label: {
@@ -158,12 +175,12 @@ struct StatusCapsule: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Quick settings")
         }
-        .font(.system(size: u(29.4)).monospacedDigit())
-        .foregroundStyle(Self.textColor)
-        .padding(.leading, u(10.5))
-        .padding(.trailing, u(25))
-        .frame(height: u.barHeight)
-        .background(Glass(shape: Capsule(), rim: u.line(2.5), fill: 0.13))
+        .font(.system(size: u(m.text), weight: library ? .semibold : .regular).monospacedDigit())
+        .foregroundStyle(library ? .white : Self.textColor)
+        .padding(.leading, u(m.leading))
+        .padding(.trailing, u(m.trailing))
+        .frame(height: u(m.height))
+        .background(Glass(shape: Capsule(), rim: u.line(2.5), fill: library ? 0.1 : 0.13))
         .fixedSize()
         .animation(.easeInOut(duration: 0.25), value: padConnected)
         .onAppear {
@@ -180,33 +197,37 @@ struct StatusCapsule: View {
 
     private var account: some View {
         let u = layout
+        let m = measures
         let ready = statusColor == Palette.ready
-        return HStack(spacing: u(15)) {
-            BarAvatar(avatar: service.storeState.isSignedIn ? service.avatar : nil,
-                      ring: ready ? Color(hex: 0x64b59b) : statusColor,
-                      dot: ready ? Color(hex: 0x37c657) : statusColor, size: u(53.5))
+        // The home rings the picture and keeps a dot on it; the library's has only a dot when something is not ready.
+        let ring = library ? nil : ready ? Color(hex: 0x64b59b) : statusColor
+        let dot = !ready ? statusColor : library ? nil : Color(hex: 0x37c657)
+        return HStack(spacing: u(m.nameGap)) {
+            BarAvatar(avatar: service.storeState.isSignedIn ? service.avatar : nil, ring: ring, dot: dot,
+                      size: u(m.avatar))
             Text(statusText)
                 .lineLimit(1)
             if let action = statusAction {
                 Image(systemName: action.symbol).font(.system(size: u(22), weight: .bold))
             }
         }
-        .frame(height: u.barHeight)
+        .frame(height: u(m.height))
         .contentShape(Rectangle().inset(by: -8))
     }
 
     private var device: some View {
         let u = layout
+        let m = measures
         return HStack(spacing: 0) {
             TimelineView(.everyMinute) { context in
                 Text(context.date, format: .dateTime.hour().minute())
             }
-            .padding(.leading, u(36))
+            .padding(.leading, u(m.timeGap))
             if battery >= 0 {
                 batteryIcon
                     .scaleEffect(plugPulse ? 1.18 : 1)
                     .shadow(color: Palette.ready.opacity(plugPulse ? 0.9 : 0), radius: plugPulse ? 6 : 0)
-                    .padding(.leading, u(26))
+                    .padding(.leading, u(m.batteryGap))
                 if charging {
                     Image(systemName: "bolt.fill")
                         .font(.system(size: u(22), weight: .bold))
@@ -215,20 +236,35 @@ struct StatusCapsule: View {
                         .transition(.scale(scale: 0.1).combined(with: .opacity))
                 }
                 Text("\(Int((battery * 100).rounded()))%")
-                    .padding(.leading, u(13))
+                    .font(.system(size: u(m.percent)).monospacedDigit())
+                    .foregroundStyle(library ? Color(hex: 0x9fa9bb) : Self.textColor)
+                    .padding(.leading, u(m.percentGap))
             }
-            signal
-                .padding(.leading, u(24))
+            Group {
+                if library {
+                    // The system's glyph for the kind of connection; the mockup's is Wi-Fi.
+                    Image(systemName: network.symbol)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: u(34.4), height: u(28))
+                        .foregroundStyle(network.online ? iconColor : Palette.problem)
+                        .accessibilityLabel(network.online ? "Online" : "Offline")
+                } else {
+                    signal
+                }
+            }
+            .padding(.leading, u(m.networkGap))
             if padConnected {
                 Image(systemName: "gamecontroller.fill")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: u(39), height: u(28))
-                    .padding(.leading, u(22))
+                    .frame(width: u(m.padWidth), height: u(28))
+                    .foregroundStyle(iconColor)
+                    .padding(.leading, u(m.padGap))
                     .transition(.scale.combined(with: .opacity))
             }
         }
-        .frame(height: u.barHeight)
+        .frame(height: u(m.height))
         .contentShape(Rectangle().inset(by: -8))
     }
 
@@ -340,10 +376,23 @@ struct StatusCapsule: View {
     }
 }
 
+// A status capsule's measures, in mockup units.
+private struct CapsuleMeasures {
+    let height, leading, trailing, avatar, nameGap, text: CGFloat
+    let timeGap, batteryGap, percentGap, percent, networkGap, padGap, padWidth: CGFloat
+
+    static let home = CapsuleMeasures(height: 73.5, leading: 10.5, trailing: 25, avatar: 53.5, nameGap: 15,
+                                      text: 29.4, timeGap: 36, batteryGap: 26, percentGap: 13, percent: 29.4,
+                                      networkGap: 24, padGap: 22, padWidth: 39)
+    static let library = CapsuleMeasures(height: 71.4, leading: 9, trailing: 30.8, avatar: 54.8, nameGap: 14,
+                                         text: 32.7, timeGap: 25.2, batteryGap: 25.2, percentGap: 11.2, percent: 27.1,
+                                         networkGap: 23.8, padGap: 26.3, padWidth: 40)
+}
+
 private struct BarAvatar: View {
     let avatar: URL?
-    let ring: Color
-    let dot: Color
+    let ring: Color?
+    let dot: Color?
     let size: CGFloat
     @State private var image: CGImage?
     @Environment(\.displayScale) private var scale
@@ -355,7 +404,7 @@ private struct BarAvatar: View {
                 Image(decorative: image, scale: 1)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: size * 0.86, height: size * 0.86)
+                    .frame(width: size * (ring == nil ? 1 : 0.86), height: size * (ring == nil ? 1 : 0.86))
                     .clipShape(Circle())
             } else {
                 Image(systemName: "person.fill")
@@ -364,14 +413,18 @@ private struct BarAvatar: View {
             }
         }
         .frame(width: size, height: size)
-        .overlay(Circle().strokeBorder(ring, lineWidth: size * 0.06))
         .overlay {
-            Circle()
-                .fill(dot)
-                .frame(width: size * 0.25, height: size * 0.25)
-                .padding(size * 0.055)
-                .background(Circle().fill(Color(hex: 0x252d3b)))
-                .offset(x: size * 0.35, y: size * 0.35)
+            if let ring { Circle().strokeBorder(ring, lineWidth: size * 0.06) }
+        }
+        .overlay {
+            if let dot {
+                Circle()
+                    .fill(dot)
+                    .frame(width: size * 0.25, height: size * 0.25)
+                    .padding(size * 0.055)
+                    .background(Circle().fill(Color(hex: 0x252d3b)))
+                    .offset(x: size * 0.35, y: size * 0.35)
+            }
         }
         .task(id: avatar) {
             guard let avatar, let file = await RemoteImages.shared.file(for: avatar) else {
@@ -386,12 +439,18 @@ private struct BarAvatar: View {
 // Whether the device is online, for the capsule's signal.
 private final class NetworkStatus: ObservableObject {
     @Published private(set) var online = true
+    @Published private(set) var symbol = "wifi"
     private let monitor = NWPathMonitor()
 
     init() {
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
-            DispatchQueue.main.async { self?.online = online }
+            let symbol = !online ? "wifi.slash" : path.usesInterfaceType(.wifi) ? "wifi"
+                : path.usesInterfaceType(.cellular) ? "cellularbars" : "network"
+            DispatchQueue.main.async {
+                self?.online = online
+                self?.symbol = symbol
+            }
         }
         monitor.start(queue: DispatchQueue(label: "MetalDeck.network", qos: .utility))
     }

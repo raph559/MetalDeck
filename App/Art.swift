@@ -216,26 +216,35 @@ enum HomeArt {
     static let playReach: CGFloat = 50
     private static let cache = NSCache<NSString, UIImage>()
 
-    // The focused cover's frame: a ring of light standing off its edge, glowing both ways.
-    static func selection(cover: CGSize, unit: CGFloat) -> UIImage {
-        painted("selection \(cover.width) \(cover.height) \(unit)",
+    // The focused cover's frame: a ring of light standing off its edge, glowing both ways. Its colours run down it,
+    // or across it when `colors` are given.
+    static func selection(cover: CGSize, unit: CGFloat, corner: CGFloat? = nil, colors: [UInt32] = []) -> UIImage {
+        painted("selection \(cover.width) \(cover.height) \(unit) \(corner ?? -1) \(colors)",
                 size: CGSize(width: cover.width + 2 * selectionReach * unit,
                              height: cover.height + 2 * selectionReach * unit)) { context, size in
-            let ring = CGRect(origin: .zero, size: size)
-                .insetBy(dx: (selectionReach - 11 + 2.25) * unit, dy: (selectionReach - 11 + 2.25) * unit)
-            let path = UIBezierPath(roundedRect: ring, cornerRadius: 30 * unit).cgPath
+            let inset = (selectionReach - 11 + 2.25) * unit
+            let ring = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
+            // A given corner is the cover's: the ring turns around it, as far off as its sides are.
+            let radius = corner.map { $0 + (11 - 2.25) * unit } ?? 30 * unit
+            let path = UIBezierPath(roundedRect: ring, cornerRadius: radius).cgPath
             for (blur, alpha) in [(70.0, 0.75), (24.0, 0.95)] {
                 context.saveGState()
-                context.setShadow(offset: .zero, blur: blur * unit, color: color(0x1f9ee8, alpha).cgColor)
+                context.setShadow(offset: .zero, blur: blur * unit, color: color(colors.last ?? 0x1f9ee8, alpha).cgColor)
                 context.addPath(path)
                 context.setLineWidth(4.5 * unit)
-                context.setStrokeColor(color(0x6fd7f8).cgColor)
+                context.setStrokeColor(color(colors.first ?? 0x6fd7f8).cgColor)
                 context.strokePath()
                 context.restoreGState()
             }
-            stroke(context, path, width: 4.5 * unit, from: CGPoint(x: ring.midX, y: ring.minY),
-                   to: CGPoint(x: ring.midX, y: ring.maxY),
-                   colors: [(0, color(0x8fe2f6)), (0.4, color(0x6fd9fa)), (1, color(0x4a8fd8))])
+            if colors.count > 1 {
+                stroke(context, path, width: 4.5 * unit, from: CGPoint(x: ring.minX, y: ring.midY),
+                       to: CGPoint(x: ring.maxX, y: ring.midY),
+                       colors: colors.enumerated().map { (CGFloat($0) / CGFloat(colors.count - 1), color($1)) })
+            } else {
+                stroke(context, path, width: 4.5 * unit, from: CGPoint(x: ring.midX, y: ring.minY),
+                       to: CGPoint(x: ring.midX, y: ring.maxY),
+                       colors: [(0, color(0x8fe2f6)), (0.4, color(0x6fd9fa)), (1, color(0x4a8fd8))])
+            }
         }
     }
 
