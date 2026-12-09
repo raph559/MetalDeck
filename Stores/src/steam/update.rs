@@ -144,9 +144,19 @@ pub fn installed_manifests(library: &LibraryRoot, app_id: u32) -> Vec<(u32, u64)
 }
 
 /// The depots an update leaves as they are: the manifest the build now lists is the one the game has installed, so
-/// nothing in them changed and they are neither read nor fetched again, as the client does.
-pub fn unchanged_depots(before: &[(u32, u64)], now: &[(u32, u64)]) -> Vec<(u32, u64)> {
+/// nothing in them changed and they are neither read nor fetched again, as the client does. Only when the install was
+/// finished as the update began: an update stopped part way has already written over some of those files.
+pub fn unchanged_depots(before: &[(u32, u64)], now: &[(u32, u64)], finished_at_start: bool) -> Vec<(u32, u64)> {
+    if !finished_at_start {
+        return Vec::new();
+    }
     now.iter().copied().filter(|pair| before.contains(pair)).collect()
+}
+
+/// The app's manifest reads as a finished install, as the update begins.
+pub fn finished_install(library: &LibraryRoot, app_id: u32) -> bool {
+    kv::parse_file(&library.acf_path(app_id))
+        .is_some_and(|acf| crate::steam::register::state_is_finished(kv::get_u64(&acf, "StateFlags")))
 }
 
 fn same_name(name: &str) -> String {
@@ -324,8 +334,34 @@ mod tests {
     fn a_depot_whose_manifest_did_not_change_is_left_alone() {
         let before = [(10, 100), (11, 110), (12, 120)];
         let now = [(10, 100), (11, 111), (13, 130)];
-        assert_eq!(unchanged_depots(&before, &now), vec![(10, 100)]);
-        assert!(unchanged_depots(&[], &now).is_empty());
+        assert_eq!(unchanged_depots(&before, &now, true), vec![(10, 100)]);
+        assert!(unchanged_depots(&[], &now, true).is_empty());
+    }
+
+    #[test]
+    fn an_update_stopped_part_way_checks_every_depot_again() {
+        let before = [(10, 100), (11, 110)];
+        assert!(unchanged_depots(&before, &before, false).is_empty());
+    }
+
+    #[test]
+    fn the_install_is_finished_only_when_its_manifest_says_so() {
+        let root = scratch("finished");
+        let library = LibraryRoot { host: root.clone(), guest: "/lib".to_string() };
+        fs::create_dir_all(library.steamapps()).unwrap();
+        let write = |flags: &str| {
+            fs::write(library.acf_path(42), format!("\"AppState\"
+{{
+	\"StateFlags\"		\"{flags}\"
+}}
+")).unwrap();
+        };
+        write("4");
+        assert!(finished_install(&library, 42));
+        write("1030");
+        assert!(!finished_install(&library, 42));
+        assert!(!finished_install(&library, 7));
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

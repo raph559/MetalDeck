@@ -339,6 +339,7 @@ pub fn run(
     } else {
         Vec::new()
     };
+    let finished_at_start = updating && update::finished_install(&req.game_library, req.app_id);
     if takeover == Takeover::TookOver {
         journal.discard();
     }
@@ -453,7 +454,7 @@ pub fn run(
     // A depot the update leaves as it was counts as done, as one a stopped run finished does.
     if updating {
         let now: Vec<(u32, u64)> = game_depots.iter().map(|(p, _)| (p.depot_id, p.manifest_id)).collect();
-        for (depot, manifest) in update::unchanged_depots(&before, &now) {
+        for (depot, manifest) in update::unchanged_depots(&before, &now, finished_at_start) {
             journal.finish_depot(depot, manifest);
         }
     }

@@ -56,12 +56,14 @@ func parseUpdates(_ object: [String: Any]) -> [StoreUpdate]? {
     }
 }
 
-// The updates a check queues by itself: the games out of date by Steam's answer that the player hasn't stopped this
-// launch and that aren't already waiting or running, the most recently played first.
+// The updates queued by themselves: the games out of date by Steam's answer, and the ones whose update stopped part way
+// when MetalDeck closed, that the player hasn't stopped and that aren't already waiting or running, the most recently
+// played first.
 func autoUpdates(games: [UInt32: Game], current: [UInt32: UInt64], skipped: Set<UInt32>, waiting: [UInt32],
                  running: Set<UInt32>) -> [UInt32] {
-    let due = current.keys.compactMap { id -> Game? in
-        guard let game = games[id], updateAvailable(game, current: current[id]), !skipped.contains(id),
+    let candidates = Set(current.keys).union(games.values.filter(\.updating).map(\.id))
+    let due = candidates.compactMap { id -> Game? in
+        guard let game = games[id], game.updating || updateAvailable(game, current: current[id]), !skipped.contains(id),
               !waiting.contains(id), !running.contains(id) else { return nil }
         return game
     }
