@@ -398,9 +398,11 @@ func pagePlay(_ game: Game, service: SteamService) -> HomePlay {
     }
     if let download = service.downloads[game.id] {
         let title = download.total > 0 ? "\(Int(min(download.done, download.total) * 100 / download.total))%" : "Preparing"
-        return HomePlay(title: title, symbol: "arrow.down", enabled: false, busy: true)
+        return HomePlay(title: title, symbol: "arrow.down", enabled: false, busy: true, opensDownloads: true)
     }
-    if service.updateQueue.contains(game.id) { return HomePlay(title: "Queued", symbol: "clock", enabled: false) }
+    if service.updateQueue.contains(game.id) {
+        return HomePlay(title: "Queued", symbol: "clock", enabled: false, opensDownloads: true)
+    }
     switch game.install {
     case .installed:
         if service.hasUpdate(game) { return HomePlay(title: "Update", symbol: "arrow.triangle.2.circlepath", enabled: service.canInstall) }
@@ -430,7 +432,10 @@ private struct PagePlay: View {
         let size = p(CGSize(width: 364, height: 104))
         VStack(alignment: .leading, spacing: p(4)) {
             Button {
-                if needsSignIn(game, service: service) {
+                if play.opensDownloads {
+                    Feedback.play(.select)
+                    state.show(.downloads)
+                } else if needsSignIn(game, service: service) {
                     Feedback.play(.confirm)
                     state.cover = .signIn
                 } else {
@@ -478,7 +483,7 @@ private struct PagePlay: View {
                 .contentShape(Rectangle().inset(by: -6))
             }
             .buttonStyle(PressStyle())
-            .disabled(!play.enabled)
+            .disabled(!play.enabled && !play.opensDownloads)
             if let reason {
                 Text(reason)
                     .font(.system(size: p(21)).monospacedDigit())

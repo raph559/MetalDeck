@@ -605,7 +605,10 @@ final class InputRouter: HomeActions {
     private func pressPage(_ game: Game) {
         switch state.pageFocus.target {
         case .play?:
-            if needsSignIn(game, service: service) {
+            if pagePlay(game, service: service).opensDownloads {
+                Feedback.play(.select)
+                state.show(.downloads)
+            } else if needsSignIn(game, service: service) {
                 Feedback.play(.confirm)
                 state.cover = .signIn
             } else {

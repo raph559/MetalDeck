@@ -695,7 +695,7 @@ struct HomeScreen: View {
             switch state.pageFocus.target {
             case .play?:
                 let play = pagePlay(game, service: service)
-                if play.enabled { hints.append((.a, play.title)) }
+                if play.enabled { hints.append((.a, play.title)) } else if play.opensDownloads { hints.append((.a, "Downloads")) }
                 if game.isInstalled && game.launches.count > 1 { hints.append((.y, "Launch options")) }
             case .tool(let tool)?:
                 switch tool {
@@ -1860,6 +1860,7 @@ struct HomePlay: Equatable {
     let symbol: String
     let enabled: Bool
     var busy = false
+    var opensDownloads = false
 }
 
 @MainActor
