@@ -184,7 +184,7 @@ final class InputRouter: HomeActions {
                      menuOpen: state.menuOpen, pageOpen: state.page != nil, section: state.section,
                      keyboardOpen: state.keyboardOpen, signInShown: state.showsSignIn(service),
                      quitting: state.quitting, promptOpen: state.prompt != nil,
-                     launchShown: state.launchShow.map { !$0.back } ?? false)
+                     launchShown: state.launchShow.map { !$0.back } ?? false, editorOpen: TouchControls.shared.editing)
     }
 
     // The menus speak of the game over a game, and of the one starting while its picture fills the screen, so that
@@ -219,7 +219,12 @@ final class InputRouter: HomeActions {
 
     func updateGuestInput() {
         let was = guestGate.on
-        let on = guestGate.update(wanted: inputTarget(context) == .guest, buttonsHeld: pad.buttonsHeld)
+        let target = inputTarget(context)
+        let on = guestGate.update(wanted: target == .guest, buttonsHeld: pad.buttonsHeld)
+        let game = service.playing
+        TouchControls.shared.gameChanged(free: inGame && target == .guest, game: game,
+                                         family: TouchFamily(controllerSupport: game.flatMap { state.library.games[$0] }?
+                                             .details.controller != nil))
         if was && !on { pad.blockDirection() }
         guard on != guestApplied else { return }
         guestApplied = on
@@ -271,7 +276,7 @@ final class InputRouter: HomeActions {
                 state.keyboardOpen = false
                 pad.blockDirection()
             }
-        case .guest, .ignore, .boot, .modal, .signIn:
+        case .guest, .ignore, .boot, .modal, .signIn, .editor:
             break
         }
     }
@@ -289,6 +294,8 @@ final class InputRouter: HomeActions {
         switch inputTarget(context) {
         case .guest, .ignore:
             break
+        case .editor:
+            if button == .b { TouchControls.shared.finishEditing() }
         case .boot:
             state.endBoot()
         case .modal:

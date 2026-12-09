@@ -36,6 +36,8 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // In the screen's top right corner, past the safe area: its 36 point disc stays inside the display's rounded corner,
 // and the sensor housing is midway up a side, not in a corner.
 + (void)placeMenuButton:(UIButton *)button inView:(UIView *)view NS_SWIFT_NAME(placeMenuButton(_:in:));
+// The on-screen controls, over the whole display above the screen, under the menu button.
+- (void)addControlsView:(UIView *)view;
 @property(nonatomic) MetalScreenMode mode;
 // Whether the screen is in front of the home: the HUD and the keyboard follow it.
 @property(nonatomic) BOOL screenShown;

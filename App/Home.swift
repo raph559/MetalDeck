@@ -17,6 +17,16 @@ public final class MDHome: NSObject {
         model.router = router
         // A touch on the session screen's menu button opens the menu over the game as the PS button does.
         MetalSessionController.shared.menuHandler = { [weak router] in router?.openMenu() }
+        let touch = TouchControls.shared
+        touch.log = { [weak model] line in model?.append(line) }
+        touch.attach(to: MetalSessionController.shared, pad: pad)
+        touch.root = root
+        touch.gameName = { [weak state] appid in state?.library.games[appid]?.name }
+        touch.editorChanged = { [weak router] in router?.updateGuestInput() }
+        touch.editRequested = { [weak router] in
+            router?.dismissMenus()
+            touch.editInGame()
+        }
         pad.start()
         model.root = root
         model.service = service

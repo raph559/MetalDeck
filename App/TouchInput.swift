@@ -1,0 +1,294 @@
+import Foundation
+
+// The guest controller's state as the engine takes it (pinguin_native_gamepad in include/pinguin.h). Sticks point as
+// Linux's do, down and right positive, which is also how UIKit measures a finger.
+struct PadSnapshot: Equatable {
+    var buttons: UInt32 = 0
+    var lx: Int16 = 0
+    var ly: Int16 = 0
+    var rx: Int16 = 0
+    var ry: Int16 = 0
+    var lt: UInt8 = 0
+    var rt: UInt8 = 0
+    var hatX: Int8 = 0
+    var hatY: Int8 = 0
+}
+
+// The four directions of a d-pad or of a stick pressing keys, each held or not.
+struct Arms: Equatable {
+    var up = false
+    var down = false
+    var left = false
+    var right = false
+
+    var isEmpty: Bool { !(up || down || left || right) }
+
+    // In the order layouts keep them: up, down, left, right.
+    var list: [Bool] { [up, down, left, right] }
+
+    func union(_ other: Arms) -> Arms {
+        Arms(up: up || other.up, down: down || other.down, left: left || other.left, right: right || other.right)
+    }
+}
+
+// A finger's offset from a stick's centre as the stick's position, -1 to 1 on each axis: nothing within the dead zone,
+// and past it the rest of the reach spread over the whole range, the edge at most.
+func stickPosition(dx: Double, dy: Double, radius: Double, deadZone: Double) -> (x: Double, y: Double) {
+    let distance = (dx * dx + dy * dy).squareRoot()
+    guard radius > 0, distance > 0 else { return (0, 0) }
+    let zone = min(max(deadZone, 0), 0.95)
+    let reach = distance / radius
+    guard reach > zone else { return (0, 0) }
+    let scaled = min((reach - zone) / (1 - zone), 1)
+    return (dx / distance * scaled, dy / distance * scaled)
+}
+
+func axisValue(_ value: Double) -> Int16 {
+    Int16((min(max(value, -1), 1) * 32767).rounded())
+}
+
+// A trigger's pull with a finger `depth` points below its top: all the way at a touch when it has no travel.
+func triggerPull(depth: Double, travel: Double) -> Double {
+    guard travel > 0 else { return 1 }
+    return min(max(depth / travel, 0), 1)
+}
+
+func triggerValue(_ pull: Double) -> UInt8 {
+    UInt8((min(max(pull, 0), 1) * 255).rounded())
+}
+
+// What a trigger's pull presses when it isn't the controller's analog trigger: a key or a button goes down at half.
+let triggerPressPull = 0.5
+
+// The arms a finger on a d-pad presses: none near its middle, one along an arm, two between arms, where a diagonal
+// takes the 30 degrees between two arms' 60.
+func dpadArms(dx: Double, dy: Double, radius: Double) -> Arms {
+    let distance = (dx * dx + dy * dy).squareRoot()
+    guard radius > 0, distance >= radius * 0.2 else { return Arms() }
+    var degrees = atan2(dy, dx) * 180 / .pi
+    if degrees < 0 { degrees += 360 }
+    let nearest = (degrees / 90).rounded() * 90
+    if abs(degrees - nearest) > 30 {
+        return Arms(up: dy < 0, down: dy > 0, left: dx < 0, right: dx > 0)
+    }
+    switch Int(nearest) % 360 {
+    case 0: return Arms(right: true)
+    case 90: return Arms(down: true)
+    case 180: return Arms(left: true)
+    default: return Arms(up: true)
+    }
+}
+
+// A stick pressing keys or the d-pad: a direction comes on past half its reach and goes off again under 0.35, so it
+// doesn't flicker at the edge.
+func stickArms(x: Double, y: Double, held: Arms) -> Arms {
+    func past(_ on: Bool, _ value: Double) -> Bool { on ? value > 0.35 : value > 0.5 }
+    return Arms(up: past(held.up, -y), down: past(held.down, y), left: past(held.left, -x), right: past(held.right, x))
+}
+
+// The mouse's speed at a stick's full reach, in pixels a second, at a speed of 1: across the screen in about a second.
+let mouseSpeed = 1400.0
+
+// A stick moving the mouse: slow near the middle, for aiming, fast at the edge.
+func mouseVelocity(x: Double, y: Double, speed: Double) -> (x: Double, y: Double) {
+    let scale = (x * x + y * y).squareRoot() * mouseSpeed * speed
+    return (x * scale, y * scale)
+}
+
+// Motion goes out in whole pixels; what is left of a pixel waits for the next tick.
+struct MotionCarry {
+    private var x = 0.0
+    private var y = 0.0
+
+    mutating func step(vx: Double, vy: Double, seconds: Double) -> (dx: Int32, dy: Int32) {
+        x += vx * seconds
+        y += vy * seconds
+        let dx = x.rounded(.towardZero), dy = y.rounded(.towardZero)
+        x -= dx
+        y -= dy
+        return (Int32(dx), Int32(dy))
+    }
+
+    mutating func reset() {
+        x = 0
+        y = 0
+    }
+}
+
+// A stick's click: a second touch landing soon after a short first one holds it until that finger lifts.
+struct DoubleTap {
+    static let window: TimeInterval = 0.3
+    static let tapLength: TimeInterval = 0.25
+    private var tappedAt: TimeInterval?
+    private var downAt: TimeInterval?
+    private var moved = false
+    private var second = false
+
+    // A finger lands: whether it is the second of a double tap.
+    mutating func down(at time: TimeInterval) -> Bool {
+        second = tappedAt.map { time - $0 <= Self.window } ?? false
+        tappedAt = nil
+        downAt = time
+        moved = false
+        return second
+    }
+
+    // The stick left its dead zone: the touch is not a tap.
+    mutating func move() {
+        moved = true
+    }
+
+    mutating func up(at time: TimeInterval) {
+        if let downAt, !moved, !second, time - downAt <= Self.tapLength {
+            tappedAt = time
+        } else {
+            tappedAt = nil
+        }
+        downAt = nil
+        second = false
+    }
+}
+
+// Everything the controls hold at one moment: the controller, its Home with it, keys, mouse buttons, and the mouse's
+// motion.
+struct TouchFrame: Equatable {
+    private var base = PadSnapshot()
+    private var dpad = Arms()
+    private(set) var keys: Set<UInt32> = []
+    private(set) var mouse: Set<MouseButton> = []
+    // Pixels a second.
+    private(set) var motionX = 0.0
+    private(set) var motionY = 0.0
+
+    var pad: PadSnapshot {
+        var pad = base
+        pad.hatX = Int8((dpad.right ? 1 : 0) - (dpad.left ? 1 : 0))
+        pad.hatY = Int8((dpad.down ? 1 : 0) - (dpad.up ? 1 : 0))
+        return pad
+    }
+
+    var moving: Bool { motionX != 0 || motionY != 0 }
+
+    mutating func press(_ output: TouchOutput) {
+        switch output {
+        case .pad(let input): press(input)
+        case .key(let keysym): keys.insert(keysym)
+        case .mouse(let button): mouse.insert(button)
+        }
+    }
+
+    mutating func press(_ outputs: [TouchOutput]) {
+        for output in outputs { press(output) }
+    }
+
+    mutating func press(_ input: GamepadInput) {
+        switch input {
+        case .lt: base.lt = 255
+        case .rt: base.rt = 255
+        case .up: dpad.up = true
+        case .down: dpad.down = true
+        case .left: dpad.left = true
+        case .right: dpad.right = true
+        default: base.buttons |= input.bit ?? 0
+        }
+    }
+
+    // Two controls on one trigger: the further pulled.
+    mutating func pull(_ input: GamepadInput, _ value: UInt8) {
+        if input == .lt { base.lt = max(base.lt, value) }
+        if input == .rt { base.rt = max(base.rt, value) }
+    }
+
+    // Two controls on one stick: the further from its middle.
+    mutating func move(_ target: StickTarget, x: Double, y: Double) {
+        let ax = axisValue(x), ay = axisValue(y)
+        func further(_ cx: Int16, _ cy: Int16) -> Bool {
+            Double(ax) * Double(ax) + Double(ay) * Double(ay) > Double(cx) * Double(cx) + Double(cy) * Double(cy)
+        }
+        switch target {
+        case .leftStick:
+            if further(base.lx, base.ly) {
+                base.lx = ax
+                base.ly = ay
+            }
+        case .rightStick:
+            if further(base.rx, base.ry) {
+                base.rx = ax
+                base.ry = ay
+            }
+        case .dpad, .mouse, .keys:
+            break
+        }
+    }
+
+    mutating func press(arms: Arms, outputs: [[TouchOutput]]) {
+        for (index, held) in arms.list.enumerated() where held && outputs.indices.contains(index) {
+            press(outputs[index])
+        }
+    }
+
+    mutating func moveMouse(x: Double, y: Double) {
+        motionX += x
+        motionY += y
+    }
+}
+
+// What goes to the guest as the controls go from one frame to the next: what was let go first, then the controller,
+// then what is pressed. A key two controls hold stays down until both let go of it.
+enum TouchEvent: Equatable {
+    case pad(PadSnapshot)
+    case key(UInt32, down: Bool)
+    case mouse(MouseButton, down: Bool)
+}
+
+func touchEvents(from old: TouchFrame, to new: TouchFrame) -> [TouchEvent] {
+    var events: [TouchEvent] = []
+    let order = MouseButton.allCases
+    for key in old.keys.subtracting(new.keys).sorted() { events.append(.key(key, down: false)) }
+    for button in order where old.mouse.contains(button) && !new.mouse.contains(button) {
+        events.append(.mouse(button, down: false))
+    }
+    if old.pad != new.pad { events.append(.pad(new.pad)) }
+    for key in new.keys.subtracting(old.keys).sorted() { events.append(.key(key, down: true)) }
+    for button in order where new.mouse.contains(button) && !old.mouse.contains(button) {
+        events.append(.mouse(button, down: true))
+    }
+    return events
+}
+
+// Whether a point is on a control: in its round or rounded shape, give or take a margin. A floating stick takes the
+// whole area a finger starts it in.
+func controlContains(_ control: TouchControl, frame: CGRect, point: CGPoint, margin: Double) -> Bool {
+    let width = Double(frame.width), height = Double(frame.height)
+    let radius = control.kind == .stick && control.floating ? 0 : min(width, height) / 2
+    let inner = (x: Double(frame.minX) + radius, y: Double(frame.minY) + radius,
+                 maxX: Double(frame.maxX) - radius, maxY: Double(frame.maxY) - radius)
+    let px = Double(point.x), py = Double(point.y)
+    let dx = px < inner.x ? inner.x - px : px > inner.maxX ? px - inner.maxX : 0
+    let dy = py < inner.y ? inner.y - py : py > inner.maxY ? py - inner.maxY : 0
+    return (dx * dx + dy * dy).squareRoot() <= radius + margin
+}
+
+// On, off, or shown while no controller is connected.
+enum TouchControlsMode: Int, CaseIterable {
+    case automatic, on, off
+
+    var title: String {
+        switch self {
+        case .automatic: return "Automatic"
+        case .on: return "On"
+        case .off: return "Off"
+        }
+    }
+}
+
+// The controls show over a game in front with nothing drawn over it: always when on, in Automatic while no controller
+// is connected.
+func touchControlsShown(mode: TouchControlsMode, controllerConnected: Bool, gameInFront: Bool, covered: Bool) -> Bool {
+    guard gameInFront, !covered else { return false }
+    switch mode {
+    case .automatic: return !controllerConnected
+    case .on: return true
+    case .off: return false
+    }
+}

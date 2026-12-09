@@ -1,0 +1,616 @@
+import Foundation
+
+// What an on-screen control presses on the guest's controller, the Xbox 360 controller the engine serves. Guide opens
+// MetalDeck's menu, as the controller's own Home button does: the app keeps that button, so games never see it.
+enum GamepadInput: String, CaseIterable, Codable {
+    case a, b, x, y, lb, rb, lt, rt, back, start, guide, ls, rs, up, down, left, right
+
+    // Its bit in the engine's controller state (PINGUIN_PAD_ in include/pinguin.h); the triggers and the d-pad have
+    // values of their own.
+    var bit: UInt32? {
+        switch self {
+        case .a: return 1 << 0
+        case .b: return 1 << 1
+        case .x: return 1 << 2
+        case .y: return 1 << 3
+        case .lb: return 1 << 4
+        case .rb: return 1 << 5
+        case .back: return 1 << 6
+        case .start: return 1 << 7
+        case .guide: return 1 << 8
+        case .ls: return 1 << 9
+        case .rs: return 1 << 10
+        case .lt, .rt, .up, .down, .left, .right: return nil
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .a: return "A"
+        case .b: return "B"
+        case .x: return "X"
+        case .y: return "Y"
+        case .lb: return "LB"
+        case .rb: return "RB"
+        case .lt: return "LT"
+        case .rt: return "RT"
+        case .back: return "Back"
+        case .start: return "Start"
+        case .guide: return "Guide"
+        case .ls: return "LS"
+        case .rs: return "RS"
+        case .up: return "↑"
+        case .down: return "↓"
+        case .left: return "←"
+        case .right: return "→"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .a, .b, .x, .y: return "\(label) button"
+        case .lb: return "Left bumper"
+        case .rb: return "Right bumper"
+        case .lt: return "Left trigger"
+        case .rt: return "Right trigger"
+        case .back: return "Back"
+        case .start: return "Start"
+        case .guide: return "Guide (MetalDeck's menu)"
+        case .ls: return "Left stick click"
+        case .rs: return "Right stick click"
+        case .up: return "D-pad up"
+        case .down: return "D-pad down"
+        case .left: return "D-pad left"
+        case .right: return "D-pad right"
+        }
+    }
+}
+
+// Mouse buttons by X's numbers: 1 left, 2 middle, 3 right, 4 and 5 a step of the wheel.
+enum MouseButton: String, CaseIterable, Codable {
+    case left, right, middle, wheelUp, wheelDown
+
+    var number: Int32 {
+        switch self {
+        case .left: return 1
+        case .middle: return 2
+        case .right: return 3
+        case .wheelUp: return 4
+        case .wheelDown: return 5
+        }
+    }
+
+    // The wheel turns one step for each press; held, it stays where it went.
+    var isWheel: Bool { self == .wheelUp || self == .wheelDown }
+
+    var label: String {
+        switch self {
+        case .left: return "LMB"
+        case .right: return "RMB"
+        case .middle: return "MMB"
+        case .wheelUp: return "Wheel ↑"
+        case .wheelDown: return "Wheel ↓"
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .left: return "Left click"
+        case .right: return "Right click"
+        case .middle: return "Middle click"
+        case .wheelUp: return "Wheel up"
+        case .wheelDown: return "Wheel down"
+        }
+    }
+}
+
+// A key as X names it (its keysym), with what a control shows and what a list calls it.
+struct GuestKey: Equatable {
+    let keysym: UInt32
+    let label: String
+    let title: String
+
+    init(_ keysym: UInt32, _ label: String, _ title: String? = nil) {
+        self.keysym = keysym
+        self.label = label
+        self.title = title ?? label
+    }
+}
+
+// The keys a control can press, in the groups the mapping lists them in.
+let guestKeyGroups: [(title: String, keys: [GuestKey])] = [
+    ("Letters", (UInt32(0x61)...0x7a).map { GuestKey($0, String(UnicodeScalar($0 - 0x20)!)) }),
+    ("Numbers", (UInt32(0x30)...0x39).map { GuestKey($0, String(UnicodeScalar($0)!)) }),
+    ("Common", [
+        GuestKey(0x20, "Space"), GuestKey(0xff1b, "Esc", "Escape"), GuestKey(0xff0d, "Enter"),
+        GuestKey(0xff09, "Tab"), GuestKey(0xff08, "Bksp", "Backspace"), GuestKey(0xffe1, "Shift"),
+        GuestKey(0xffe3, "Ctrl", "Control"), GuestKey(0xffe9, "Alt"), GuestKey(0xffe5, "Caps", "Caps Lock"),
+        GuestKey(0xffeb, "Super"),
+    ]),
+    ("Arrows", [
+        GuestKey(0xff52, "↑", "Up arrow"), GuestKey(0xff54, "↓", "Down arrow"),
+        GuestKey(0xff51, "←", "Left arrow"), GuestKey(0xff53, "→", "Right arrow"),
+    ]),
+    ("Function", (UInt32(1)...12).map { GuestKey(0xffbd + $0, "F\($0)") }),
+    ("Editing", [
+        GuestKey(0xffff, "Del", "Delete"), GuestKey(0xff63, "Ins", "Insert"), GuestKey(0xff50, "Home"),
+        GuestKey(0xff57, "End"), GuestKey(0xff55, "PgUp", "Page Up"), GuestKey(0xff56, "PgDn", "Page Down"),
+    ]),
+    ("Symbols", [
+        GuestKey(0x2d, "-", "Minus"), GuestKey(0x3d, "=", "Equals"), GuestKey(0x5b, "[", "Left bracket"),
+        GuestKey(0x5d, "]", "Right bracket"), GuestKey(0x3b, ";", "Semicolon"), GuestKey(0x27, "'", "Quote"),
+        GuestKey(0x2c, ",", "Comma"), GuestKey(0x2e, ".", "Period"), GuestKey(0x2f, "/", "Slash"),
+        GuestKey(0x5c, "\\", "Backslash"), GuestKey(0x60, "`", "Grave"),
+    ]),
+]
+
+func guestKey(_ keysym: UInt32) -> GuestKey? {
+    for group in guestKeyGroups {
+        if let key = group.keys.first(where: { $0.keysym == keysym }) { return key }
+    }
+    return nil
+}
+
+// One thing a control presses: a controller input, a key or a mouse button. Kept as a short code, "pad:a",
+// "key:65307" or "mouse:left", so a layout file stays readable.
+enum TouchOutput: Hashable {
+    case pad(GamepadInput)
+    case key(UInt32)
+    case mouse(MouseButton)
+
+    init?(code: String) {
+        let parts = code.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2 else { return nil }
+        switch parts[0] {
+        case "pad":
+            guard let input = GamepadInput(rawValue: parts[1]) else { return nil }
+            self = .pad(input)
+        case "key":
+            guard let keysym = UInt32(parts[1]), keysym > 0 else { return nil }
+            self = .key(keysym)
+        case "mouse":
+            guard let button = MouseButton(rawValue: parts[1]) else { return nil }
+            self = .mouse(button)
+        default:
+            return nil
+        }
+    }
+
+    var code: String {
+        switch self {
+        case .pad(let input): return "pad:\(input.rawValue)"
+        case .key(let keysym): return "key:\(keysym)"
+        case .mouse(let button): return "mouse:\(button.rawValue)"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .pad(let input): return input.label
+        case .key(let keysym): return guestKey(keysym)?.label ?? String(format: "0x%X", keysym)
+        case .mouse(let button): return button.label
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .pad(let input): return input.title
+        case .key(let keysym): return guestKey(keysym).map { "\($0.title) key" } ?? String(format: "Key 0x%X", keysym)
+        case .mouse(let button): return button.title
+        }
+    }
+}
+
+extension TouchOutput: Codable {
+    init(from decoder: Decoder) throws {
+        let code = try decoder.singleValueContainer().decode(String.self)
+        guard let output = TouchOutput(code: code) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "unknown \(code)"))
+        }
+        self = output
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(code)
+    }
+}
+
+// What several outputs pressed at once show: Ctrl+S.
+func outputsLabel(_ outputs: [TouchOutput]) -> String {
+    outputs.isEmpty ? "None" : outputs.map(\.label).joined(separator: "+")
+}
+
+func outputsTitle(_ outputs: [TouchOutput]) -> String {
+    outputs.isEmpty ? "Nothing" : outputs.map(\.title).joined(separator: " + ")
+}
+
+// A control presses up to this many outputs at once.
+let maxOutputs = 4
+
+// The mapping's list: an output tapped is added, or taken out when it was there. A control keeps at least one; past
+// the most, the oldest goes.
+func togglingOutput(_ output: TouchOutput, in outputs: [TouchOutput]) -> [TouchOutput] {
+    if let index = outputs.firstIndex(of: output) {
+        guard outputs.count > 1 else { return outputs }
+        var kept = outputs
+        kept.remove(at: index)
+        return kept
+    }
+    return Array((outputs + [output]).suffix(maxOutputs))
+}
+
+enum TouchControlKind: String, CaseIterable, Codable {
+    case button, trigger, stick, dpad
+
+    var title: String {
+        switch self {
+        case .button: return "Button"
+        case .trigger: return "Trigger"
+        case .stick: return "Stick"
+        case .dpad: return "D-pad"
+        }
+    }
+}
+
+// What a stick moves: one of the controller's sticks, its d-pad, the mouse, or four keys.
+enum StickTarget: String, CaseIterable, Codable {
+    case leftStick, rightStick, dpad, mouse, keys
+
+    var title: String {
+        switch self {
+        case .leftStick: return "Left stick"
+        case .rightStick: return "Right stick"
+        case .dpad: return "D-pad"
+        case .mouse: return "Mouse"
+        case .keys: return "Keys"
+        }
+    }
+}
+
+enum TouchAnchor: String, Codable {
+    case start, center, end
+}
+
+// Where a control's centre is: so many points in from an edge of the safe area, or from its middle. A control keeps
+// its distance to the edge it is nearest on a screen of another size, and on either landscape side.
+struct TouchPlacement: Codable, Equatable {
+    var h: TouchAnchor
+    var x: Double
+    var v: TouchAnchor
+    var y: Double
+
+    init(h: TouchAnchor, x: Double, v: TouchAnchor, y: Double) {
+        self.h = h
+        self.x = x
+        self.v = v
+        self.y = y
+    }
+
+    // From a centre on screen: anchored to the edge of the third it is in, or to the middle.
+    init(center: CGPoint, in area: CGRect) {
+        let cx = Double(center.x), cy = Double(center.y)
+        let left = Double(area.minX), right = Double(area.maxX), width = Double(area.width)
+        let top = Double(area.minY), bottom = Double(area.maxY), height = Double(area.height)
+        if cx < left + width / 3 {
+            h = .start
+            x = cx - left
+        } else if cx > right - width / 3 {
+            h = .end
+            x = right - cx
+        } else {
+            h = .center
+            x = cx - (left + width / 2)
+        }
+        if cy < top + height / 3 {
+            v = .start
+            y = cy - top
+        } else if cy > bottom - height / 3 {
+            v = .end
+            y = bottom - cy
+        } else {
+            v = .center
+            y = cy - (top + height / 2)
+        }
+    }
+
+    func center(in area: CGRect) -> CGPoint {
+        let px: Double
+        switch h {
+        case .start: px = Double(area.minX) + x
+        case .center: px = Double(area.midX) + x
+        case .end: px = Double(area.maxX) - x
+        }
+        let py: Double
+        switch v {
+        case .start: py = Double(area.minY) + y
+        case .center: py = Double(area.midY) + y
+        case .end: py = Double(area.maxY) - y
+        }
+        return CGPoint(x: px, y: py)
+    }
+}
+
+// One control: where it is, its size in points, how opaque, and what it does.
+struct TouchControl: Equatable, Identifiable {
+    var id: Int
+    var kind: TouchControlKind
+    var place: TouchPlacement
+    // A fixed stick and a d-pad are round: their width is their size. A floating stick's width and height are the
+    // area a finger starts it in.
+    var width: Double
+    var height: Double
+    var opacity = 0.8
+    // A button or a trigger: what it presses, one output or several at once. A stick: what a double tap holds.
+    var outputs: [TouchOutput] = []
+    // A d-pad: what its arms press, up, down, left, right.
+    var arms: [[TouchOutput]] = []
+    var target = StickTarget.leftStick
+    var floating = false
+    // A floating stick's size, where the finger lands.
+    var stickSize = 120.0
+    // The share of the stick's reach in which it stays centred.
+    var deadZone = 0.1
+    // A stick on keys: up, down, left, right.
+    var keys: [UInt32] = []
+    // A stick on the mouse: its speed, as a share of mouseSpeed.
+    var speed = 1.0
+    // A trigger: how far down from its top a finger goes for a full pull; 0 pulls it all the way at a touch.
+    var travel = 0.0
+
+    init(id: Int, kind: TouchControlKind, place: TouchPlacement, width: Double, height: Double) {
+        self.id = id
+        self.kind = kind
+        self.place = place
+        self.width = width
+        self.height = height
+    }
+
+    var size: CGSize { CGSize(width: width, height: height) }
+
+    func frame(in area: CGRect) -> CGRect {
+        let center = place.center(in: area)
+        return CGRect(x: Double(center.x) - width / 2, y: Double(center.y) - height / 2, width: width, height: height)
+    }
+
+    // The trigger's analog input when it is the controller's: its pull is the value.
+    var analogTrigger: GamepadInput? {
+        guard kind == .trigger else { return nil }
+        for output in outputs {
+            if case .pad(let input) = output, input == .lt || input == .rt { return input }
+        }
+        return nil
+    }
+
+    // What the control shows on itself.
+    var label: String {
+        switch kind {
+        case .button, .trigger: return outputsLabel(outputs)
+        case .dpad: return ""
+        case .stick:
+            switch target {
+            case .leftStick: return "L"
+            case .rightStick: return "R"
+            case .dpad: return "D-pad"
+            case .mouse: return "Mouse"
+            // Up, left, down, right, so W, S, A, D read WASD.
+            case .keys:
+                return [0, 2, 1, 3].filter(keys.indices.contains).compactMap { guestKey(keys[$0])?.label }.joined()
+            }
+        }
+    }
+}
+
+extension TouchControl: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, place, width, height, opacity, outputs, arms, target, floating, stickSize, deadZone, keys, speed,
+             travel
+    }
+
+    // A field a later MetalDeck added, or one missing, takes its default; an output this one doesn't know is left out.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(Int.self, forKey: .id), kind: try c.decode(TouchControlKind.self, forKey: .kind),
+                  place: try c.decode(TouchPlacement.self, forKey: .place),
+                  width: try c.decode(Double.self, forKey: .width), height: try c.decode(Double.self, forKey: .height))
+        opacity = try c.decodeIfPresent(Double.self, forKey: .opacity) ?? opacity
+        outputs = (try c.decodeIfPresent([Lenient<TouchOutput>].self, forKey: .outputs) ?? []).compactMap(\.value)
+        arms = (try c.decodeIfPresent([[Lenient<TouchOutput>]].self, forKey: .arms) ?? []).map { $0.compactMap(\.value) }
+        target = (try? c.decodeIfPresent(StickTarget.self, forKey: .target)) ?? target
+        floating = try c.decodeIfPresent(Bool.self, forKey: .floating) ?? floating
+        stickSize = try c.decodeIfPresent(Double.self, forKey: .stickSize) ?? stickSize
+        deadZone = try c.decodeIfPresent(Double.self, forKey: .deadZone) ?? deadZone
+        keys = try c.decodeIfPresent([UInt32].self, forKey: .keys) ?? keys
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? speed
+        travel = try c.decodeIfPresent(Double.self, forKey: .travel) ?? travel
+    }
+}
+
+// A value that may not decode, so one bad entry doesn't lose the rest.
+struct Lenient<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) throws {
+        value = try? Value(from: decoder)
+    }
+}
+
+// The games a default layout is for: those Steam lists with controller support, where the controls are the
+// controller's, and the others, where they are keys and the mouse. The same rule as the engine's for a controller.
+enum TouchFamily: String, CaseIterable, Codable {
+    case controller, keyboard
+
+    init(controllerSupport: Bool) {
+        self = controllerSupport ? .controller : .keyboard
+    }
+
+    var title: String { self == .controller ? "Controller games" : "Keyboard and mouse games" }
+}
+
+struct TouchLayout: Equatable {
+    var controls: [TouchControl]
+
+    var nextID: Int { (controls.map(\.id).max() ?? 0) + 1 }
+
+    func control(_ id: Int) -> TouchControl? {
+        controls.first { $0.id == id }
+    }
+
+    mutating func update(_ control: TouchControl) {
+        guard let index = controls.firstIndex(where: { $0.id == control.id }) else { return }
+        controls[index] = control
+    }
+
+    mutating func remove(_ id: Int) {
+        controls.removeAll { $0.id == id }
+    }
+}
+
+extension TouchLayout: Codable {
+    private enum CodingKeys: String, CodingKey { case controls }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        controls = (try c.decodeIfPresent([Lenient<TouchControl>].self, forKey: .controls) ?? []).compactMap(\.value)
+    }
+}
+
+// MetalDeck's own layouts, before the player changes them. Distances are in points from the safe area's edges: the
+// sticks, the d-pad and the face buttons sit low for the thumbs, the triggers and bumpers high but clear of the menu
+// button in the top right corner, and Back, Guide and Start in the top middle.
+extension TouchLayout {
+    static func builtIn(_ family: TouchFamily) -> TouchLayout {
+        let keys = family == .keyboard
+        var controls: [TouchControl] = []
+        func add(_ kind: TouchControlKind, _ h: TouchAnchor, _ x: Double, _ v: TouchAnchor, _ y: Double,
+                 _ width: Double, _ height: Double, _ change: (inout TouchControl) -> Void) {
+            var control = TouchControl(id: controls.count + 1, kind: kind, place: TouchPlacement(h: h, x: x, v: v, y: y),
+                                       width: width, height: height)
+            change(&control)
+            controls.append(control)
+        }
+        func key(_ keysym: UInt32) -> [TouchOutput] { [.key(keysym)] }
+
+        add(.stick, .start, 105, .end, 150, 124, 124) {
+            $0.target = keys ? .keys : .leftStick
+            $0.keys = keys ? [0x77, 0x73, 0x61, 0x64] : []
+            $0.outputs = keys ? key(0xffe3) : [.pad(.ls)]
+        }
+        add(.dpad, .start, 205, .end, 62, 104, 104) {
+            $0.arms = keys ? [key(0xff52), key(0xff54), key(0xff51), key(0xff53)]
+                : [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
+        }
+        add(.stick, .end, 205, .end, 62, 104, 104) {
+            $0.target = keys ? .mouse : .rightStick
+            $0.outputs = keys ? [.mouse(.middle)] : [.pad(.rs)]
+        }
+        let face: [(GamepadInput, Double, Double, UInt32)] = [
+            (.a, 105, 102, 0x20), (.b, 57, 150, 0xffe1), (.x, 153, 150, 0x65), (.y, 105, 198, 0x71),
+        ]
+        for (input, x, y, keysym) in face {
+            add(.button, .end, x, .end, y, 54, 54) { $0.outputs = keys ? key(keysym) : [.pad(input)] }
+        }
+        add(.trigger, .start, 110, .start, 34, 84, 46) { $0.outputs = keys ? [.mouse(.right)] : [.pad(.lt)] }
+        add(.button, .start, 110, .start, 86, 84, 38) { $0.outputs = keys ? [.mouse(.wheelUp)] : [.pad(.lb)] }
+        add(.trigger, .end, 110, .start, 34, 84, 46) { $0.outputs = keys ? [.mouse(.left)] : [.pad(.rt)] }
+        add(.button, .end, 110, .start, 86, 84, 38) { $0.outputs = keys ? [.mouse(.wheelDown)] : [.pad(.rb)] }
+        add(.button, .center, -56, .start, 26, 52, 30) { $0.outputs = keys ? key(0xff09) : [.pad(.back)] }
+        add(.button, .center, 0, .start, 26, 36, 36) { $0.outputs = [.pad(.guide)] }
+        add(.button, .center, 56, .start, 26, 52, 30) { $0.outputs = keys ? key(0xff1b) : [.pad(.start)] }
+        return TouchLayout(controls: controls)
+    }
+}
+
+// Which layout is changed or used: a default for a family of games, or a game's own.
+enum TouchLayoutScope: Hashable {
+    case family(TouchFamily)
+    case game(UInt32)
+}
+
+// Every layout the player kept: the two defaults once changed, and the games that have their own. A game without its
+// own uses its family's default; a default never changed is MetalDeck's.
+struct TouchLayouts: Equatable {
+    private(set) var families: [String: TouchLayout] = [:]
+    private(set) var games: [String: TouchLayout] = [:]
+
+    func saved(_ scope: TouchLayoutScope) -> TouchLayout? {
+        switch scope {
+        case .family(let family): return families[family.rawValue]
+        case .game(let appid): return games[String(appid)]
+        }
+    }
+
+    // The family's default as it is now.
+    func layout(for family: TouchFamily) -> TouchLayout {
+        families[family.rawValue] ?? .builtIn(family)
+    }
+
+    // What a game plays with, and where that comes from.
+    func inUse(game appid: UInt32?, family: TouchFamily) -> (layout: TouchLayout, scope: TouchLayoutScope) {
+        if let appid, let own = games[String(appid)] { return (own, .game(appid)) }
+        return (layout(for: family), .family(family))
+    }
+
+    // What editing the scope starts from: a game without its own starts from its family's default.
+    func editing(_ scope: TouchLayoutScope, family: TouchFamily) -> TouchLayout {
+        switch scope {
+        case .family(let family): return layout(for: family)
+        case .game(let appid): return games[String(appid)] ?? layout(for: family)
+        }
+    }
+
+    mutating func save(_ layout: TouchLayout, for scope: TouchLayoutScope) {
+        switch scope {
+        case .family(let family): families[family.rawValue] = layout
+        case .game(let appid): games[String(appid)] = layout
+        }
+    }
+
+    // A game goes back to its family's default; a default goes back to MetalDeck's.
+    mutating func reset(_ scope: TouchLayoutScope) {
+        switch scope {
+        case .family(let family): families[family.rawValue] = nil
+        case .game(let appid): games[String(appid)] = nil
+        }
+    }
+
+    mutating func resetGames() {
+        games = [:]
+    }
+
+    var ownLayouts: Int { games.count }
+
+    static func read(_ url: URL) -> TouchLayouts {
+        guard let data = try? Data(contentsOf: url),
+              let layouts = try? JSONDecoder().decode(TouchLayouts.self, from: data) else { return TouchLayouts() }
+        return layouts
+    }
+
+    func write(_ url: URL) throws {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        try encoder.encode(self).write(to: url, options: .atomic)
+    }
+}
+
+extension TouchLayouts: Codable {
+    private enum CodingKeys: String, CodingKey { case version, families, games }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        families = (try c.decodeIfPresent([String: Lenient<TouchLayout>].self, forKey: .families) ?? [:])
+            .compactMapValues(\.value)
+            .filter { TouchFamily(rawValue: $0.key) != nil }
+        games = (try c.decodeIfPresent([String: Lenient<TouchLayout>].self, forKey: .games) ?? [:])
+            .compactMapValues(\.value)
+            .filter { UInt32($0.key) != nil }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(1, forKey: .version)
+        try c.encode(families, forKey: .families)
+        try c.encode(games, forKey: .games)
+    }
+}

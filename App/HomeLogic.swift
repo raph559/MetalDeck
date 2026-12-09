@@ -245,16 +245,20 @@ struct InputContext {
     var promptOpen = false
     // A game's picture fills the screen while it starts.
     var launchShown = false
+    // The on-screen controls' editor is over everything.
+    var editorOpen = false
 }
 
 enum InputTarget: Equatable {
-    case guest, ignore, boot, modal, prompt, power, quick, menu, page, keyboard, library, downloads, settings, signIn, home
+    case guest, ignore, boot, modal, prompt, power, quick, menu, page, keyboard, library, downloads, settings, signIn, home,
+         editor
 }
 
 // Where the controller's moves and presses go. Over a game, the menus drawn over it, and nothing while they fade out;
 // the startup takes every press, so none reaches the home under it. Once MetalDeck is quitting, nothing takes them.
 func inputTarget(_ context: InputContext) -> InputTarget {
     if context.quitting { return .ignore }
+    if context.editorOpen { return .editor }
     if context.screen != .none {
         guard context.screen == .game, context.overlayOpen else { return .guest }
         if context.powerOpen { return .power }
@@ -290,7 +294,7 @@ enum GuideAction: Equatable {
 // switches to the other. A test session keeps PS: its own menu stops it. Over a game only the menus drawn over it
 // count, not one left open on the home as the game came in front.
 func guideAction(_ context: InputContext, _ gesture: GuideGesture) -> GuideAction {
-    if context.quitting { return .none }
+    if context.quitting || context.editorOpen { return .none }
     var menuOpen = context.menuOpen, quickOpen = context.quickOpen
     switch context.screen {
     case .test: return .none
