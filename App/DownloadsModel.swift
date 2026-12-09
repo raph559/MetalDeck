@@ -1,0 +1,188 @@
+import Foundation
+
+// Downloads' column: every download, or one kind.
+enum DownloadsFilter: Int, CaseIterable, Equatable {
+    case all, downloading, paused, installed
+
+    var title: String {
+        switch self {
+        case .all: return "All Downloads"
+        case .downloading: return "Downloading"
+        case .paused: return "Paused"
+        case .installed: return "Installed"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .all: return "tray.full.fill"
+        case .downloading: return "arrow.down.circle.fill"
+        case .paused: return "pause.circle.fill"
+        case .installed: return "checkmark.circle.fill"
+        }
+    }
+
+    func shows(_ group: DownloadGroup) -> Bool {
+        switch self {
+        case .all: return true
+        case .downloading: return group == .downloading
+        case .paused: return group == .paused
+        case .installed: return group == .installed
+        }
+    }
+}
+
+enum DownloadGroup: Equatable {
+    case downloading, paused, installed
+
+    var title: String {
+        switch self {
+        case .downloading: return "Downloading"
+        case .paused: return "Paused"
+        case .installed: return "Installed"
+        }
+    }
+}
+
+extension DownloadEntry {
+    var group: DownloadGroup {
+        switch status {
+        case .active: return .downloading
+        case .paused: return .paused
+        case .installed: return .installed
+        }
+    }
+}
+
+func downloadCount(_ entries: [DownloadEntry], _ filter: DownloadsFilter) -> Int {
+    entries.lazy.filter { filter.shows($0.group) }.count
+}
+
+// The filter's entries by group, in the order downloadEntries gives them.
+func downloadSections(_ entries: [DownloadEntry], _ filter: DownloadsFilter)
+    -> [(group: DownloadGroup, entries: [DownloadEntry])] {
+    [DownloadGroup.downloading, .paused, .installed].compactMap { group in
+        guard filter.shows(group) else { return nil }
+        let members = entries.filter { $0.group == group }
+        return members.isEmpty ? nil : (group, members)
+    }
+}
+
+// Where the controller is on Downloads: the column or the list. Which entry of the list it is on is HomeState's
+// downloadsFocus, kept by id while entries come and go.
+struct DownloadsPlace: Equatable {
+    private(set) var filter = DownloadsFilter.all
+    private(set) var inColumn = false
+    // Which way the last change of filter went, for the list's transition.
+    private(set) var move = ShelfMove.down
+
+    mutating func show(_ next: DownloadsFilter) {
+        guard next != filter else { return }
+        move = next.rawValue > filter.rawValue ? .down : .up
+        filter = next
+    }
+
+    @discardableResult
+    mutating func moveInColumn(by step: Int) -> Bool {
+        guard let next = DownloadsFilter(rawValue: filter.rawValue + step) else { return false }
+        show(next)
+        return true
+    }
+
+    mutating func cycle(by step: Int) {
+        let all = DownloadsFilter.allCases
+        show(all[((filter.rawValue + step) % all.count + all.count) % all.count])
+    }
+
+    mutating func toColumn() {
+        inColumn = true
+    }
+
+    // Into the list, when it has anything.
+    @discardableResult
+    mutating func enter(count: Int) -> Bool {
+        guard count > 0 else { return false }
+        inColumn = false
+        return true
+    }
+
+    // An empty list leaves the controller in the column.
+    mutating func fit(count: Int) {
+        if count == 0 { inColumn = true }
+    }
+}
+
+// What an entry's card says: its state, what is done, and how fast it goes.
+struct DownloadLines: Equatable {
+    let state: String
+    let done: String
+    let pace: String
+}
+
+func downloadLines(_ entry: DownloadEntry, rate: Double?) -> DownloadLines {
+    func part(_ done: Int64, of total: Int64) -> String {
+        let percent = Int((Double(min(done, total)) / Double(total) * 100).rounded(.down))
+        return "\(percent)% · \(formatSize(bytes: min(done, total))) of \(formatSize(bytes: total))"
+    }
+    switch entry.status {
+    case .active(let download):
+        switch download.phase {
+        case "preparing":
+            return DownloadLines(state: "Preparing", done: "Connecting to Steam's servers", pace: "")
+        case "registering":
+            return DownloadLines(state: "Finishing", done: "Adding the game to the library", pace: "")
+        default:
+            let state = download.phase == "shared" ? "Shared files" : "Downloading"
+            guard download.total > 0 else { return DownloadLines(state: state, done: "Working out the size", pace: "") }
+            var pace = ""
+            if let rate {
+                pace = formatRate(bytesPerSecond: rate)
+                if let left = remainingSeconds(done: download.done, total: download.total, bytesPerSecond: rate) {
+                    pace += " · " + formatRemaining(seconds: left)
+                }
+            }
+            return DownloadLines(state: state, done: part(download.done, of: download.total), pace: pace)
+        }
+    case .paused(let done, let total):
+        return DownloadLines(state: "Paused", done: done > 0 && total > 0 ? part(done, of: total) : "Partly downloaded",
+                             pace: "")
+    case .installed:
+        if case .installed(_, let bytes) = entry.game.install, bytes > 0 {
+            return DownloadLines(state: "Installed", done: formatSize(bytes: bytes), pace: "")
+        }
+        return DownloadLines(state: "Installed", done: "Ready to play", pace: "")
+    }
+}
+
+enum DownloadOption: Equatable {
+    case pause, resume, remove, play, page
+
+    var title: String {
+        switch self {
+        case .pause: return "Pause"
+        case .resume: return "Resume"
+        case .remove: return "Remove download"
+        case .play: return "Play"
+        case .page: return "Game page"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .pause: return "pause.fill"
+        case .resume: return "arrow.down"
+        case .remove: return "trash"
+        case .play: return "play.fill"
+        case .page: return "info.circle"
+        }
+    }
+}
+
+// Options' answers for an entry: what X does when it can, removing a paused download, and the game's page.
+func downloadOptions(_ entry: DownloadEntry, canAct: Bool) -> [DownloadOption] {
+    switch entry.status {
+    case .active: return [.pause, .page]
+    case .paused: return (canAct ? [.resume] : []) + [.remove, .page]
+    case .installed: return (canAct ? [.play] : []) + [.page]
+    }
+}

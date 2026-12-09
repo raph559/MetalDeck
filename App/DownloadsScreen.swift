@@ -12,9 +12,10 @@ func downloadSummary(library: Library, service: SteamService) -> DownloadSummary
 }
 
 extension DownloadEntry {
+    // X on the entry: a running download stops where it is and waits under Paused.
     var action: (title: String, symbol: String) {
         switch status {
-        case .active: return ("Cancel", "xmark")
+        case .active: return ("Pause", "pause.fill")
         case .paused: return ("Resume", "arrow.down")
         case .installed: return ("Play", "play.fill")
         }
@@ -30,31 +31,61 @@ extension DownloadEntry {
             return service.canPlay && game.canRunHere && game.isInstalled && !service.uninstalling.contains(game.id)
         }
     }
+
+    var fraction: Double? {
+        progress.map { min(max(Double($0.done) / Double($0.total), 0), 1) }
+    }
 }
 
+// Downloads in the language of Settings: the shared column with the kinds of download and the games' storage, the
+// running download large with its game's art, and the others in cards. The controller moves over the column and the
+// list; a frame of light glides to the entry it is on.
 struct DownloadsScreen: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
     let insets: EdgeInsets
+    // The parts come in one after the other once the screen is up.
+    @State private var entered = false
+    @State private var freeSpace: Int64?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var rowLight
+
+    // In Settings' mockup pixels: where the list is cut as it scrolls under the title, and the first header's top.
+    private static let listTop: CGFloat = 112
+    private static let firstHeader: CGFloat = 149.3
 
     var body: some View {
         let entries = downloadEntries(library: state.library, service: service)
-        ZStack(alignment: .topLeading) {
-            Palette.background
-            LinearGradient(colors: [Palette.accent.opacity(0.12), .clear], startPoint: .top, endPoint: .center)
-            ScreenColumn(insets: insets) { width in
-                VStack(alignment: .leading, spacing: 0) {
-                    header(entries)
-                        .headerRow(insets)
-                        .padding(.top, insets.top + 10)
-                    if entries.isEmpty {
-                        empty
-                    } else {
-                        list(entries, width: width)
-                    }
+        let place = state.downloadsPlace
+        let shown = downloadSections(entries, place.filter).flatMap(\.entries)
+        GeometryReader { geometry in
+            let s = SettingsLayout(size: geometry.size, insets: insets)
+            ZStack(alignment: .topLeading) {
+                LibraryBackground()
+                list(s, place: place, entries: entries)
+                    .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: s(74)), delay: 0.08,
+                                       calm: reduceMotion))
+                header(s)
+                    .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: -s(27)), delay: 0.04,
+                                       calm: reduceMotion))
+                column(s, place: place, entries: entries)
+                    .modifier(Entrance(shown: entered, offset: CGSize(width: -s(100), height: 0), delay: 0,
+                                       calm: reduceMotion))
+                if pad.connected {
+                    PadHints(glyphs: pad.glyphs, hints: hints(place, shown: shown), unit: s.scale)
+                        .padding(.trailing, max(edgeRowMargin(insets.trailing), s(28)))
+                        .padding(.bottom, max(insets.bottom, s(28)))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .allowsHitTesting(false)
+                        .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: s(60)), delay: 0.12,
+                                           calm: reduceMotion))
+                        .transition(.opacity)
                 }
             }
+            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            .animation(.easeInOut(duration: 0.25), value: pad.connected)
+            .onAppear { DispatchQueue.main.async { entered = true } }
         }
         .ignoresSafeArea()
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
@@ -63,250 +94,436 @@ struct DownloadsScreen: View {
                 state.show(.home)
             }
         })
-        .onAppear { state.downloadsFocus.update(entries.map(\.id)) }
-        .onChange(of: entries.map(\.id)) { ids in state.downloadsFocus.update(ids) }
+        // The free space falls as games are written: read it again every few seconds while the screen shows.
+        .task {
+            while !Task.isCancelled {
+                freeSpace = await deviceFreeSpace()
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+        .onAppear { follow(shown) }
+        .onChange(of: shown.map(\.id)) { _ in follow(shown) }
     }
 
-    private func header(_ entries: [DownloadEntry]) -> some View {
-        HStack(spacing: 12) {
-            Button {
-                Feedback.play(.back)
-                state.show(.home)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.backward")
-                    Text("Home")
-                }
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Palette.primary.opacity(0.85))
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(.ultraThinMaterial, in: Capsule())
-            }
-            .buttonStyle(.plain)
+    // The focus stays on its entry, or on the one now at its place, and leaves an empty list for the column.
+    private func follow(_ shown: [DownloadEntry]) {
+        state.downloadsFocus.update(shown.map(\.id))
+        state.downloadsPlace.fit(count: shown.count)
+    }
+
+    private func column(_ s: SettingsLayout, place: DownloadsPlace, entries: [DownloadEntry]) -> some View {
+        let m = s.column
+        let places = DownloadsFilter.allCases.map { filter in
+            ColumnPlace(title: filter.title, symbol: filter.symbol, count: downloadCount(entries, filter))
+        }
+        return SideColumn(layout: m, back: "Home", places: places, selected: place.filter.rawValue,
+                          focused: pad.connected && place.inColumn,
+                          home: { state.show(.home) },
+                          choose: { index in
+                              if let filter = DownloadsFilter(rawValue: index) { state.downloadsPlace.show(filter) }
+                          }) {
+            StorageFoot(layout: m, storage: LibraryStorage(games: installedBytes(state.library), free: freeSpace),
+                        installed: state.library.installed.count)
+        }
+    }
+
+    private func header(_ s: SettingsLayout) -> some View {
+        let m = s.column
+        return ZStack(alignment: .topLeading) {
             Text("Downloads")
-                .font(.system(size: 22, weight: .bold))
-                .foregroundStyle(Palette.primary)
-            Spacer(minLength: 8)
-            if let summary = downloadSummary(library: state.library, service: service), !summary.paused {
-                Text(summaryText(summary))
-                    .font(.system(size: 13, weight: .medium).monospacedDigit())
-                    .foregroundStyle(Palette.secondary)
+                .font(.system(size: m(73), weight: .bold))
+                .tracking(m.closing(73, by: 0.01))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .place(x: s(588) + s.shift, y: m(55), width: s(600), height: m(89), alignment: .leading)
+            StatusCapsule(service: service, padConnected: pad.connected, layout: HomeLayout(size: s.size, insets: insets),
+                          quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn }, style: .library)
+                .place(x: 0, y: m(55), width: s.size.width - s(84), height: m(89), alignment: .trailing)
+        }
+        .frame(width: s.size.width, height: m(144), alignment: .topLeading)
+    }
+
+    // The filter's downloads. Another filter comes in from the side of the column it lies on.
+    private func list(_ s: SettingsLayout, place: DownloadsPlace, entries: [DownloadEntry]) -> some View {
+        let left = s.column.sidebarWidth
+        let top = s(Self.listTop)
+        let width = max(s.size.width - left, 0), height = max(s.size.height - top, 0)
+        return ZStack(alignment: .topLeading) {
+            filtered(s, place: place, entries: entries, width: width)
+                .frame(width: width, height: height, alignment: .topLeading)
+                .id(place.filter)
+                .transition(filterTransition(s, move: place.move))
+        }
+        .place(x: left, y: top, width: width, height: height, alignment: .topLeading)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.9),
+                   value: place.filter)
+    }
+
+    private func filterTransition(_ s: SettingsLayout, move: ShelfMove) -> AnyTransition {
+        let removal = AnyTransition.opacity.animation(.easeOut(duration: 0.14))
+        guard !reduceMotion else { return .asymmetric(insertion: .opacity, removal: removal) }
+        let insertion: AnyTransition = move == .up ? .offset(y: -s(60)) : .offset(y: s(60))
+        return .asymmetric(insertion: insertion.combined(with: .opacity), removal: removal)
+    }
+
+    @ViewBuilder
+    private func filtered(_ s: SettingsLayout, place: DownloadsPlace, entries: [DownloadEntry],
+                          width: CGFloat) -> some View {
+        let sections = downloadSections(entries, place.filter)
+        if sections.isEmpty {
+            empty(s, filter: place.filter)
+                .transition(.opacity)
+        } else {
+            // Speeds and times left move on each second.
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                sectionsView(s, sections: sections, place: place, width: width,
+                             now: ProcessInfo.processInfo.systemUptime)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func sectionsView(_ s: SettingsLayout, sections: [(group: DownloadGroup, entries: [DownloadEntry])],
+                              place: DownloadsPlace, width: CGFloat, now: TimeInterval) -> some View {
+        let shown = sections.flatMap(\.entries)
+        let focusedID = pad.connected && !place.inColumn ? state.downloadsFocus.id : nil
+        let leading = s(587) + s.shift - s.column.sidebarWidth
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: s(48.3)) {
+                    ForEach(sections, id: \.group) { section in
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(section.group.title.uppercased())
+                                    .sectionTitle(s)
+                                Spacer(minLength: s(20))
+                                if section.group == .downloading {
+                                    Text("Keep MetalDeck on screen")
+                                        .font(.system(size: s(26)))
+                                        .tracking(s.closing(26))
+                                        .foregroundStyle(Color(hex: 0x8f97a7))
+                                }
+                            }
+                            .padding(.leading, s(1))
+                            .padding(.bottom, s(15.6))
+                            entriesView(s, section: section, focusedID: focusedID, now: now)
+                        }
+                        .id("section \(section.group.title)")
+                    }
+                }
+                .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: focusedID)
+                .animation(.easeInOut(duration: 0.3), value: shown.map(\.id))
+                .padding(.leading, leading)
+                .padding(.trailing, s(136))
+                .padding(.top, s(Self.firstHeader - Self.listTop))
+                .padding(.bottom, s(150) + insets.bottom)
+                .frame(width: width, alignment: .leading)
+            }
+            .onChange(of: focusedID) { id in
+                guard let id else { return }
+                // The first entry of a section brings its header into view with it.
+                let first = sections.first { $0.entries.first?.id == id }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                    proxy.scrollTo(first.map { "section \($0.group.title)" } ?? AnyHashable(id), anchor: nil)
+                }
             }
         }
     }
 
-    private func summaryText(_ summary: DownloadSummary) -> String {
-        let games = summary.count == 1 ? "1 game" : "\(summary.count) games"
-        guard let fraction = summary.fraction else { return "Downloading \(games)" }
-        return "Downloading \(games) · \(Int((fraction * 100).rounded(.down)))% · Keep MetalDeck on screen"
-    }
-
-    private var empty: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "arrow.down.circle")
-                .font(.system(size: 40, weight: .light))
-                .foregroundStyle(Palette.secondary)
-            Text("No downloads")
-                .font(.system(size: 20, weight: .semibold))
-                .foregroundStyle(Palette.primary)
-            Text("Games you install show here, with their speed and the time left.")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.secondary)
-                .multilineTextAlignment(.center)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.bottom, max(insets.bottom, 12) + 40)
-    }
-
-    private func list(_ entries: [DownloadEntry], width: CGFloat) -> some View {
-        TimelineView(.periodic(from: .now, by: 1)) { _ in
-            let now = ProcessInfo.processInfo.systemUptime
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
-                            if index == 0 || group(entries[index - 1]) != group(entry) {
-                                Text(group(entry))
-                                    .font(.system(size: 13, weight: .semibold))
-                                    .foregroundStyle(Palette.secondary)
-                                    .padding(.top, index == 0 ? 4 : 14)
-                                    .padding(.leading, 4)
-                            }
-                            DownloadRow(entry: entry, rate: service.rate(of: entry.id, at: now),
-                                        focused: pad.connected && state.downloadsFocus.id == entry.id,
-                                        canAct: entry.canAct(service), pad: pad,
-                                        open: {
-                                            Feedback.play(.select)
-                                            state.page = entry.id
-                                        },
-                                        act: { state.actions?.downloadAction(entry.id) })
-                                .id(entry.id)
+    // The running download that started first stands large; the others, and the other kinds, sit in a card.
+    @ViewBuilder
+    private func entriesView(_ s: SettingsLayout, section: (group: DownloadGroup, entries: [DownloadEntry]),
+                             focusedID: UInt32?, now: TimeInterval) -> some View {
+        let large = section.group == .downloading ? section.entries.first : nil
+        let rest = large == nil ? section.entries : Array(section.entries.dropFirst())
+        VStack(alignment: .leading, spacing: s(24)) {
+            if let large {
+                DownloadHero(entry: large, lines: downloadLines(large, rate: service.rate(of: large.id, at: now)),
+                             canAct: large.canAct(service), focused: focusedID == large.id, layout: s, light: rowLight,
+                             act: { act(large) }, open: { open(large) }, options: { options(large) })
+                    .id(large.id)
+                    .transition(.opacity)
+            }
+            if !rest.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(Array(rest.enumerated()), id: \.element.id) { index, entry in
+                        DownloadRow(entry: entry, lines: downloadLines(entry, rate: service.rate(of: entry.id, at: now)),
+                                    canAct: entry.canAct(service), focused: focusedID == entry.id, layout: s,
+                                    light: rowLight, act: { act(entry) }, open: { open(entry) },
+                                    options: { options(entry) })
+                            .id(entry.id)
+                            .transition(reduceMotion ? .opacity : .settingRow)
+                        if index < rest.count - 1 {
+                            Rectangle()
+                                .fill(Color.white.opacity(0.08))
+                                .frame(height: s.line(2))
+                                .padding(.horizontal, s(32))
                         }
                     }
-                    .frame(width: width, alignment: .leading)
-                    .padding(.top, 16)
-                    .padding(.bottom, max(insets.bottom, 16) + 56)
                 }
-                .frame(width: width)
-                .onAppear { follow(with: proxy, animated: false) }
-                .onChange(of: pad.connected) { _ in follow(with: proxy, animated: false) }
-                .onChange(of: state.downloadsFocus.id) { _ in follow(with: proxy, animated: true) }
-                // A finished or resumed download changes group and keeps the focus: the list follows it.
-                .onChange(of: entries.firstIndex(where: { $0.id == state.downloadsFocus.id })) { _ in
-                    follow(with: proxy, animated: true)
-                }
+                .cardBackground(s)
             }
         }
     }
 
-    // With a controller the focused row stays on screen; without one the list stays where the finger left it.
-    private func follow(with proxy: ScrollViewProxy, animated: Bool) {
-        guard pad.connected, let id = state.downloadsFocus.id else { return }
-        if animated {
-            withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .center) }
-        } else {
-            proxy.scrollTo(id, anchor: .center)
+    private func empty(_ s: SettingsLayout, filter: DownloadsFilter) -> some View {
+        let (title, line): (String, String) = {
+            switch filter {
+            case .all: return ("No downloads", "Games you install show here, with their speed and the time left.")
+            case .downloading: return ("Nothing downloading", "Install a game from the Library or from its page.")
+            case .paused: return ("Nothing paused", "A download you pause waits here, ready to go on.")
+            case .installed: return ("Nothing installed yet", "Games installed since MetalDeck opened show here.")
+            }
+        }()
+        return VStack(spacing: s(22)) {
+            Image(systemName: filter.symbol)
+                .resizable()
+                .scaledToFit()
+                .frame(width: s(84), height: s(84))
+                .foregroundStyle(Color(hex: 0x40a6f3))
+            Text(title)
+                .font(.system(size: s(40), weight: .bold))
+                .tracking(s.closing(40, by: 0.015))
+                .foregroundStyle(.white)
+            Text(line)
+                .font(.system(size: s(28)))
+                .tracking(s.closing(28))
+                .foregroundStyle(Color(hex: 0xacb5c2))
+                .multilineTextAlignment(.center)
+            if filter == .all {
+                Button {
+                    Feedback.play(.select)
+                    state.openLibrary()
+                } label: {
+                    ValuePill(layout: s, leading: 30, trailing: 30, spacing: 14) {
+                        Image(systemName: "square.grid.2x2")
+                        Text("Open the Library")
+                    }
+                }
+                .buttonStyle(PressStyle())
+                .padding(.top, s(8))
+            }
         }
+        .padding(.horizontal, s(60))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.bottom, s(150))
     }
 
-    private func group(_ entry: DownloadEntry) -> String {
-        switch entry.status {
-        case .active: return "Downloading"
-        case .paused: return "Paused"
-        case .installed: return "Installed"
+    private func hints(_ place: DownloadsPlace, shown: [DownloadEntry]) -> [PadHint] {
+        let filter = PadHint(buttons: [.leftShoulder, .rightShoulder], label: "Filter")
+        let back = PadHint(buttons: [.b], label: "Back")
+        guard !place.inColumn, let entry = shown.first(where: { $0.id == state.downloadsFocus.id }) else {
+            return (shown.isEmpty ? [] : [PadHint(buttons: [.a], label: "Select")]) + [back, filter]
         }
+        var hints = [PadHint(buttons: [.a], label: "Details")]
+        if entry.canAct(service) { hints.append(PadHint(buttons: [.x], label: entry.action.title)) }
+        return hints + [PadHint(buttons: [.menu], label: "Options"), back, filter]
+    }
+
+    // A tap opens the game's page as A does.
+    private func open(_ entry: DownloadEntry) {
+        Feedback.play(.select)
+        state.page = entry.id
+    }
+
+    private func act(_ entry: DownloadEntry) {
+        state.actions?.downloadAction(entry.id)
+    }
+
+    private func options(_ entry: DownloadEntry) {
+        Feedback.play(.select)
+        state.askDownloadOptions(entry, service: service)
     }
 }
 
-private struct DownloadRow: View {
+// The running download: its game's art across the card, its name or logo, its bar, and how far and how fast it goes.
+private struct DownloadHero: View {
     let entry: DownloadEntry
-    let rate: Double?
-    let focused: Bool
+    let lines: DownloadLines
     let canAct: Bool
-    @ObservedObject var pad: PadInput
-    let open: () -> Void
+    let focused: Bool
+    let layout: SettingsLayout
+    let light: Namespace.ID
     let act: () -> Void
+    let open: () -> Void
+    let options: () -> Void
 
     var body: some View {
-        HStack(spacing: 16) {
-            ArtView(url: entry.game.art.cover, game: entry.game, side: 96)
-                .frame(width: 56, height: 84)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    Text(entry.game.name)
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(Palette.primary)
+        let s = layout
+        let game = entry.game
+        let shape = RoundedRectangle(cornerRadius: s(26), style: .continuous)
+        ZStack(alignment: .bottomLeading) {
+            ArtView(url: game.art.hero ?? game.art.heroBlur ?? game.art.cover, game: game, side: s(1280))
+            LinearGradient(colors: [Color(hex: 0x0a111f, opacity: 0.94), Color(hex: 0x0a111f, opacity: 0.6),
+                                    Color(hex: 0x0a111f, opacity: 0.15)], startPoint: .leading, endPoint: .trailing)
+            LinearGradient(colors: [.clear, Color(hex: 0x0a111f, opacity: 0.75)], startPoint: .center, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: s(16)) {
+                Text(lines.state.uppercased())
+                    .font(.system(size: s(24), weight: .semibold))
+                    .tracking(s(1.4))
+                    .foregroundStyle(Color(hex: 0x8fe2f6))
+                    .contentTransition(.opacity)
+                if let logo = game.art.logo {
+                    ArtView(url: logo, game: game, side: s(560), fit: true, placeholder: false)
+                        .frame(maxWidth: s(520), maxHeight: s(100), alignment: .leading)
+                        .accessibilityLabel(game.name)
+                } else {
+                    Text(game.name)
+                        .font(.system(size: s(49), weight: .bold))
+                        .tracking(s.closing(49, by: 0.015))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
-                    Text(phase)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(phaseColor)
+                        .minimumScaleFactor(0.6)
                 }
-                if let fraction {
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.1))
-                        GeometryReader { geometry in
-                            Capsule()
-                                .fill(isPaused ? Palette.secondary : Palette.accent)
-                                .frame(width: geometry.size.width * CGFloat(fraction))
-                        }
-                    }
-                    .frame(height: 5)
-                    .frame(maxWidth: 420)
-                } else if case .active = entry.status {
-                    ProgressView()
-                        .progressViewStyle(.linear)
-                        .tint(Palette.accent)
-                        .frame(maxWidth: 420)
+                ProgressLine(fraction: entry.fraction, paused: false, height: s(14))
+                    .padding(.top, s(6))
+                HStack(spacing: s(20)) {
+                    Text(lines.done)
+                        .foregroundStyle(.white)
+                    Spacer(minLength: s(20))
+                    Text(lines.pace)
+                        .foregroundStyle(Color(hex: 0xacb5c2))
                 }
-                Text(detail)
-                    .font(.system(size: 13).monospacedDigit())
-                    .foregroundStyle(Palette.secondary)
-                    .lineLimit(1)
+                .font(.system(size: s(29), weight: .medium).monospacedDigit())
+                .tracking(s.closing(29))
+                .lineLimit(1)
             }
-            Spacer(minLength: 12)
-            Button {
-                act()
-            } label: {
-                HStack(spacing: 6) {
-                    if pad.connected, let glyph = pad.glyphs[.x] { Image(systemName: glyph) }
-                    Image(systemName: entry.action.symbol)
-                    Text(entry.action.title)
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(canAct ? Palette.primary : Palette.secondary)
-                .padding(.horizontal, 14)
-                .frame(height: 36)
-                .background(Color.white.opacity(canAct ? 0.12 : 0.05), in: Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(!canAct)
+            .padding(s(40))
         }
-        .padding(12)
+        .frame(maxWidth: .infinity)
+        .frame(height: s(340))
+        .clipShape(shape)
+        .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: s.line(2)))
+        .overlay(alignment: .topTrailing) {
+            ActionPill(title: entry.action.title, symbol: entry.action.symbol, enabled: canAct, layout: s, act: act)
+                .padding(s(32))
+        }
         .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(focused ? Palette.accent.opacity(0.22) : Color.white.opacity(0.04))
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.white.opacity(focused ? 0.3 : 0.05), lineWidth: focused ? 1.5 : 1)
+            if focused {
+                RowLight(layout: s, corner: 33)
+                    .padding(-s(7))
+                    .matchedGeometryEffect(id: "row light", in: light)
+                    .transition(.opacity)
+            }
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
-        .animation(.easeOut(duration: 0.15), value: focused)
+        .onLongPressGesture(perform: options)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(focused ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, open)
     }
+}
 
-    private var isPaused: Bool {
-        if case .paused = entry.status { return true }
-        return false
-    }
+// Another download: its cover, its name, how far it got and how fast it goes, and what X does to it.
+private struct DownloadRow: View {
+    let entry: DownloadEntry
+    let lines: DownloadLines
+    let canAct: Bool
+    let focused: Bool
+    let layout: SettingsLayout
+    let light: Namespace.ID
+    let act: () -> Void
+    let open: () -> Void
+    let options: () -> Void
 
-    private var fraction: Double? {
-        entry.progress.map { min(max(Double($0.done) / Double($0.total), 0), 1) }
-    }
-
-    private var phase: String {
-        switch entry.status {
-        case .active(let download):
-            switch download.phase {
-            case "preparing": return "Preparing"
-            case "shared": return "Shared files"
-            case "registering": return "Finishing"
-            default: return "Downloading"
-            }
-        case .paused: return "Paused"
-        case .installed: return "Installed"
-        }
-    }
-
-    private var phaseColor: Color {
-        switch entry.status {
-        case .active: return Palette.accent
-        case .paused: return Palette.waiting
-        case .installed: return Palette.ready
-        }
-    }
-
-    private var detail: String {
-        switch entry.status {
-        case .active(let download):
-            guard download.total > 0, download.phase != "preparing" else { return "Connecting to Steam's servers" }
-            if download.phase == "registering" { return "Adding the game to the library" }
-            var parts = ["\(formatSize(bytes: min(download.done, download.total))) of \(formatSize(bytes: download.total))"]
-            if let rate {
-                parts.append(formatRate(bytesPerSecond: rate))
-                if let left = remainingSeconds(done: download.done, total: download.total, bytesPerSecond: rate) {
-                    parts.append(formatRemaining(seconds: left))
+    var body: some View {
+        let s = layout
+        HStack(spacing: 0) {
+            ArtView(url: entry.game.art.cover, game: entry.game, side: s(108))
+                .frame(width: s(72), height: s(108))
+                .clipShape(RoundedRectangle(cornerRadius: s(10), style: .continuous))
+                .padding(.leading, s(32))
+                .padding(.trailing, s(28))
+            VStack(alignment: .leading, spacing: s(8)) {
+                Text(entry.game.name)
+                    .font(.system(size: s(32.5), weight: .semibold))
+                    .tracking(s.closing(32.5))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text([lines.done, lines.pace].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: s(26)).monospacedDigit())
+                    .tracking(s.closing(26))
+                    .foregroundStyle(Color(hex: 0xacb5c2))
+                    .lineLimit(1)
+                if entry.group != .installed {
+                    ProgressLine(fraction: entry.fraction, paused: entry.group == .paused, height: s(10))
+                        .frame(maxWidth: s(560))
+                        .padding(.top, s(6))
                 }
             }
-            return parts.joined(separator: " · ")
-        case .paused:
-            guard let progress = entry.progress else { return "Partly downloaded" }
-            return "\(formatSize(bytes: min(progress.done, progress.total))) of \(formatSize(bytes: progress.total))"
-        case .installed:
-            if case .installed(_, let bytes) = entry.game.install, bytes > 0 { return formatSize(bytes: bytes) }
-            return "Ready to play"
+            Spacer(minLength: s(24))
+            ActionPill(title: entry.action.title, symbol: entry.action.symbol, enabled: canAct, layout: s, act: act)
+                .padding(.trailing, s(32))
         }
+        .padding(.vertical, s(21))
+        .frame(minHeight: s(150))
+        .background {
+            if focused {
+                RowLight(layout: s, corner: 19)
+                    .padding(s(7))
+                    .matchedGeometryEffect(id: "row light", in: light)
+                    .transition(.opacity)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .onLongPressGesture(perform: options)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(focused ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, open)
+    }
+}
+
+// What X does, as a pill a finger can press too.
+private struct ActionPill: View {
+    let title: String
+    let symbol: String
+    let enabled: Bool
+    let layout: SettingsLayout
+    let act: () -> Void
+
+    var body: some View {
+        let s = layout
+        Button(action: act) {
+            ValuePill(layout: s, leading: 26, trailing: 28, spacing: 14) {
+                Image(systemName: symbol)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: s(22), height: s(22))
+                Text(title)
+                    .contentTransition(.opacity)
+            }
+            .opacity(enabled ? 1 : 0.45)
+        }
+        .buttonStyle(PressStyle())
+        .disabled(!enabled)
+        .animation(.easeInOut(duration: 0.2), value: title)
+        .accessibilityLabel(title)
+    }
+}
+
+// A download's bar in the frame's colours, grey once paused; empty while the size is still unknown.
+private struct ProgressLine: View {
+    let fraction: Double?
+    let paused: Bool
+    let height: CGFloat
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.14))
+                if let fraction {
+                    Capsule()
+                        .fill(paused ? AnyShapeStyle(Color(hex: 0x8b94a6))
+                                     : AnyShapeStyle(LinearGradient(colors: [Color(hex: 0x4ff0f8), Color(hex: 0x2f8cf0)],
+                                                                    startPoint: .leading, endPoint: .trailing)))
+                        .frame(width: max(geometry.size.width * CGFloat(fraction), height))
+                }
+            }
+        }
+        .frame(height: height)
+        .animation(.easeOut(duration: 0.5), value: fraction)
+        .animation(.easeInOut(duration: 0.3), value: paused)
     }
 }

@@ -89,7 +89,7 @@ struct LibraryScreen: View {
             }
         })
         .task(id: [installedBytes(state.library), Int64(service.downloads.count)]) {
-            freeSpace = await Self.deviceFreeSpace()
+            freeSpace = await deviceFreeSpace()
         }
         .task(id: service.storeState.account) {
             await state.readCollections(signedIn: service.storeState.isSignedIn)
@@ -123,15 +123,6 @@ struct LibraryScreen: View {
         guard state.wantsSearchField else { return }
         state.wantsSearchField = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { searchFocused = true }
-    }
-
-    // The space left for apps the user installs, as the install question counts it.
-    private static func deviceFreeSpace() async -> Int64? {
-        let folder: URL = MetalSessionController.engine.supportDirectory()
-        return await Task.detached(priority: .utility) { () -> Int64? in
-            let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            return values?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
-        }.value
     }
 
     private func sidebar(_ m: LibraryLayout) -> some View {

@@ -96,8 +96,18 @@ struct LibrarySidebar: View {
     }
 }
 
-// Under the Library's tabs: what the games take of the device, and its bar.
-private struct StorageFoot: View {
+// The space left for apps the user installs, as the install question counts it.
+@MainActor
+func deviceFreeSpace() async -> Int64? {
+    let folder: URL = MetalSessionController.engine.supportDirectory()
+    return await Task.detached(priority: .utility) { () -> Int64? in
+        let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage.flatMap { $0 > 0 ? $0 : nil }
+    }.value
+}
+
+// Under the Library's tabs, and Downloads': what the games take of the device, and its bar.
+struct StorageFoot: View {
     let layout: LibraryLayout
     let storage: LibraryStorage
     let installed: Int

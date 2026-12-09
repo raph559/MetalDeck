@@ -195,7 +195,6 @@ final class InputRouter: HomeActions {
     private var quickItems: [SettingItem] {
         state.settings.quickItems(inGame: menuOverGame) { [weak self] in self?.showKeyboard() }
     }
-    private var downloadIDs: [UInt32] { downloadEntries(library: state.library, service: service).map(\.id) }
 
     // Said once, the first time a controller is on the home with nothing else asked.
     private func offerPSButtonHelp() {
@@ -250,7 +249,7 @@ final class InputRouter: HomeActions {
         case .settings:
             moveSettings(direction)
         case .downloads:
-            if vertical && state.downloadsFocus.move(by: step, in: downloadIDs) { Feedback.play(.move) }
+            moveDownloads(direction)
         case .home:
             if state.focus.move(direction) { Feedback.play(.move) }
         case .page:
@@ -382,20 +381,7 @@ final class InputRouter: HomeActions {
         case .library:
             pressLibrary(button)
         case .downloads:
-            switch button {
-            case .a:
-                if let id = focusedDownload() {
-                    Feedback.play(.select)
-                    state.page = id
-                }
-            case .x:
-                if let id = focusedDownload() { downloadAction(id) }
-            case .b:
-                Feedback.play(.back)
-                state.show(.home)
-            case .menu: openMenu()
-            default: break
-            }
+            pressDownloads(button)
         case .settings:
             pressSettings(button)
         case .signIn:
@@ -429,12 +415,6 @@ final class InputRouter: HomeActions {
             default: break
             }
         }
-    }
-
-    private func focusedDownload() -> UInt32? {
-        let ids = downloadIDs
-        state.downloadsFocus.update(ids)
-        return state.downloadsFocus.id
     }
 
     private func switchTab(_ button: PadButton) {

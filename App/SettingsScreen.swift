@@ -217,7 +217,7 @@ struct SettingsScreen: View {
                     .modifier(Entrance(shown: entered, offset: CGSize(width: -s(100), height: 0), delay: 0,
                                        calm: reduceMotion))
                 if pad.connected {
-                    SettingsHints(glyphs: pad.glyphs, hints: hints(place), unit: s.scale)
+                    PadHints(glyphs: pad.glyphs, hints: hints(place), unit: s.scale)
                         .padding(.trailing, max(edgeRowMargin(insets.trailing), s(28)))
                         .padding(.bottom, max(insets.bottom, s(28)))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -334,23 +334,23 @@ struct SettingsScreen: View {
     }
 
     // What A does on the row the controller is on, and the buttons that work everywhere on Settings.
-    private func hints(_ place: SettingsPlace) -> [SettingsHint] {
-        var hints: [SettingsHint] = []
+    private func hints(_ place: SettingsPlace) -> [PadHint] {
+        var hints: [PadHint] = []
         if place.inColumn {
-            hints.append(SettingsHint(buttons: [.a], label: "Select"))
+            hints.append(PadHint(buttons: [.a], label: "Select"))
         } else {
             let items = settingsSections(place.category, state: state, service: service).flatMap(\.items)
             if items.indices.contains(place.row) {
                 switch settingsRowKind(items[place.row]) {
-                case .toggle: hints.append(SettingsHint(buttons: [.a], label: "Switch"))
-                case .choice: hints.append(SettingsHint(buttons: [.a], label: "Change"))
-                case .action: hints.append(SettingsHint(buttons: [.a], label: "Open"))
+                case .toggle: hints.append(PadHint(buttons: [.a], label: "Switch"))
+                case .choice: hints.append(PadHint(buttons: [.a], label: "Change"))
+                case .action: hints.append(PadHint(buttons: [.a], label: "Open"))
                 case .info: break
                 }
             }
         }
-        return hints + [SettingsHint(buttons: [.b], label: "Back"),
-                        SettingsHint(buttons: [.leftShoulder, .rightShoulder], label: "Category")]
+        return hints + [PadHint(buttons: [.b], label: "Back"),
+                        PadHint(buttons: [.leftShoulder, .rightShoulder], label: "Category")]
     }
 
     // A tap changes the setting as A does, and puts the controller there.
@@ -362,16 +362,16 @@ struct SettingsScreen: View {
     }
 }
 
-struct SettingsHint: Identifiable {
+struct PadHint: Identifiable {
     let buttons: [PadButton]
     let label: String
     var id: String { label }
 }
 
 // The controller's buttons and what they do here, on the dark pill the other screens use; LB and RB share a hint.
-private struct SettingsHints: View {
+struct PadHints: View {
     let glyphs: [PadButton: String]
-    let hints: [SettingsHint]
+    let hints: [PadHint]
     let unit: CGFloat
 
     var body: some View {
@@ -414,12 +414,9 @@ private struct SettingsCard: View {
 
     var body: some View {
         let s = layout
-        let shape = RoundedRectangle(cornerRadius: s(26), style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             Text(section.title.uppercased())
-                .font(.system(size: s(27), weight: .semibold))
-                .tracking(s(1.2))
-                .foregroundStyle(Color(hex: 0x8f97a7))
+                .sectionTitle(s)
                 .padding(.leading, s(1))
                 .padding(.bottom, s(15.6))
             VStack(spacing: 0) {
@@ -435,9 +432,24 @@ private struct SettingsCard: View {
                     }
                 }
             }
-            .background(shape.fill(Color.white.opacity(0.072)))
-            .overlay(shape.strokeBorder(Color.white.opacity(0.09), lineWidth: s.line(2)))
+            .cardBackground(s)
         }
+    }
+}
+
+extension View {
+    // Settings' card: a faint glass with a thin rim.
+    func cardBackground(_ s: SettingsLayout) -> some View {
+        let shape = RoundedRectangle(cornerRadius: s(26), style: .continuous)
+        return background(shape.fill(Color.white.opacity(0.072)))
+            .overlay(shape.strokeBorder(Color.white.opacity(0.09), lineWidth: s.line(2)))
+    }
+
+    // A section's name over its card, as Settings' mockup writes it.
+    func sectionTitle(_ s: SettingsLayout) -> some View {
+        font(.system(size: s(27), weight: .semibold))
+            .tracking(s(1.2))
+            .foregroundStyle(Color(hex: 0x8f97a7))
     }
 }
 
@@ -482,7 +494,7 @@ private struct SettingsRow: View {
         .frame(minHeight: s(132))
         .background {
             if focused {
-                RowLight(layout: s)
+                RowLight(layout: s, corner: 19)
                     .padding(s(7))
                     .matchedGeometryEffect(id: "row light", in: light)
                     .transition(.opacity)
@@ -498,12 +510,14 @@ private struct SettingsRow: View {
 
 // The frame on the row the controller is on, in the column's colours. Drawn as lines, not a painted glow, so it keeps
 // its shape as it glides between rows of different heights.
-private struct RowLight: View {
+struct RowLight: View {
     let layout: SettingsLayout
+    // In the mockup's pixels.
+    let corner: CGFloat
 
     var body: some View {
         let s = layout
-        let shape = RoundedRectangle(cornerRadius: s(19), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: s(corner), style: .continuous)
         let edge = LinearGradient(colors: [Color(hex: 0x4ff0f8), Color(hex: 0x2f8cf0)], startPoint: .leading,
                                   endPoint: .trailing)
         shape.fill(LinearGradient(colors: [Color(hex: 0x144c60), Color(hex: 0x203f54), Color(hex: 0x1d3856)],
@@ -534,7 +548,7 @@ private struct SettingsControl: View {
             stepper("\(Int((level * 100).rounded()))%", back: level > 0, forward: level < 1)
         case .action(let text, _):
             if let text {
-                SettingsPill(layout: s, leading: 27, trailing: 26, spacing: 20) {
+                ValuePill(layout: s, leading: 27, trailing: 26, spacing: 20) {
                     Text(text)
                         .lineLimit(1)
                         .contentTransition(.opacity)
@@ -557,7 +571,7 @@ private struct SettingsControl: View {
     // ‹ value ›: the arrows step it, a tap on the row goes round.
     private func stepper(_ value: String, back: Bool, forward: Bool) -> some View {
         let s = layout
-        return SettingsPill(layout: s, leading: 6, trailing: 6, spacing: 4) {
+        return ValuePill(layout: s, leading: 6, trailing: 6, spacing: 4) {
             arrow("chevron.left", enabled: back, by: -1)
             Text(value)
                 .monospacedDigit()
@@ -596,7 +610,7 @@ private struct SettingsControl: View {
 }
 
 // The pill a value sits in, as the account's does in the mockup. Paddings and spacing are in the mockup's pixels.
-private struct SettingsPill<Content: View>: View {
+struct ValuePill<Content: View>: View {
     let layout: SettingsLayout
     let leading: CGFloat
     let trailing: CGFloat
