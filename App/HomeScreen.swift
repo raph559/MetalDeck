@@ -568,7 +568,8 @@ struct HomeScreen: View {
             Backdrop(layout: layout)
             if !state.showsSignIn(service), state.rows.indices.contains(state.focus.row) {
                 CoverLights(games: state.rows[state.focus.row], row: state.focus.row, column: state.focus.column,
-                            layout: layout, scroll: state.rowScroll, book: state.lightBook)
+                            layout: layout, animation: state.focusAnimation, scroll: state.rowScroll,
+                            book: state.lightBook)
             }
             // The home steps back while another screen or a game's page is in front of it; its room stays.
             let covered = state.section != .home || state.page != nil
@@ -792,6 +793,8 @@ private struct CoverLights: View {
     let row: Int
     let column: Int
     let layout: HomeLayout
+    // The focus's own: even while a held direction runs through the covers.
+    let animation: Animation
     @ObservedObject var scroll: RowScroll
     @ObservedObject var book: LightBook
 
@@ -813,7 +816,7 @@ private struct CoverLights: View {
                     }
                 }
             }
-            .animation(.spring(response: 0.34, dampingFraction: 0.86), value: column)
+            .animation(animation, value: column)
             .animation(.easeOut(duration: 0.4), value: book.lights.count)
             .offset(x: -x)
             .id(row)
@@ -1066,42 +1069,47 @@ private struct CoverRow: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 0) {
                         ForEach(Array(games.enumerated()), id: \.element.id) { position, game in
-                            card(game, at: position, open: open, focused: position == column)
+                            card(game, at: position, open: open, column: column)
                         }
                     }
-                    // The ring glides to the focused cover's place, worked out from the row's layout rather than read
-                    // from the cover, which the row lets go once it scrolls off: its light behind the covers it passes,
-                    // its line over them.
-                    .background(alignment: .topLeading) {
+                    // The ring glides from cover to cover: its light behind the covers it passes, its line over them.
+                    .backgroundPreferenceValue(FocusedCover.self) { cover in
                         if let column, !calm {
-                            SelectionFrame(cover: u(CoverSize.focused), unit: u.unit, line: false)
-                                .frame(width: u(CoverSize.focused.width), height: u(CoverSize.focused.height))
-                                .offset(ringPlace(column))
-                                .transition(.opacity)
+                            RingPlace(cover: cover, otherwise: ringPlace(column), size: u(CoverSize.focused),
+                                      column: column, animation: state.focusAnimation) {
+                                SelectionFrame(cover: u(CoverSize.focused), unit: u.unit, line: false)
+                            }
+                            .transition(.opacity)
                         }
                     }
-                    .overlay(alignment: .topLeading) {
+                    .overlayPreferenceValue(FocusedCover.self) { cover in
                         if let column, !calm {
-                            SelectionLine(cover: u(CoverSize.focused), unit: u.unit)
-                                .frame(width: u(CoverSize.focused.width), height: u(CoverSize.focused.height))
-                                .offset(ringPlace(column))
-                                .transition(.opacity)
+                            RingPlace(cover: cover, otherwise: ringPlace(column), size: u(CoverSize.focused),
+                                      column: column, animation: state.focusAnimation) {
+                                SelectionLine(cover: u(CoverSize.focused), unit: u.unit)
+                            }
+                            .transition(.opacity)
                         }
                     }
                     .frame(height: u(open ? RowHeight.openCovers : CoverSize.other.height), alignment: .top)
-                    .padding(.leading, Self.leading(open, u))
-                    // Scrolling ends with the last cover at the content's right margin.
-                    .padding(.trailing, Self.trailing(open, u))
+                    .padding(.leading, Self.leading(open, u) + Self.aside(u))
+                    // Scrolling ends with the last cover at the content's right margin, past the room the focused
+                    // cover takes beyond its slot.
+                    .padding(.trailing, Self.trailing(open, u) + (open ? Self.aside(u) : 0))
                     .padding(.top, u(Self.roomAbove))
                     .padding(.bottom, u(Self.roomBelow))
                 }
                 .padding(.top, -u(Self.roomAbove))
                 .padding(.bottom, -u(Self.roomBelow))
+                // Reaching past the screen's left edge by as much as a cover is drawn right of its slot, so the row
+                // keeps drawing a cover while any of it shows.
+                .padding(.leading, -Self.aside(u))
                 .modifier(ReportsScroll { x in
                     scrolled.x = x
                     if state.focus.row == index { state.rowScroll.report(row: index, x: x) }
                 })
-                .animation(.spring(response: 0.34, dampingFraction: 0.86), value: column)
+                // In step with the scroll, even while a held direction runs through the covers.
+                .animation(state.focusAnimation, value: column)
                 .onAppear {
                     kept = column ?? kept
                     scroll(proxy, to: kept, open: open, animation: nil)
@@ -1132,6 +1140,9 @@ private struct CoverRow: View {
         u(focused ? 336.7 : open ? 289.7 : 272.6)
     }
 
+    // How much wider the focused cover's place is than the others': the covers after it stand aside by this much.
+    static func aside(_ u: HomeLayout) -> CGFloat { slot(open: true, focused: true, u) - slot(open: true, focused: false, u) }
+
     // Where the open row rests with `column` focused: how far along it the screen's left edge is.
     static func restingScroll(column: Int, count: Int, _ u: HomeLayout) -> CGFloat {
         let beside = slot(open: true, focused: false, u)
@@ -1141,21 +1152,28 @@ private struct CoverRow: View {
     }
 
     // The focused cover's place in the row of covers.
-    private func ringPlace(_ column: Int) -> CGSize {
+    private func ringPlace(_ column: Int) -> CGPoint {
         let u = layout
         let beside = slot(open: true, focused: false), wide = slot(open: true, focused: true)
-        return CGSize(width: CGFloat(column) * beside + (wide - u(CoverSize.focused.width)) / 2, height: u(11))
+        return CGPoint(x: CGFloat(column) * beside + (wide - u(CoverSize.focused.width)) / 2, y: u(11))
     }
 
     private func slot(open: Bool, focused: Bool) -> CGFloat { Self.slot(open: open, focused: focused, layout) }
 
-    private func card(_ game: Game, at position: Int, open: Bool, focused: Bool) -> some View {
+    private func card(_ game: Game, at position: Int, open: Bool, column: Int?) -> some View {
         let u = layout
+        let focused = position == column
         let size = focused ? CoverSize.focused : open ? CoverSize.beside : CoverSize.other
+        let room = slot(open: open, focused: false)
         return HomeCard(game: game, download: service.downloads[game.id], size: u(size), focused: focused,
                         reflects: open, layout: u)
+            .anchorPreference(key: FocusedCover.self, value: .bounds) { focused ? $0 : nil }
             .padding(.top, u(focused ? 11 : open ? 88.5 : 0))
             .frame(width: slot(open: open, focused: focused), alignment: .top)
+            .offset(x: column.map { position > $0 ? Self.aside(u) : 0 } ?? 0)
+            // Every cover takes the same room in the lazy row, so a move of the focus never lays the row out again,
+            // and the covers it has not drawn yet stand where it reckons them: the focused one is only drawn wider.
+            .frame(width: room, alignment: .leading)
             // The focused cover's light falls behind its neighbours on both sides.
             .zIndex(focused ? 0 : 1)
             .id(game.id)
@@ -1172,8 +1190,41 @@ private struct CoverRow: View {
 
     private func scroll(_ proxy: ScrollViewProxy, to column: Int, open: Bool, animation: Animation?) {
         guard games.indices.contains(column) else { return }
-        let anchor = leading(open) / max(layout.size.width - slot(open: open, focused: open), 1)
+        // The slot's start comes `leading` from the screen's edge, in a scroll view reaching `aside` past it.
+        let reach = Self.aside(layout)
+        let anchor = (leading(open) + reach) / max(layout.size.width + reach - slot(open: open, focused: false), 1)
         withAnimation(animation) { proxy.scrollTo(games[column].id, anchor: UnitPoint(x: anchor, y: 0.5)) }
+    }
+}
+
+// The focused cover's frame as its row lays it out.
+private struct FocusedCover: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
+// The ring stands on the focused cover where the row has put it; while that cover is scrolled off and not drawn, on
+// the place the row's layout gives it.
+private struct RingPlace<Content: View>: View {
+    let cover: Anchor<CGRect>?
+    let otherwise: CGPoint
+    let size: CGSize
+    let column: Int
+    let animation: Animation
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        GeometryReader { geometry in
+            let place = cover.map { geometry[$0].origin } ?? otherwise
+            content
+                .frame(width: size.width, height: size.height)
+                .offset(x: place.x, y: place.y)
+                .animation(animation, value: column)
+        }
+        .allowsHitTesting(false)
     }
 }
 
