@@ -66,6 +66,9 @@ struct LibraryScreen: View {
         .task(id: [installedBytes(state.library), Int64(service.downloads.count)]) {
             freeSpace = await Self.deviceFreeSpace()
         }
+        .task(id: service.storeState.account) {
+            await state.readCollections(signedIn: service.storeState.isSignedIn)
+        }
         .onChange(of: state.wantsSearchField) { _ in focusFieldIfWanted() }
         .onChange(of: state.keyboardOpen) { open in if open { searchFocused = false } }
         .onChange(of: searchFocused) { focused in

@@ -6,7 +6,9 @@ use crate::steam::cm_client::{
     CMClientCore, ClientState, OutboundProtoMessage, OutboundServiceCall,
 };
 use crate::steam::cm_runtime::CMClientRuntime;
+use crate::steam::collections::{self, Collections};
 use crate::steam::library::Library;
+use crate::steam::pb::ccloudconfigstore::CCloudConfigStoreDownloadResponse;
 use crate::steam::pb::ccontentserverdirectory::{
     CContentServerDirectoryGetManifestRequestCodeResponse,
     CContentServerDirectoryGetServersForSteamPipeResponse, CContentServerDirectoryServerInfo,
@@ -503,6 +505,30 @@ impl Session {
         });
         self.forget_library();
         visible || packages.is_empty()
+    }
+
+    /// The account's library collections, read from its synced client settings.
+    pub fn collections(&self) -> Result<Collections, String> {
+        let (eresult, body) = self
+            .service_response(REQUEST_TIMEOUT, |core, job| {
+                core.build_cloud_config_download_call(collections::NAMESPACE, job)
+            })
+            .ok_or("no answer")?;
+        if eresult != ERESULT_OK {
+            let name = eresult_name(eresult);
+            crate::steam::log(&format!("collections refused eresult={eresult} {name}"));
+            return Err(format!("eresult={eresult}"));
+        }
+        let response =
+            CCloudConfigStoreDownloadResponse::deserialize(&body).ok_or("unreadable answer")?;
+        let read = collections::parse(&response.entries);
+        crate::steam::log(&format!(
+            "collections: {} entries, {} listed, {} filtered ones left out",
+            response.entries.len(),
+            read.list.len(),
+            read.dynamic
+        ));
+        Ok(read)
     }
 
     pub fn cdn_servers(&self) -> Option<Vec<CContentServerDirectoryServerInfo>> {

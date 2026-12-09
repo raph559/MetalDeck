@@ -56,3 +56,10 @@ Date of modification: 2026-12-06.
 - The crate is MetalDeck's `Stores/` (`metaldeck-stores`), built as a static library for the iOS app.
 - The JNI layer (`jni`) is removed, along with DroidDeck's other stores, `md5_small` and the xdelta3
   build, which only they used. `cdn::hex_encode` no longer borrows the GOG module's hex helper.
+
+Date of modification: 2026-12-09.
+
+- New, not ported from WinNative: `collections` and `pb/ccloudconfigstore` read the account's library
+  collections with `CloudConfigStore.Download`, through new methods in `cm_client` and `session`.
+  Nothing is written to Steam. The message layout follows SteamDatabase's public protobuf
+  definitions.

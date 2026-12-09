@@ -216,6 +216,19 @@ enum StoreBridge {
         }.value
     }
 
+    // nil when Steam did not give them.
+    static func loadCollections() async -> [SteamCollection]? {
+        await Task.detached(priority: .utility) {
+            let obj = takeJSON(md_stores_load_collections())
+            guard obj["ok"] as? Bool == true, let list = obj["collections"] as? [[String: Any]] else { return nil }
+            return list.compactMap { item in
+                guard let id = item["id"] as? String, let name = item["name"] as? String else { return nil }
+                return SteamCollection(id: id, name: name,
+                                       apps: (item["apps"] as? [NSNumber] ?? []).map(\.uint32Value))
+            }
+        }.value
+    }
+
     static func installApp(appId: UInt32, targetOs: String = "linux", language: String = "english",
                            steamRoot: String, libraryHost: String, libraryGuest: String, journalDir: String,
                            freeBytes: Int64?,

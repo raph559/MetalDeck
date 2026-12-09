@@ -6,6 +6,7 @@ use crate::steam::cmsg_protobuf_header::{CMsgProtoBufHeader, INVALID_JOB_ID};
 use crate::steam::crypto::generate_session_key;
 use crate::steam::emsg::EMsg;
 use crate::steam::job_manager::JobResult;
+use crate::steam::pb::ccloudconfigstore::CCloudConfigStoreDownloadRequest;
 use crate::steam::pb::ccontentserverdirectory::{
     CContentServerDirectoryGetManifestRequestCodeRequest,
     CContentServerDirectoryGetServersForSteamPipeRequest,
@@ -483,6 +484,18 @@ impl CMClientCore {
                 ..Default::default()
             }
             .serialize(),
+        )
+    }
+
+    pub fn build_cloud_config_download_call(
+        &self,
+        enamespace: u32,
+        job_id: u64,
+    ) -> Option<OutboundServiceCall> {
+        self.build_authed_service_call(
+            "CloudConfigStore.Download#1",
+            job_id,
+            CCloudConfigStoreDownloadRequest { enamespace }.serialize(),
         )
     }
 

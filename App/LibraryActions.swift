@@ -19,6 +19,19 @@ extension HomeState {
         })
     }
 
+    // Steam's collections for the account signed in; the last ones read stay while a new read runs or when it fails.
+    func readCollections(signedIn: Bool) async {
+        guard signedIn else {
+            extras.collections = nil
+            extras.collectionsFailed = false
+            return
+        }
+        let read = await StoreBridge.loadCollections()
+        guard !Task.isCancelled else { return }
+        extras.collections = read ?? extras.collections
+        extras.collectionsFailed = extras.collections == nil
+    }
+
     func askOptions(_ game: Game, service: SteamService) {
         let play = homePlay(game, service: service)
         let other = pageSecondary(game, service: service)

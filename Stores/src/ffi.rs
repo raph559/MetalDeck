@@ -3,6 +3,7 @@
 
 use crate::steam::auth::{self, PollOutcome};
 use crate::steam::bridge;
+use crate::steam::collections;
 use crate::steam::offline;
 use crate::steam::install::{self, Events, StartRequest};
 use crate::steam::library;
@@ -267,6 +268,17 @@ pub extern "C" fn md_stores_load_library() -> *mut c_char {
     };
     match live.games() {
         Ok(games) => to_c_json(library::games_json(&games)),
+        Err(err) => to_c_json(json!({"ok": false, "error": err})),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn md_stores_load_collections() -> *mut c_char {
+    let Some(live) = session::current() else {
+        return to_c_json(json!({"ok": false, "error": "not_signed_in"}));
+    };
+    match live.collections() {
+        Ok(read) => to_c_json(collections::to_json(&read)),
         Err(err) => to_c_json(json!({"ok": false, "error": err})),
     }
 }

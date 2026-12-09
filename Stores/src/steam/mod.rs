@@ -17,6 +17,7 @@ pub mod depot_chunk;
 pub mod depot_config;
 pub mod depot_downloader;
 pub mod depot_writer;
+pub mod collections;
 pub mod emsg;
 pub mod encrypted_channel;
 pub mod handshake_messages;

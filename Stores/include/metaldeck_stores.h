@@ -23,6 +23,8 @@ void md_stores_auth_cancel(uint64_t session_id);
 void md_stores_sign_out(const char *steam_root, const char *registry_vdf, bool clear_saved);
 
 char *md_stores_load_library(void);
+// The account's library collections, read only: {"ok", "collections": [{"id", "name", "apps"}]}.
+char *md_stores_load_collections(void);
 
 // free_bytes: the space the install may take; a negative value skips the check.
 char *md_stores_install_app(uint32_t app_id,
