@@ -31,7 +31,7 @@ struct MenuLayout {
 // UIKit's dark blur held part of the way in, its tint views hidden.
 struct MenuBlur: UIViewRepresentable {
     let shown: Bool
-    // Over a game the home view fades in around it, and an effect view under a see-through view draws no blur.
+    // Over a game the home view fades in around it: the blur waits for it.
     let delay: CFTimeInterval
 
     func makeUIView(context: Context) -> BlurView { BlurView() }
@@ -49,6 +49,7 @@ struct MenuBlur: UIViewRepresentable {
         private var shown = false
         private var amount: CGFloat = 0
         private var startsAt: CFTimeInterval = 0
+        private var resets = 0
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -63,6 +64,7 @@ struct MenuBlur: UIViewRepresentable {
         func set(shown: Bool, delay: CFTimeInterval) {
             guard shown != self.shown else { return }
             self.shown = shown
+            resets = 0
             startsAt = CACurrentMediaTime() + (shown ? delay : 0)
             if window != nil { run() }
         }
@@ -85,26 +87,47 @@ struct MenuBlur: UIViewRepresentable {
         @objc private func restore() {
             guard window != nil, effectView != nil else { return }
             tearDown()
-            if shown {
-                amount = Self.strength
-                build()
-            }
+            startsAt = CACurrentMediaTime()
+            if shown { run() }
         }
 
         private func run() {
-            if shown { build() }
-            guard link == nil, effectView != nil else { return }
+            guard link == nil, shown || effectView != nil else { return }
             let link = CADisplayLink(target: self, selector: #selector(step))
             link.add(to: .main, forMode: .common)
             self.link = link
         }
 
+        // Drawn: on screen, and not in or under a view that is hidden or still fading in.
+        private var drawn: Bool {
+            var view: UIView? = self
+            while let current = view {
+                if current.isHidden || (current.layer.presentation()?.opacity ?? Float(current.alpha)) < 0.99 {
+                    return false
+                }
+                view = current.superview
+            }
+            return window != nil
+        }
+
         @objc private func step(_ link: CADisplayLink) {
             guard CACurrentMediaTime() >= startsAt else { return }
+            // UIKit finishes at once an animation in a view it is not drawing, which leaves the blur at full strength.
+            if shown && effectView == nil {
+                if drawn { build() }
+                return
+            }
             let target = shown ? Self.strength : 0
             let move = CGFloat(link.targetTimestamp - link.timestamp) / Self.length * Self.strength
             amount = amount < target ? min(amount + move, target) : max(amount - move, target)
             animator?.fractionComplete = amount
+            if let animator, abs(animator.fractionComplete - amount) > 0.05, resets < 3 {
+                resets += 1
+                fputs("MetalDeck: the menu's blur read \(animator.fractionComplete), not \(amount): built again\n", stderr)
+                tearDown()
+                run()
+                return
+            }
             guard amount == target else { return }
             self.link?.invalidate()
             self.link = nil
