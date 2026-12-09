@@ -82,7 +82,7 @@ private struct PromptCard: View {
     }
 
     private func answer(_ index: Int) {
-        Feedback.play(.select)
+        Feedback.play(prompt.choices[index].launches ? .launch : .select)
         state.answer(index)
     }
 

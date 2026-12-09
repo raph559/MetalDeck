@@ -303,7 +303,7 @@ final class InputRouter: HomeActions {
         case .prompt:
             switch button {
             case .a:
-                Feedback.play(.select)
+                Feedback.play(state.prompt?.launches(at: state.promptFocus) == true ? .launch : .select)
                 state.pressPrompt()
             case .b:
                 if state.prompt?.cancel != nil {

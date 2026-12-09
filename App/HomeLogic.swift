@@ -820,6 +820,8 @@ struct PromptChoice {
     var detail: String?
     var symbol: String?
     var enabled = true
+    // An answer that starts a game sounds as Play does.
+    var launches = false
     let run: () -> Void
 }
 
@@ -877,6 +879,11 @@ struct Prompt: Identifiable {
     }
 
     var focusIndex: Int { targets.firstIndex(of: .choice(focus)) ?? 0 }
+
+    func launches(at target: Int) -> Bool {
+        guard targets.indices.contains(target), case .choice(let index) = targets[target] else { return false }
+        return choices[index].launches
+    }
 }
 
 // Play's question when a game starts in more than one way, each way with what it runs. Cancel hands back nil, so an
@@ -979,7 +986,7 @@ func offlinePrompt(_ game: Game, missing: LaunchShortfall, steamForGames: Bool, 
         : "The game's online features won't work."
     return Prompt(title: game.name, message: "\(cause) \(effect)",
                   choices: [PromptChoice(title: "Cancel", role: .cancel) { answer(false) },
-                            PromptChoice(title: "Play anyway", role: .normal) { answer(true) }],
+                            PromptChoice(title: "Play anyway", role: .normal, launches: true) { answer(true) }],
                   question: "Play \(game.name) offline?", eyebrow: "Play", layout: .row, game: game, focus: 1)
 }
 
