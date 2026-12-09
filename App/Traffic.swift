@@ -85,10 +85,11 @@ struct TrafficHistory: Equatable {
     }
 
     // The rate at the top of the graph: the highest shown, or the limit, with a little room above, rounded up to 1, 2
-    // or 5 times a power of ten, and 0.1 MB/s at least.
-    func scale(limit: Double?) -> Double {
+    // or 5 times a power of ten in the unit shown, and 0.1 MB/s or 1 Mbps at least.
+    func scale(limit: Double?, unit: SpeedUnit = .megabytes) -> Double {
         let highest = points.reduce(limit ?? 0) { max($0, $1.rates.network, $1.rates.disk) }
-        return niceCeiling(max(highest * 1.15, 100_000))
+        let shown = unit == .megabits ? 8.0 : 1.0
+        return niceCeiling(max(highest * 1.15, 100_000) * shown) / shown
     }
 }
 

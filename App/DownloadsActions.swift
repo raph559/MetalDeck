@@ -151,7 +151,8 @@ extension InputRouter {
         case .a, .menu:
             guard rolled.canSet else { return }
             Feedback.play(.confirm)
-            service.setDownloadLimit(bytes: limitBytes(steps: rolled.steps, unit: rolled.unit))
+            service.setDownloadLimit(bytes: limitBytes(steps: rolled.steps, unit: rolled.unit,
+                                                       keeping: service.limitValue))
             wheels = nil
         case .b:
             Feedback.play(.back)

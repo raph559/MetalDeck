@@ -25,7 +25,7 @@ struct TrafficCard<Control: View>: View {
     var body: some View {
         let s = layout
         let history = traffic.history
-        let target = history.scale(limit: limit.map(Double.init))
+        let target = history.scale(limit: limit.map(Double.init), unit: unit)
         VStack(alignment: .leading, spacing: s(22)) {
             HStack(alignment: .top, spacing: s(44)) {
                 legend("Network", color: TrafficColor.network, now: history.current.network,
@@ -98,7 +98,8 @@ struct TrafficCard<Control: View>: View {
                 let still = calm || history.stopped
                 // The newest reading comes in at the right edge as the one after it is read.
                 let end = still ? history.points.last?.time ?? 0 : history.time(at: uptime) - 0.5
-                draw(history, in: canvas, size: size, end: end, top: scale.value(at: uptime, calm: calm), s)
+                // Still, the graph takes a new scale at once: there is no next frame to ease it in.
+                draw(history, in: canvas, size: size, end: end, top: scale.value(at: uptime, calm: still), s)
             }
         }
         .clipped()

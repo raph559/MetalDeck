@@ -37,6 +37,12 @@ func limitBytes(steps: Int, unit: SpeedUnit) -> UInt64 {
     UInt64(max(steps, 0)) * unit.stepBytes
 }
 
+// What a value set in the unit's steps keeps: the limit as it was when the value set is the one shown, so a limit that
+// isn't a whole step of the unit stays as it was set until it is changed.
+func limitBytes(steps: Int, unit: SpeedUnit, keeping current: UInt64) -> UInt64 {
+    current > 0 && steps == limitSteps(current, unit: unit) ? current : limitBytes(steps: steps, unit: unit)
+}
+
 // A value in steps as its number is written: 12.5 or 12 in MB/s, 100 in Mbps.
 func limitNumber(_ steps: Int, unit: SpeedUnit) -> String {
     guard unit.tenths else { return "\(steps)" }

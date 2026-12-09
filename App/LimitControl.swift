@@ -150,7 +150,7 @@ struct LimitControl: View {
         fieldFocused = false
         guard let steps = limitSteps(field: text, unit: typingUnit) else { return }
         Feedback.play(.confirm)
-        service.setDownloadLimit(bytes: limitBytes(steps: steps, unit: typingUnit))
+        service.setDownloadLimit(bytes: limitBytes(steps: steps, unit: typingUnit, keeping: service.limitValue))
     }
 
     private func cancel() {
