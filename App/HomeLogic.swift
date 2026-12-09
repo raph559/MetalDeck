@@ -649,12 +649,14 @@ func installPrompt(_ game: Game, space: InstallSpace, install: @escaping () -> V
         return Prompt(title: game.name, message: message.trimmingCharacters(in: .whitespaces),
                       choices: [PromptChoice(title: "OK", role: .cancel, run: {}),
                                 PromptChoice(title: "Install", role: .normal, enabled: false, run: {})],
-                      eyebrow: "Install", layout: .row, game: game, space: space, problem: true)
+                      question: "There isn't room for \(game.name).", eyebrow: "Install", layout: .row, game: game,
+                      space: space, problem: true)
     }
     return Prompt(title: game.name, message: runtime,
                   choices: [PromptChoice(title: "Cancel", role: .cancel, run: {}),
                             PromptChoice(title: "Install", role: .normal, run: install)],
-                  eyebrow: "Install", layout: .row, game: game, space: space, focus: 1)
+                  question: "Install \(game.name)?", eyebrow: "Install", layout: .row, game: game, space: space,
+                  focus: 1)
 }
 
 // iOS gives the PS button to its Games app unless the user lists the app iOS sees, LiveContainer, in Home Button
@@ -673,8 +675,8 @@ func psButtonPrompt(openSettings: @escaping () -> Void) -> Prompt {
 func uninstallPrompt(_ game: Game, uninstall: @escaping () -> Void) -> Prompt {
     Prompt(title: game.name, message: "The game files will be removed from this device.",
            choices: [PromptChoice(title: "Cancel", role: .cancel, run: {}),
-                     PromptChoice(title: "Uninstall", role: .normal, run: uninstall)],
-           eyebrow: "Uninstall", layout: .row, game: game)
+                     PromptChoice(title: "Uninstall", role: .destructive, run: uninstall)],
+           question: "Are you sure you want to uninstall \(game.name)?", eyebrow: "Uninstall", layout: .row, game: game)
 }
 
 // The installer's refusal for lack of space comes as "not_enough_space:<bytes to write>:<bytes free>".
@@ -781,7 +783,8 @@ struct ReloadQueue {
 
 // A question over the home with a few answers, for the controller as for touch.
 struct PromptChoice {
-    enum Role { case normal, cancel }
+    // A destructive answer is drawn in red.
+    enum Role { case normal, cancel, destructive }
     let title: String
     let role: Role
     // A second line under the title, in a list.
@@ -813,6 +816,8 @@ struct Prompt: Identifiable {
     let title: String
     let message: String
     let choices: [PromptChoice]
+    // The question itself, in bold beside the game's art, with the message in grey under it.
+    var question: String?
     // A short line over the title.
     var eyebrow: String?
     var layout = PromptLayout.stacked
