@@ -37,9 +37,12 @@ struct SettingsSection: Identifiable {
     var id: String { title }
 }
 
+// The speed limit's row: its switch, and its value beside it while it is on.
+let limitSettingID = "downloadLimit"
+
 func settingsRowKind(_ item: SettingItem) -> SettingsRowKind {
     switch item.value {
-    case .toggle: return .toggle
+    case .toggle(let on, _): return item.id == limitSettingID ? .pair(second: on) : .toggle
     case .choice(_, let index, let enabled, _): return .choice(back: stepChoice(index, by: -1, enabled: enabled) != index)
     case .level(let level, _): return .choice(back: level > 0)
     case .action: return .action
@@ -68,11 +71,10 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
                             value: .toggle(service.autoUpdate) { service.setAutoUpdate($0) }),
             ]),
             SettingsSection(title: "Downloads", items: [
-                SettingItem(id: "downloadLimit", symbol: "speedometer", title: "Download speed limit",
-                            note: "Slows downloads to leave room on the network",
-                            value: .action(downloadLimitTitle(service.downloadLimit)) {
-                                state.askDownloadLimit(service: service)
-                            }),
+                // Its switch and its value take their own taps and the controller's A.
+                SettingItem(id: limitSettingID, symbol: "speedometer", title: "Limit download speed",
+                            note: "Every download shares it, the running ones too",
+                            value: .toggle(service.limitOn) { _ in }),
             ]),
             SettingsSection(title: "Startup", items: [
                 SettingItem(id: "startup", symbol: "sparkles", title: "Startup animation",
@@ -248,6 +250,7 @@ struct SettingsScreen: View {
                 state.leaveSettings()
             }
         })
+        .onDisappear { state.settingsPlace.wheels = nil }
     }
 
     private func column(_ s: SettingsLayout, place: SettingsPlace) -> some View {
@@ -318,7 +321,8 @@ struct SettingsScreen: View {
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: s(48.3)) {
                     ForEach(sections) { section in
-                        SettingsCard(section: section, layout: s, focused: focusedID, light: rowLight) { item in
+                        SettingsCard(section: section, layout: s, focused: focusedID, light: rowLight,
+                                     control: { limitControl($0, s, place: place, focusedID: focusedID) }) { item in
                             tap(item, in: items)
                         }
                         .id("section \(section.title)")
@@ -343,8 +347,17 @@ struct SettingsScreen: View {
         }
     }
 
+    // The speed limit's switch and value, in its row; the controller's ring on the one it is on.
+    private func limitControl(_ item: SettingItem, _ s: SettingsLayout, place: SettingsPlace,
+                              focusedID: String?) -> AnyView? {
+        guard item.id == limitSettingID else { return nil }
+        let focus: LimitStop? = focusedID == limitSettingID ? (place.onValue ? .value : .toggle) : nil
+        return AnyView(LimitControl(service: service, layout: s, focus: focus, wheels: place.wheels))
+    }
+
     // What A does on the row the controller is on, and the buttons that work everywhere on Settings.
     private func hints(_ place: SettingsPlace) -> [PadHint] {
+        if place.wheels != nil { return limitWheelHints }
         var hints: [PadHint] = []
         if place.inColumn {
             hints.append(PadHint(buttons: [.a], label: "Select"))
@@ -356,6 +369,9 @@ struct SettingsScreen: View {
                 case .choice: hints.append(PadHint(buttons: [.a], label: "Change"))
                 case .action: hints.append(PadHint(buttons: [.a], label: "Open"))
                 case .info: break
+                case .pair:
+                    let label = place.onValue ? "Change" : service.limitOn ? "Turn off" : "Turn on"
+                    hints.append(PadHint(buttons: [.a], label: label))
                 }
             }
         }
@@ -366,7 +382,7 @@ struct SettingsScreen: View {
     // A tap changes the setting as A does, and puts the controller there.
     private func tap(_ item: SettingItem, in items: [SettingItem]) {
         if let index = items.firstIndex(where: { $0.id == item.id }) { state.settingsPlace.focusRow(index) }
-        guard settingsRowKind(item) != .info else { return }
+        guard settingsRowKind(item) != .info, item.id != limitSettingID else { return }
         Feedback.play(item.cue)
         item.activate()
     }
@@ -419,6 +435,8 @@ private struct SettingsCard: View {
     let layout: SettingsLayout
     let focused: String?
     let light: Namespace.ID
+    // A row's own control, in place of the one its setting would have.
+    let control: (SettingItem) -> AnyView?
     let tap: (SettingItem) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -431,7 +449,8 @@ private struct SettingsCard: View {
                 .padding(.bottom, s(15.6))
             VStack(spacing: 0) {
                 ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
-                    SettingsRow(item: item, layout: s, focused: focused == item.id, light: light) { tap(item) }
+                    SettingsRow(item: item, layout: s, focused: focused == item.id, light: light,
+                                control: control(item)) { tap(item) }
                         .id(item.id)
                         .transition(reduceMotion ? .opacity : .settingRow)
                     if index < section.items.count - 1 {
@@ -469,6 +488,7 @@ private struct SettingsRow: View {
     let layout: SettingsLayout
     let focused: Bool
     let light: Namespace.ID
+    let control: AnyView?
     let tap: () -> Void
 
     var body: some View {
@@ -497,8 +517,10 @@ private struct SettingsRow: View {
                 }
             }
             Spacer(minLength: s(24))
-            SettingsControl(item: item, layout: s)
-                .padding(.trailing, s(32))
+            Group {
+                if let control { control } else { SettingsControl(item: item, layout: s) }
+            }
+            .padding(.trailing, s(32))
         }
         .padding(.vertical, s(28))
         .frame(minHeight: s(132))
@@ -641,7 +663,7 @@ struct ValuePill<Content: View>: View {
 }
 
 // The mockup's switch: blue with the knob on the right when on.
-private struct SettingsSwitch: View {
+struct SettingsSwitch: View {
     let on: Bool
     let layout: SettingsLayout
 

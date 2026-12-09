@@ -26,9 +26,10 @@ enum SettingsCategory: Int, CaseIterable, Equatable {
 }
 
 // What a row does with the controller's left and right: a choice steps, the others leave them to the column. `back`
-// says whether the choice can still step left.
+// says whether the choice can still step left. A pair is a switch with a value beside it, shown while it is on: right
+// goes from the switch to the value.
 enum SettingsRowKind: Equatable {
-    case toggle, choice(back: Bool), action, info
+    case toggle, choice(back: Bool), action, info, pair(second: Bool)
 
     var steps: Bool {
         if case .choice = self { return true }
@@ -47,12 +48,17 @@ struct SettingsPlace: Equatable {
     private(set) var inColumn = true
     // Which way the last change of category went, for the rows' transition.
     private(set) var move = ShelfMove.down
+    // On the value of a pair rather than its switch.
+    private(set) var onValue = false
+    // The value typed with the controller, while it is.
+    var wheels: LimitWheels?
 
     mutating func show(_ next: SettingsCategory) {
         guard next != category else { return }
         move = next.rawValue > category.rawValue ? .down : .up
         category = next
         row = 0
+        onValue = false
     }
 
     // LB and RB: round the categories, onto the first row.
@@ -74,10 +80,17 @@ struct SettingsPlace: Equatable {
     mutating func focusRow(_ index: Int) {
         inColumn = false
         row = max(index, 0)
+        onValue = false
     }
 
     mutating func toColumn() {
         inColumn = true
+        onValue = false
+    }
+
+    // Back on the pair's switch, as its value goes when the switch is turned off.
+    mutating func toSwitch() {
+        onValue = false
     }
 
     // The rows changed under the focus: it stays on the last one, or goes back to the column when none is left.
@@ -110,13 +123,22 @@ struct SettingsPlace: Equatable {
             let next = row + (direction == .up ? -1 : 1)
             guard rows.indices.contains(next) else { return .none }
             row = next
+            onValue = false
             return .moved
         case .left:
+            if onValue {
+                onValue = false
+                return .moved
+            }
             if rows[row] == .choice(back: true) { return .step(-1) }
             if held && rows[row].steps { return .none }
             inColumn = true
             return .moved
         case .right:
+            if rows[row] == .pair(second: true), !onValue {
+                onValue = true
+                return .moved
+            }
             return rows[row].steps ? .step(1) : .none
         }
     }

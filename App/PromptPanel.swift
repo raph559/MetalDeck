@@ -37,8 +37,8 @@ struct PromptPanel: View {
     }
 }
 
-// What the question is about, the question and its answers, side by side, in a list, or under a keypad. Sizes are in
-// the units of the 2000 by 920 mockup the launch options follow too.
+// What the question is about, the question and its answers, side by side or in a list. Sizes are in the units of the
+// 2000 by 920 mockup the launch options follow too.
 private struct PromptCard: View {
     let prompt: Prompt
     @ObservedObject var state: HomeState
@@ -51,11 +51,6 @@ private struct PromptCard: View {
     private static let height: CGFloat = 99.5
     private static let gap: CGFloat = 27
     private static let reach: CGFloat = 10.5
-    // The keypad, beside the title so its keys stay a finger wide, and the field left of it.
-    private static let key = CGSize(width: 186, height: 104)
-    private static let keyGap: CGFloat = 14
-    private static let keypadOrigin = CGPoint(x: 1099, y: 200)
-    private static let fieldWidth: CGFloat = 680
 
     var body: some View {
         GeometryReader { geometry in
@@ -63,11 +58,7 @@ private struct PromptCard: View {
             ZStack(alignment: .topLeading) {
                 heading(p)
                 if let game = prompt.game { cover(game, p) }
-                switch prompt.layout {
-                case .list: list(p)
-                case .number: if let number = prompt.number { numberQuestion(p, number) }
-                case .stacked, .row, .launch: answers(p)
-                }
+                if prompt.layout == .list { list(p) } else { answers(p) }
                 if pad.connected {
                     HintPill(glyphs: pad.glyphs, hints: hints, unit: p.unit)
                         .offset(x: max(p(28), insets.leading), y: p(832))
@@ -87,11 +78,7 @@ private struct PromptCard: View {
     }
 
     private var hints: [(PadButton, String)] {
-        let back = prompt.cancel.map { [(PadButton.b, prompt.choices[$0].title)] } ?? []
-        guard prompt.layout == .number, let done = prompt.choices.first(where: { $0.role == .normal }) else {
-            return [(.a, "Select")] + back
-        }
-        return [(.a, "Select"), (.x, "Erase"), (.menu, done.title)] + back
+        [(.a, "Select")] + (prompt.cancel.map { [(.b, prompt.choices[$0].title)] } ?? [])
     }
 
     private func answer(_ index: Int) {
@@ -238,8 +225,6 @@ private struct PromptCard: View {
                                 state.toggleFlag()
                             }
                         }
-                    case .key:
-                        EmptyView()
                     }
                 }
             }
@@ -248,213 +233,6 @@ private struct PromptCard: View {
         .animation(calm ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.82), value: at)
         .offset(x: p(covered ? 680 : 315), y: p(covered ? 316 + max((432 - total) / 2, 0) : 316))
         .modifier(Entrance(shown: entered, offset: CGSize(width: p(80), height: 0), delay: 0.08, calm: calm))
-    }
-
-    // A number typed on the question's own keypad: what is typed and what it is for on the left, the keys on the right
-    // with the way out and the answer under them. A tap between two keys stays on the keypad.
-    private func numberQuestion(_ p: PageLayout, _ number: PromptNumber) -> some View {
-        ZStack(alignment: .topLeading) {
-            numberField(p, number)
-            keypad(p, number)
-        }
-    }
-
-    private func numberField(_ p: PageLayout, _ number: PromptNumber) -> some View {
-        let shape = RoundedRectangle(cornerRadius: p(24), style: .continuous)
-        return VStack(alignment: .leading, spacing: p(34)) {
-            TypedNumber(text: number.entry.text, unit: number.unit, placeholder: number.placeholder, layout: p,
-                        calm: calm)
-                .padding(.horizontal, p(40))
-                .frame(width: p(Self.fieldWidth), height: p(170), alignment: .leading)
-                .background(shape.fill(Color(hex: 0x0c1525)))
-                .overlay(shape.strokeBorder(Color(hex: 0x2d4568), lineWidth: p.line(1.5)))
-            Text(prompt.message)
-                .font(.system(size: p(31)))
-                .tracking(-p(0.78))
-                .foregroundStyle(Color(hex: 0xb0b2b9))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(width: p(Self.fieldWidth), alignment: .leading)
-        .contentShape(Rectangle())
-        .onTapGesture {}
-        .offset(x: p(315), y: p(316))
-        .modifier(Entrance(shown: entered, offset: CGSize(width: -p(60), height: 0), delay: 0.04, calm: calm))
-    }
-
-    // Where a keypad target sits, in the keypad's own units: a key in its row and column, the way out under the first
-    // column and the answer under the other two.
-    private func padFrame(_ target: PromptTarget) -> CGRect? {
-        let (width, height, gap) = (Self.key.width, Self.key.height, Self.keyGap)
-        switch target {
-        case .key(let key):
-            guard let row = numberPadRows.firstIndex(where: { $0.contains(key) }),
-                  let column = numberPadRows[row].firstIndex(of: key) else { return nil }
-            return CGRect(x: CGFloat(column) * (width + gap), y: CGFloat(row) * (height + gap), width: width,
-                          height: height)
-        case .choice(let index):
-            let y = CGFloat(numberPadRows.count) * (height + gap)
-            if index == prompt.cancel { return CGRect(x: 0, y: y, width: width, height: height) }
-            return CGRect(x: width + gap, y: y, width: 2 * width + gap, height: height)
-        case .flag:
-            return nil
-        }
-    }
-
-    // An answer as it can be taken now: the keypad's waits for a number.
-    private func live(_ index: Int) -> PromptChoice {
-        var choice = prompt.choices[index]
-        choice.enabled = prompt.takes(index)
-        return choice
-    }
-
-    private func keypad(_ p: PageLayout, _ number: PromptNumber) -> some View {
-        let (width, height, gap) = (Self.key.width, Self.key.height, Self.keyGap)
-        let size = CGSize(width: 3 * width + 2 * gap, height: CGFloat(numberPadRows.count + 1) * (height + gap) - gap)
-        let ring = focused.flatMap(padFrame)
-        return ZStack(alignment: .topLeading) {
-            if let ring {
-                PromptRing(radius: 20 + Self.reach, layout: p)
-                    .frame(width: p(ring.width + 2 * Self.reach), height: p(ring.height + 2 * Self.reach))
-                    .offset(x: p(ring.minX - Self.reach), y: p(ring.minY - Self.reach))
-                    .id(calm ? "\(ring)" : "ring")
-                    .transition(.opacity)
-            }
-            ForEach(Array(numberPadRows.joined()), id: \.self) { key in
-                let frame = padFrame(.key(key)) ?? .zero
-                PadKey(key: key, enabled: number.entry.accepts(key), layout: p) { state.typePrompt(key) }
-                    .frame(width: p(frame.width), height: p(frame.height))
-                    .offset(x: p(frame.minX), y: p(frame.minY))
-            }
-            ForEach(prompt.choices.indices, id: \.self) { index in
-                let frame = padFrame(.choice(index)) ?? .zero
-                PromptAnswer(choice: live(index), look: index == prompt.cancel ? .normal : .main, layout: p) {
-                    answer(index)
-                }
-                .frame(width: p(frame.width), height: p(frame.height))
-                .offset(x: p(frame.minX), y: p(frame.minY))
-                .animation(.easeOut(duration: 0.2), value: prompt.takes(index))
-            }
-        }
-        .frame(width: p(size.width), height: p(size.height), alignment: .topLeading)
-        .contentShape(Rectangle())
-        .onTapGesture {}
-        .animation(calm ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.82), value: ring)
-        .offset(x: p(Self.keypadOrigin.x), y: p(Self.keypadOrigin.y))
-        .modifier(Entrance(shown: entered, offset: CGSize(width: p(80), height: 0), delay: 0.08, calm: calm))
-    }
-}
-
-// What is typed, each character coming in and going out on its own, with the caret after it and the unit; or what is
-// set now, in grey, while nothing is.
-private struct TypedNumber: View {
-    let text: String
-    let unit: String
-    let placeholder: String
-    let layout: PageLayout
-    let calm: Bool
-
-    var body: some View {
-        let p = layout
-        HStack(alignment: .firstTextBaseline, spacing: 0) {
-            if text.isEmpty {
-                Caret(height: p(70), width: p(6), calm: calm)
-                    .padding(.trailing, p(14))
-                Text(placeholder)
-                    .foregroundStyle(Color(hex: 0x5d6b80))
-                    .transition(.opacity)
-            } else {
-                ForEach(Array(text.enumerated()), id: \.offset) { index, character in
-                    Text(String(character))
-                        .id("\(index)\(character)")
-                        .transition(arrival)
-                }
-                Caret(height: p(70), width: p(6), calm: calm)
-                    .padding(.horizontal, p(10))
-                Text(unit)
-                    .font(.system(size: p(44), weight: .semibold))
-                    .foregroundStyle(Color(hex: 0x8f97a7))
-                    .transition(.opacity)
-            }
-        }
-        .font(.system(size: p(92), weight: .bold).monospacedDigit())
-        .foregroundStyle(.white)
-        .lineLimit(1)
-        .minimumScaleFactor(0.6)
-        .animation(calm ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.72), value: text)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(text.isEmpty ? placeholder : "\(text) \(unit)")
-    }
-
-    // A character rises a little as it comes in and sinks as it goes; with Reduce Motion, it only fades.
-    private var arrival: AnyTransition {
-        guard !calm else { return .opacity }
-        return .asymmetric(insertion: .scale(scale: 0.6, anchor: .bottom).combined(with: .opacity),
-                           removal: .scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
-    }
-}
-
-// Where the next digit goes, breathing unless Reduce Motion is on.
-private struct Caret: View {
-    let height: CGFloat
-    let width: CGFloat
-    let calm: Bool
-    @State private var lit = true
-
-    var body: some View {
-        Capsule()
-            .fill(Palette.accent)
-            .frame(width: width, height: height)
-            .opacity(lit ? 1 : 0.2)
-            .onAppear {
-                guard !calm else { return }
-                withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { lit = false }
-            }
-    }
-}
-
-// A key of the keypad, dimmed when it would do nothing.
-private struct PadKey: View {
-    let key: NumberKey
-    let enabled: Bool
-    let layout: PageLayout
-    let action: () -> Void
-
-    var body: some View {
-        let p = layout
-        let shape = RoundedRectangle(cornerRadius: p(20), style: .continuous)
-        Button(action: action) {
-            label(p)
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(shape.fill(Color(hex: 0x172842)))
-                .overlay(shape.strokeBorder(Color(hex: 0x2d4568), lineWidth: p.line(1.5)))
-                .opacity(enabled ? 1 : 0.4)
-                .contentShape(shape)
-        }
-        .buttonStyle(PressStyle())
-        .disabled(!enabled)
-        .animation(.easeOut(duration: 0.15), value: enabled)
-        .accessibilityLabel(name)
-    }
-
-    @ViewBuilder
-    private func label(_ p: PageLayout) -> some View {
-        switch key {
-        case .digit(let digit):
-            Text(String(digit)).font(.system(size: p(48), weight: .semibold).monospacedDigit())
-        case .point:
-            Text(".").font(.system(size: p(56), weight: .bold))
-        case .erase:
-            Image(systemName: "delete.left").font(.system(size: p(40), weight: .semibold))
-        }
-    }
-
-    private var name: String {
-        switch key {
-        case .digit(let digit): return String(digit)
-        case .point: return "Point"
-        case .erase: return "Erase"
-        }
     }
 }
 

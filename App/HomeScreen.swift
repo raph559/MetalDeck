@@ -206,32 +206,19 @@ final class HomeState: ObservableObject {
 
     // nil: the cancel answer, or none when the question has no cancel.
     func answer(_ index: Int?) {
-        guard let question = prompt, let index = index ?? question.cancel, question.takes(index) else { return }
+        guard let question = prompt, let index = index ?? question.cancel, question.choices.indices.contains(index),
+              question.choices[index].enabled else { return }
         prompt = nil
         question.choices[index].run()
     }
 
-    var promptTarget: PromptTarget? {
-        guard let question = prompt, question.targets.indices.contains(promptFocus) else { return nil }
-        return question.targets[promptFocus]
-    }
-
-    // A on what the controller stands on: an answer answers, the checkbox ticks, a key types.
+    // A on what the controller stands on: an answer answers, the checkbox ticks.
     func pressPrompt() {
-        switch promptTarget {
-        case .choice(let index)?: answer(index)
-        case .flag?: toggleFlag()
-        case .key(let key)?: typePrompt(key)
-        case nil: break
+        guard let question = prompt, question.targets.indices.contains(promptFocus) else { return }
+        switch question.targets[promptFocus] {
+        case .choice(let index): answer(index)
+        case .flag: toggleFlag()
         }
-    }
-
-    // A key of a number question's keypad, from the controller or a finger.
-    func typePrompt(_ key: NumberKey) {
-        guard let number = prompt?.number, number.entry.accepts(key) else { return }
-        objectWillChange.send()
-        number.entry.press(key)
-        Feedback.play(.move)
     }
 
     func toggleFlag() {

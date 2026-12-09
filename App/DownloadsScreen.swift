@@ -47,6 +47,7 @@ struct DownloadsScreen: View {
     // In Settings' mockup pixels: where the list is cut as it scrolls under the title, and the first header's top.
     private static let listTop: CGFloat = 112
     private static let firstHeader: CGFloat = 149.3
+    private static let trafficID = "traffic"
 
     var body: some View {
         let entries = downloadEntries(library: state.library, service: service)
@@ -92,7 +93,14 @@ struct DownloadsScreen: View {
                 spaceReading = $0
             }
         }
-        .onAppear { follow(shown) }
+        .onAppear {
+            follow(shown)
+            service.traffic.watch(true)
+        }
+        .onDisappear {
+            service.traffic.watch(false)
+            state.downloadsPlace.wheels = nil
+        }
         .onChange(of: shown.map(\.id)) { _ in follow(shown) }
     }
 
@@ -136,76 +144,29 @@ struct DownloadsScreen: View {
         .frame(width: s.size.width, height: m(144), alignment: .topLeading)
     }
 
-    // The filter's downloads. Another filter comes in from the side of the column it lies on.
+    // What all the downloads move, with the speed limit's controls, then the filter's downloads. Another filter comes
+    // in from the side of the column it lies on; the graph stays.
     private func list(_ s: SettingsLayout, place: DownloadsPlace, entries: [DownloadEntry]) -> some View {
         let left = s.column.sidebarWidth
         let top = s(Self.listTop)
         let width = max(s.size.width - left, 0), height = max(s.size.height - top, 0)
-        return ZStack(alignment: .topLeading) {
-            filtered(s, place: place, entries: entries, width: width)
-                .frame(width: width, height: height, alignment: .topLeading)
-                .id(place.filter)
-                .transition(filterTransition(s, move: place.move))
-        }
-        .place(x: left, y: top, width: width, height: height, alignment: .topLeading)
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.9),
-                   value: place.filter)
-    }
-
-    private func filterTransition(_ s: SettingsLayout, move: ShelfMove) -> AnyTransition {
-        let removal = AnyTransition.opacity.animation(.easeOut(duration: 0.14))
-        guard !reduceMotion else { return .asymmetric(insertion: .opacity, removal: removal) }
-        let insertion: AnyTransition = move == .up ? .offset(y: -s(60)) : .offset(y: s(60))
-        return .asymmetric(insertion: insertion.combined(with: .opacity), removal: removal)
-    }
-
-    @ViewBuilder
-    private func filtered(_ s: SettingsLayout, place: DownloadsPlace, entries: [DownloadEntry],
-                          width: CGFloat) -> some View {
         let sections = downloadSections(entries, place.filter)
-        if sections.isEmpty {
-            empty(s, filter: place.filter)
-                .transition(.opacity)
-        } else {
-            // Speeds and times left move on each second.
-            TimelineView(.periodic(from: .now, by: 1)) { _ in
-                sectionsView(s, sections: sections, place: place, width: width,
-                             now: ProcessInfo.processInfo.systemUptime)
-            }
-            .transition(.opacity)
-        }
-    }
-
-    private func sectionsView(_ s: SettingsLayout, sections: [(group: DownloadGroup, entries: [DownloadEntry])],
-                              place: DownloadsPlace, width: CGFloat, now: TimeInterval) -> some View {
-        let shown = sections.flatMap(\.entries)
-        let focusedID = pad.connected && !place.inColumn ? state.downloadsFocus.id : nil
+        let focusedID = pad.connected && !place.inColumn && place.limit == nil ? state.downloadsFocus.id : nil
         let leading = s(587) + s.shift - s.column.sidebarWidth
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: s(48.3)) {
-                    ForEach(sections, id: \.group) { section in
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack(alignment: .firstTextBaseline) {
-                                Text(section.group.title.uppercased())
-                                    .sectionTitle(s)
-                                Spacer(minLength: s(20))
-                                if section.group == .downloading {
-                                    Text("Keep MetalDeck on screen")
-                                        .font(.system(size: s(26)))
-                                        .tracking(s.closing(26))
-                                        .foregroundStyle(Color(hex: 0x8f97a7))
-                                }
-                            }
-                            .padding(.leading, s(1))
-                            .padding(.bottom, s(15.6))
-                            entriesView(s, section: section, focusedID: focusedID, now: now)
-                        }
-                        .id("section \(section.group.title)")
+                    trafficCard(s, place: place)
+                        .id(Self.trafficID)
+                    ZStack(alignment: .topLeading) {
+                        filtered(s, sections: sections, filter: place.filter, focusedID: focusedID)
+                            .id(place.filter)
+                            .transition(filterTransition(s, move: place.move))
                     }
+                    .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.9),
+                               value: place.filter)
                 }
                 .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: focusedID)
-                .animation(.easeInOut(duration: 0.3), value: shown.map(\.id))
                 .padding(.leading, leading)
                 .padding(.trailing, s(136))
                 .padding(.top, s(Self.firstHeader - Self.listTop))
@@ -220,7 +181,78 @@ struct DownloadsScreen: View {
                     proxy.scrollTo(first.map { "section \($0.group.title)" } ?? AnyHashable(id), anchor: nil)
                 }
             }
+            .onChange(of: place.limit != nil) { onLimit in
+                guard onLimit else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                    proxy.scrollTo(Self.trafficID, anchor: .top)
+                }
+            }
         }
+        .place(x: left, y: top, width: width, height: height, alignment: .topLeading)
+    }
+
+    // The graph of what all the downloads move, and the speed limit they share beside it.
+    private func trafficCard(_ s: SettingsLayout, place: DownloadsPlace) -> some View {
+        TrafficCard(traffic: service.traffic, layout: s, downloading: !service.downloads.isEmpty,
+                    limit: service.limitOn ? Double(service.downloadLimit) : nil) {
+            HStack(spacing: s(10)) {
+                Text("Limit download speed")
+                    .font(.system(size: s(26), weight: .semibold))
+                    .tracking(s.closing(26))
+                    .foregroundStyle(Color(hex: 0xacb5c2))
+                    .lineLimit(1)
+                LimitControl(service: service, layout: s, focus: pad.connected ? place.limit : nil,
+                             wheels: place.wheels)
+            }
+        }
+    }
+
+    private func filterTransition(_ s: SettingsLayout, move: ShelfMove) -> AnyTransition {
+        let removal = AnyTransition.opacity.animation(.easeOut(duration: 0.14))
+        guard !reduceMotion else { return .asymmetric(insertion: .opacity, removal: removal) }
+        let insertion: AnyTransition = move == .up ? .offset(y: -s(60)) : .offset(y: s(60))
+        return .asymmetric(insertion: insertion.combined(with: .opacity), removal: removal)
+    }
+
+    @ViewBuilder
+    private func filtered(_ s: SettingsLayout, sections: [(group: DownloadGroup, entries: [DownloadEntry])],
+                          filter: DownloadsFilter, focusedID: UInt32?) -> some View {
+        if sections.isEmpty {
+            empty(s, filter: filter)
+                .transition(.opacity)
+        } else {
+            // Speeds and times left move on each second.
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                sectionsView(s, sections: sections, focusedID: focusedID, now: ProcessInfo.processInfo.systemUptime)
+            }
+            .transition(.opacity)
+        }
+    }
+
+    private func sectionsView(_ s: SettingsLayout, sections: [(group: DownloadGroup, entries: [DownloadEntry])],
+                              focusedID: UInt32?, now: TimeInterval) -> some View {
+        VStack(alignment: .leading, spacing: s(48.3)) {
+            ForEach(sections, id: \.group) { section in
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(section.group.title.uppercased())
+                            .sectionTitle(s)
+                        Spacer(minLength: s(20))
+                        if section.group == .downloading {
+                            Text("Keep MetalDeck on screen")
+                                .font(.system(size: s(26)))
+                                .tracking(s.closing(26))
+                                .foregroundStyle(Color(hex: 0x8f97a7))
+                        }
+                    }
+                    .padding(.leading, s(1))
+                    .padding(.bottom, s(15.6))
+                    entriesView(s, section: section, focusedID: focusedID, now: now)
+                }
+                .id("section \(section.group.title)")
+            }
+        }
+        .animation(.easeInOut(duration: 0.3), value: sections.flatMap(\.entries).map(\.id))
     }
 
     // The running download that started first stands large; the others, and the other kinds, sit in a card.
@@ -232,10 +264,11 @@ struct DownloadsScreen: View {
         VStack(alignment: .leading, spacing: s(24)) {
             if let large {
                 DownloadHero(entry: large, lines: downloadLines(large, rate: service.rate(of: large.id, at: now)),
-                             limit: service.downloadLimit, canAct: large.canAct(service),
-                             focused: focusedID == large.id, layout: s, light: rowLight, act: { act(large) },
+                             traffic: service.traffic, left: timeLeft(large, now: now),
+                             canAct: large.canAct(service), focused: focusedID == large.id, layout: s,
+                             light: rowLight, act: { act(large) },
                              cancel: large.cancellable ? { askCancel(large) } : nil, open: { open(large) },
-                             options: { options(large) }, setLimit: askLimit)
+                             options: { options(large) })
                     .id(large.id)
                     .transition(.opacity)
             }
@@ -260,6 +293,14 @@ struct DownloadsScreen: View {
                 .cardBackground(s)
             }
         }
+    }
+
+    // The time left from what is written against the game's size, at the pace it is written.
+    private func timeLeft(_ entry: DownloadEntry, now: TimeInterval) -> String? {
+        guard case .active(let download) = entry.status, download.total > 0,
+              let left = remainingSeconds(done: download.done, total: download.total,
+                                          bytesPerSecond: service.rate(of: entry.id, at: now)) else { return nil }
+        return formatRemaining(seconds: left)
     }
 
     private func empty(_ s: SettingsLayout, filter: DownloadsFilter) -> some View {
@@ -301,13 +342,18 @@ struct DownloadsScreen: View {
             }
         }
         .padding(.horizontal, s(60))
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.bottom, s(150))
+        .padding(.vertical, s(30))
+        .frame(maxWidth: .infinity)
     }
 
     private func hints(_ place: DownloadsPlace, shown: [DownloadEntry]) -> [PadHint] {
+        if place.wheels != nil { return limitWheelHints }
         let filter = PadHint(buttons: [.leftShoulder, .rightShoulder], label: "Filter")
         let back = PadHint(buttons: [.b], label: "Back")
+        if let stop = place.limit {
+            let label = stop == .value ? "Change" : service.limitOn ? "Turn off" : "Turn on"
+            return [PadHint(buttons: [.a], label: label), back, filter]
+        }
         guard !place.inColumn, let entry = shown.first(where: { $0.id == state.downloadsFocus.id }) else {
             if downloadEntries(library: state.library, service: service).isEmpty {
                 return [PadHint(buttons: [.a], label: "Library"), back, filter]
@@ -336,23 +382,19 @@ struct DownloadsScreen: View {
         state.askCancelDownload(entry, service: service)
     }
 
-    private func askLimit() {
-        Feedback.play(.select)
-        state.askDownloadLimit(service: service)
-    }
-
     private func options(_ entry: DownloadEntry) {
         Feedback.play(.select)
         state.askDownloadOptions(entry, service: service)
     }
 }
 
-// The running download: its game's art across the card, its name or logo, its bar, how far and how fast it goes, and
-// the speed limit downloads share.
+// The running download: its game's art across the card, its name or logo, its bar, how far it got, what it reads from
+// the network and writes to disk, and the time left.
 private struct DownloadHero: View {
     let entry: DownloadEntry
     let lines: DownloadLines
-    let limit: UInt64
+    let traffic: TrafficMonitor
+    let left: String?
     let canAct: Bool
     let focused: Bool
     let layout: SettingsLayout
@@ -361,7 +403,6 @@ private struct DownloadHero: View {
     let cancel: (() -> Void)?
     let open: () -> Void
     let options: () -> Void
-    let setLimit: () -> Void
 
     var body: some View {
         let s = layout
@@ -396,9 +437,7 @@ private struct DownloadHero: View {
                     Text(lines.done)
                         .foregroundStyle(.white)
                     Spacer(minLength: s(20))
-                    Text(lines.pace)
-                        .foregroundStyle(Color(hex: 0xacb5c2))
-                    LimitChip(limit: limit, layout: s, choose: setLimit)
+                    HeroSpeeds(traffic: traffic, appid: entry.id, left: left, layout: s)
                 }
                 .font(.system(size: s(29), weight: .medium).monospacedDigit())
                 .tracking(s.closing(29))
@@ -438,7 +477,6 @@ private struct DownloadHero: View {
     private var pillActions: some View {
         if canAct { Button(entry.action.title, action: act) }
         if let cancel { Button("Cancel download", action: cancel) }
-        Button(speedLimitLine(limit), action: setLimit)
     }
 }
 
@@ -557,35 +595,6 @@ private struct ActionPill: View {
         .disabled(!enabled)
         .animation(.easeInOut(duration: 0.2), value: title)
         .accessibilityLabel(title)
-    }
-}
-
-// The speed limit beside the speed, lit while one is set; a tap chooses another.
-private struct LimitChip: View {
-    let limit: UInt64
-    let layout: SettingsLayout
-    let choose: () -> Void
-
-    var body: some View {
-        let s = layout
-        Button(action: choose) {
-            HStack(spacing: s(10)) {
-                Image(systemName: "speedometer")
-                    .font(.system(size: s(24), weight: .semibold))
-                Text(downloadLimitTitle(limit))
-                    .font(.system(size: s(24), weight: .semibold).monospacedDigit())
-                    .contentTransition(.opacity)
-            }
-            .foregroundStyle(limit > 0 ? Color(hex: 0x8fe2f6) : Color(hex: 0xacb5c2))
-            .padding(.horizontal, s(18))
-            .frame(height: s(46))
-            .background(Capsule().fill(Color.white.opacity(limit > 0 ? 0.16 : 0.1)))
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: s.line(1.5)))
-            .contentShape(Capsule())
-        }
-        .buttonStyle(PressStyle())
-        .animation(.easeInOut(duration: 0.2), value: limit)
-        .accessibilityLabel(speedLimitLine(limit))
     }
 }
 

@@ -1,13 +1,17 @@
 import SwiftUI
 
-// What the controller does on Settings: it moves over the column and the rows, steps and changes settings, and goes
-// round the categories with LB and RB.
+// What the controller does on Settings: it moves over the column and the rows, steps and changes settings, rolls the
+// speed limit's value, and goes round the categories with LB and RB.
 extension InputRouter {
     private var settingsRows: [SettingItem] {
         settingsSections(state.settingsPlace.category, state: state, service: service).flatMap(\.items)
     }
 
     func moveSettings(_ direction: Direction) {
+        if state.settingsPlace.wheels != nil {
+            rollLimit(&state.settingsPlace.wheels, direction)
+            return
+        }
         let rows = settingsRows
         switch state.settingsPlace.move(direction, rows: rows.map(settingsRowKind), held: pad.glide != nil) {
         case .none:
@@ -22,6 +26,10 @@ extension InputRouter {
     }
 
     func pressSettings(_ button: PadButton) {
+        if state.settingsPlace.wheels != nil {
+            pressLimitWheels(&state.settingsPlace.wheels, button)
+            return
+        }
         switch button {
         case .a:
             let rows = settingsRows
@@ -32,6 +40,11 @@ extension InputRouter {
             state.settingsPlace.fit(rows: rows.count)
             let row = state.settingsPlace.row
             guard rows.indices.contains(row), settingsRowKind(rows[row]) != .info else { return }
+            if rows[row].id == limitSettingID {
+                let stop: LimitStop = state.settingsPlace.onValue ? .value : .toggle
+                if pressLimit(stop, wheels: &state.settingsPlace.wheels) { state.settingsPlace.toSwitch() }
+                return
+            }
             rows[row].activate()
             Feedback.play(rows[row].cue)
         case .b:

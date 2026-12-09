@@ -266,6 +266,14 @@ enum StoreBridge {
         md_stores_set_download_limit(bytesPerSecond)
     }
 
+    // What the downloads moved since MetalDeck opened, all of them for app 0 or one game's: the bytes read from
+    // Steam's servers and the bytes written to games' files.
+    static func traffic(appId: UInt32) -> (network: UInt64, disk: UInt64) {
+        var network: UInt64 = 0, disk: UInt64 = 0
+        md_stores_traffic(appId, &network, &disk)
+        return (network, disk)
+    }
+
     static func uninstallApp(appId: UInt32, steamRoot: String, libraryHost: String,
                              libraryGuest: String) async -> Result<Void, StoreError> {
         await Task.detached(priority: .userInitiated) {

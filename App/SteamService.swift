@@ -29,9 +29,12 @@ final class SteamService: ObservableObject {
     @Published private(set) var uninstalling: Set<UInt32> = []
     // Downloads the player cancelled, from the question until their files are gone.
     @Published private(set) var cancelling: Set<UInt32> = []
-    // Bytes a second every download shares, 0 for none.
-    @Published private(set) var downloadLimit =
-        UInt64(max(UserDefaults.standard.integer(forKey: SteamService.downloadLimitKey), 0))
+    // The download speed limit every download shares: on or off, and the last value typed in tenths of MB/s, which
+    // stays when it is turned off.
+    @Published private(set) var limitOn = SteamService.readLimit().on
+    @Published private(set) var limitTenths = SteamService.readLimit().tenths
+    // What the downloads move, apart from the service so that only what draws it follows it twice a second.
+    let traffic = TrafficMonitor()
     @Published var notice: Notice?
     // Games started from MetalDeck find Steam signed in as the player: off until the player turns it on.
     @Published private(set) var steamForGames = UserDefaults.standard.bool(forKey: SteamService.steamForGamesKey)
@@ -61,7 +64,10 @@ final class SteamService: ObservableObject {
 
     static let steamForGamesKey = "steamForGames"
     static let autoUpdateKey = "autoUpdate"
-    private static let downloadLimitKey = "downloadLimit"
+    private static let limitOnKey = "downloadLimitOn"
+    private static let limitTenthsKey = "downloadLimitTenths"
+    // Where builds 201 and 202 kept the limit, in bytes a second.
+    private static let legacyLimitKey = "downloadLimit"
     // How often Steam is asked again about the installed games' builds while MetalDeck is open.
     private static let updateCheckSeconds: UInt64 = 30 * 60
     private static let launchChoicesKey = "launchChoices"
@@ -126,6 +132,7 @@ final class SteamService: ObservableObject {
     func begin(in window: UIWindow) {
         self.window = window
         StoreBridge.setDownloadLimit(bytesPerSecond: downloadLimit)
+        traffic.follow($downloads.map { $0.keys.sorted() })
         connectStore()
         startSession()
     }
@@ -833,13 +840,35 @@ final class SteamService: ObservableObject {
         stopEngine()
     }
 
-    // A new limit reaches the downloads already running.
-    func setDownloadLimit(_ bytesPerSecond: UInt64) {
-        guard bytesPerSecond != downloadLimit else { return }
-        downloadLimit = bytesPerSecond
-        UserDefaults.standard.set(Int(clamping: bytesPerSecond), forKey: Self.downloadLimitKey)
-        StoreBridge.setDownloadLimit(bytesPerSecond: bytesPerSecond)
-        log?("MetalDeck: download speed limit \(downloadLimitTitle(bytesPerSecond))")
+    var downloadLimit: UInt64 { limitOn ? limitBytes(tenths: limitTenths) : 0 }
+
+    // Turns the limit on at a value typed by touch or with the controller. It reaches the downloads already running.
+    func setDownloadLimit(tenths: Int) {
+        guard limitTenthsRange.contains(tenths) else { return }
+        limitOn = true
+        limitTenths = tenths
+        saveLimit()
+    }
+
+    // Off keeps the value for next time.
+    func turnDownloadLimitOff() {
+        guard limitOn else { return }
+        limitOn = false
+        saveLimit()
+    }
+
+    private func saveLimit() {
+        UserDefaults.standard.set(limitOn, forKey: Self.limitOnKey)
+        UserDefaults.standard.set(limitTenths, forKey: Self.limitTenthsKey)
+        StoreBridge.setDownloadLimit(bytesPerSecond: downloadLimit)
+        log?("MetalDeck: download speed limit \(limitOn ? limitTitle(tenths: limitTenths) : "off")")
+    }
+
+    private static func readLimit() -> (on: Bool, tenths: Int) {
+        let defaults = UserDefaults.standard
+        return keptLimit(on: defaults.object(forKey: limitOnKey) as? Bool,
+                         tenths: defaults.object(forKey: limitTenthsKey) as? Int,
+                         legacyBytes: defaults.integer(forKey: legacyLimitKey))
     }
 
     // Turning it on or off restarts the game session, which takes the Steam client folder when it starts.
