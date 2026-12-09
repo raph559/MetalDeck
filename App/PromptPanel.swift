@@ -14,14 +14,17 @@ struct PromptPanel: View {
     private static let height: CGFloat = 99.5
     private static let gap: CGFloat = 27
     private static let reach: CGFloat = 10.5
+    // A light blur and a veil that lets the screen it came from be told: its page, not its colours.
+    private static let blur: CGFloat = 0.3
+    private static let veil: Double = 0.6
 
     var body: some View {
         GeometryReader { geometry in
             let p = PageLayout(size: geometry.size, insets: insets)
             ZStack(alignment: .topLeading) {
-                MenuBlur(shown: true, delay: 0, strength: 1)
+                MenuBlur(shown: true, delay: 0, strength: Self.blur)
                     .allowsHitTesting(false)
-                Color(hex: 0x050812, opacity: 0.72)
+                Color(hex: 0x050812, opacity: Self.veil)
                     .opacity(entered ? 1 : 0)
                     .animation(.easeOut(duration: 0.25), value: entered)
                     .contentShape(Rectangle())
