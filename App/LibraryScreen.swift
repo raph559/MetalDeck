@@ -11,6 +11,9 @@ struct LibraryScreen: View {
     // Top of the iOS keyboard, in screen points, while it shows.
     @State private var systemKeyboardTop: CGFloat?
     @State private var freeSpace: Int64?
+    // The parts come in one after the other once the screen is up.
+    @State private var entered = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let keyHeight: CGFloat = 32
     private static let keySpacing: CGFloat = 5
@@ -33,19 +36,37 @@ struct LibraryScreen: View {
             let fit = keyboardTaken > 0
                 ? min(max((size.height - keyboardTaken - m(Self.firstRow + 70)) / m(LibraryLayout.cover.height), 0.45), 1)
                 : 1
+            let hintsShown = pad.connected && keyboardTaken == 0
             ZStack(alignment: .topLeading) {
                 LibraryBackground()
-                games(m, width: size.width - m.sidebarWidth, height: size.height - m(Self.shelfTop), fit: fit,
-                      keyboardTaken: keyboardTaken)
-                    .place(x: m.sidebarWidth, y: m(Self.shelfTop), width: size.width - m.sidebarWidth,
-                           height: size.height - m(Self.shelfTop), alignment: .topLeading)
-                header(m, screen: size)
-                sidebar(m)
-                if pad.connected && keyboardTaken == 0 {
-                    LibraryHints(layout: m, glyphs: pad.glyphs, hints: hints)
-                        .offset(x: m.sidebarWidth, y: size.height - m(LibraryLayout.hintBar))
-                        .allowsHitTesting(false)
+                ZStack(alignment: .topLeading) {
+                    games(m, width: size.width - m.sidebarWidth, height: size.height - m(Self.shelfTop), fit: fit,
+                          keyboardTaken: keyboardTaken)
+                        .place(x: m.sidebarWidth, y: m(Self.shelfTop), width: size.width - m.sidebarWidth,
+                               height: size.height - m(Self.shelfTop), alignment: .topLeading)
+                        .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: m(110)), delay: 0.08,
+                                           calm: reduceMotion))
+                    header(m, screen: size)
+                        .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: -m(40)), delay: 0.04,
+                                           calm: reduceMotion))
+                    sidebar(m)
+                        .modifier(Entrance(shown: entered, offset: CGSize(width: -m(150), height: 0), delay: 0,
+                                           calm: reduceMotion))
+                    if hintsShown {
+                        LibraryHints(layout: m, glyphs: pad.glyphs, hints: hints)
+                            .offset(x: m.sidebarWidth, y: size.height - m(LibraryLayout.hintBar))
+                            .allowsHitTesting(false)
+                            .modifier(Entrance(shown: entered,
+                                               offset: CGSize(width: 0, height: m(LibraryLayout.hintBar)),
+                                               delay: 0.12, calm: reduceMotion))
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                // A game's page comes in over the library as the library steps back, and it comes forward again; the
+                // background stays, so nothing of the home shows around it.
+                .scaleEffect(state.page != nil && !reduceMotion ? 0.94 : 1)
+                .animation(.easeInOut(duration: 0.35), value: state.page != nil)
                 if state.keyboardOpen {
                     keyboard
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -53,8 +74,12 @@ struct LibraryScreen: View {
                 }
             }
             .frame(width: size.width, height: size.height, alignment: .topLeading)
+            .animation(.easeInOut(duration: 0.25), value: hintsShown)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.keyboardOpen)
-            .onAppear { focusFieldIfWanted() }
+            .onAppear {
+                focusFieldIfWanted()
+                DispatchQueue.main.async { entered = true }
+            }
         }
         .ignoresSafeArea()
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
@@ -79,12 +104,19 @@ struct LibraryScreen: View {
         }
         .onChange(of: state.page) { page in if page != nil { searchFocused = false } }
         .onChange(of: state.prompt?.id) { prompt in if prompt != nil { searchFocused = false } }
+        // The covers make room for the iOS keyboard as it rises, and take it back as it goes, at its pace.
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
-            systemKeyboardTop = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY
+            let top = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect)?.minY
+            withAnimation(.easeOut(duration: Self.keyboardPace(note))) { systemKeyboardTop = top }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            systemKeyboardTop = nil
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { note in
+            withAnimation(.easeOut(duration: Self.keyboardPace(note))) { systemKeyboardTop = nil }
         }
+    }
+
+    private static func keyboardPace(_ note: Notification) -> Double {
+        (note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double).flatMap { $0 > 0 ? $0 : nil }
+            ?? 0.25
     }
 
     private func focusFieldIfWanted() {
@@ -106,6 +138,7 @@ struct LibraryScreen: View {
         let library = state.library
         return LibrarySidebar(layout: m,
                               selected: state.sidebarFocus ?? .tab(state.libraryTab),
+                              focused: state.sidebarFocus != nil,
                               counts: [.all: library.all.count, .installed: library.installed.count,
                                        .runsHere: library.all.lazy.filter(\.canRunHere).count],
                               storage: LibraryStorage(games: installedBytes(library), free: freeSpace),
@@ -116,12 +149,15 @@ struct LibraryScreen: View {
 
     private func header(_ m: LibraryLayout, screen: CGSize) -> some View {
         ZStack(alignment: .topLeading) {
-            Text(state.libraryTab == .collections ? state.extras.opened?.name ?? "Library" : "Library")
+            let title = state.libraryTab == .collections ? state.extras.opened?.name ?? "Library" : "Library"
+            Text(title)
                 .font(.system(size: m(73), weight: .bold))
                 .tracking(m.closing(73, by: 0.01))
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
+                .contentTransition(.opacity)
+                .animation(.easeInOut(duration: 0.25), value: title)
                 .place(x: m(776) + m.shift, y: m(55), width: m(375), height: m(89), alignment: .leading)
             HStack(spacing: m(49)) {
                 searchField(m)
@@ -131,6 +167,7 @@ struct LibraryScreen: View {
                               quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn },
                               style: .library)
             }
+            .animation(.spring(response: 0.35, dampingFraction: 0.86), value: state.librarySort)
             .place(x: m(1179) + m.shift, y: m(55), width: max(screen.width - m(1179 + 121) - m.shift, 0),
                    height: m(89), alignment: .trailing)
         }
@@ -165,8 +202,10 @@ struct LibraryScreen: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear the search")
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
             }
         }
+        .animation(.easeOut(duration: 0.2), value: state.query.isEmpty)
         .font(.system(size: m(40)))
         .frame(maxWidth: .infinity)
         .frame(height: m(89))
@@ -174,6 +213,7 @@ struct LibraryScreen: View {
         .overlay {
             Capsule().strokeBorder(Palette.glow.opacity(state.keyboardOpen || searchFocused ? 0.85 : 0),
                                    lineWidth: m.line(4))
+                .animation(.easeInOut(duration: 0.2), value: state.keyboardOpen || searchFocused)
         }
         .contentShape(Capsule())
         .onTapGesture { searchFocused = true }
@@ -194,6 +234,7 @@ struct LibraryScreen: View {
                 Text(state.librarySort.title)
                     .font(.system(size: m(40), weight: .semibold))
                     .tracking(m.closing(40))
+                    .contentTransition(.opacity)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, m(38))
@@ -202,8 +243,10 @@ struct LibraryScreen: View {
             .overlay(alignment: .topTrailing) {
                 if state.extras.controllerOnly {
                     Circle().fill(Palette.glow).frame(width: m(24), height: m(24))
+                        .transition(.scale(scale: 0.2).combined(with: .opacity))
                 }
             }
+            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: state.extras.controllerOnly)
             .contentShape(Rectangle().inset(by: -8))
         }
         .buttonStyle(PressStyle())
@@ -218,20 +261,52 @@ struct LibraryScreen: View {
         return hints
     }
 
-    @ViewBuilder
+    // Another tab or collection replaces the games, coming in from where it lies; within one, the covers move to
+    // their new places as the search, the order or the filter changes.
     private func games(_ m: LibraryLayout, width: CGFloat, height: CGFloat, fit: CGFloat,
                        keyboardTaken: CGFloat) -> some View {
         let area = ShelfArea(layout: m, width: width, height: height, fit: fit, keyboardTaken: keyboardTaken)
+        let place = "\(state.libraryTab) \(state.extras.openCollection ?? "")"
+        return ZStack(alignment: .topLeading) {
+            shelfContent(area)
+                .frame(width: width, height: height, alignment: .topLeading)
+                .id(place)
+                .transition(shelfTransition(m))
+        }
+        .frame(width: width, height: height, alignment: .topLeading)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.9),
+                   value: place)
+    }
+
+    private func shelfTransition(_ m: LibraryLayout) -> AnyTransition {
+        let removal = AnyTransition.opacity.animation(.easeOut(duration: 0.14))
+        guard !reduceMotion else { return .asymmetric(insertion: .opacity, removal: removal) }
+        let insertion: AnyTransition
+        switch state.shelfMove {
+        case .down: insertion = .offset(y: m(90))
+        case .up: insertion = .offset(y: -m(90))
+        case .into: insertion = .scale(scale: 0.94)
+        case .out: insertion = .scale(scale: 1.05)
+        }
+        return .asymmetric(insertion: insertion.combined(with: .opacity), removal: removal)
+    }
+
+    @ViewBuilder
+    private func shelfContent(_ area: ShelfArea) -> some View {
+        let m = area.layout
+        let fit = area.fit
         let focused = state.sidebarFocus == nil && !state.keyboardOpen
-        if state.extras.listsCollections(state.libraryTab) {
-            let listed = state.extras.shownCollections(query: state.query)
-            if listed.isEmpty {
+        let listing = state.extras.listsCollections(state.libraryTab)
+        let listed = listing ? state.extras.shownCollections(query: state.query) : []
+        let empty = listing ? listed.isEmpty : state.shelf.isEmpty
+        ZStack(alignment: .topLeading) {
+            if empty {
                 emptyText(m)
-            } else {
-                shelf(listed, in: area) { index, collection in
+                    .transition(.opacity)
+            } else if listing {
+                shelf(listed, in: area, focused: focused) { index, collection in
                     CollectionCell(collection: collection, games: collectionGames(state.library, collection),
                                    selected: focused && index == state.grid.index, layout: m, fit: fit)
-                        .zIndex(focused && index == state.grid.index ? 1 : 0)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             Feedback.play(.select)
@@ -239,26 +314,27 @@ struct LibraryScreen: View {
                             state.openShelf(index)
                         }
                 }
-            }
-        } else if state.shelf.isEmpty {
-            emptyText(m)
-        } else {
-            shelf(state.shelf, in: area) { index, game in
-                let selected = focused && index == state.grid.index
-                LibraryCell(game: game, download: service.downloads[game.id], selected: selected,
-                            play: selected && game.canRunHere ? homePlay(game, service: service) : nil,
-                            layout: m, fit: fit) { state.playFromLibrary(game, service: service) }
-                    .zIndex(selected ? 1 : 0)
-                    .contentShape(Rectangle())
-                    .onTapGesture { tap(index) }
-                    .onLongPressGesture {
-                        Feedback.play(.select)
-                        state.sidebarFocus = nil
-                        state.grid.focus(index)
-                        state.askOptions(game, service: service)
-                    }
+                .transition(.opacity)
+            } else {
+                shelf(state.shelf, in: area, focused: focused) { index, game in
+                    let selected = focused && index == state.grid.index
+                    LibraryCell(game: game, download: service.downloads[game.id], selected: selected,
+                                play: selected && game.canRunHere ? homePlay(game, service: service) : nil,
+                                layout: m, fit: fit) { state.playFromLibrary(game, service: service) }
+                        .contentShape(Rectangle())
+                        .onTapGesture { tap(index) }
+                        .onLongPressGesture {
+                            Feedback.play(.select)
+                            state.sidebarFocus = nil
+                            state.grid.focus(index)
+                            state.askOptions(game, service: service)
+                        }
+                }
+                .transition(.opacity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .animation(.easeInOut(duration: 0.2), value: empty)
     }
 
     // A first tap picks a cover; a tap on the picked one opens its page.
@@ -283,36 +359,56 @@ struct LibraryScreen: View {
         let keyboardTaken: CGFloat
     }
 
-    // The grid of covers or collections; the controller's row is brought to where the first one stands.
-    private func shelf<Item: Identifiable, Cell: View>(_ items: [Item], in area: ShelfArea,
+    // The grid of covers or collections; the controller's row is brought to where the first one stands. One ring of
+    // light behind the covers glides to the picked one, so a move animates a single picture.
+    private func shelf<Item: Identifiable, Cell: View>(_ items: [Item], in area: ShelfArea, focused: Bool,
                                                        @ViewBuilder cell: @escaping (Int, Item) -> Cell) -> some View {
         let m = area.layout
-        let coverWidth = m(LibraryLayout.cover.width) * area.fit
+        let cover = CGSize(width: m(LibraryLayout.cover.width) * area.fit,
+                           height: m(LibraryLayout.cover.height) * area.fit)
         let pitch = m(LibraryLayout.pitch.width) * area.fit
         let leading = m(776 - LibraryLayout.sidebar)
-        let columns = max(1, Int((area.width - leading - m(68) + pitch - coverWidth) / pitch))
-        // A cover, the gap to its name and the name's line.
-        let cellHeight = m(LibraryLayout.cover.height + 19) * area.fit + max(m(39) * area.fit, 9) * 1.2
-        let rowSpacing = max(m(LibraryLayout.pitch.height) * area.fit - cellHeight, 6)
+        let columns = max(1, Int((area.width - leading - m(68) + pitch - cover.width) / pitch))
+        // A cover, the gap to its name and the name's line. Every cell has this height, which places the ring.
+        let cellHeight = cover.height + m(19) * area.fit + max(m(39) * area.fit, 9) * 1.2
+        let rowPitch = max(m(LibraryLayout.pitch.height) * area.fit, cellHeight + 6)
+        let gridWidth = CGFloat(columns) * pitch - (pitch - cover.width)
         let top = m(Self.firstRow - Self.shelfTop)
         let bottom = area.keyboardTaken > 0 ? area.keyboardTaken + 12 : m(LibraryLayout.hintBar + 40)
+        let picked = state.grid.index
         return ScrollViewReader { proxy in
             let bringRow = { (animation: Animation?) in
                 let start = state.grid.index / columns * columns
                 guard pad.connected, items.indices.contains(start) else { return }
                 // A later row stands a little higher, so no sliver of the names above it shows under the header.
-                let wanted = start == 0 ? top : max(min(top, rowSpacing - 2), 0)
+                let wanted = start == 0 ? top : max(min(top, rowPitch - cellHeight - 2), 0)
                 let anchor = UnitPoint(x: 0.5, y: min(max(wanted / max(area.height - cellHeight, 1), 0), 1))
                 withAnimation(animation) { proxy.scrollTo(items[start].id, anchor: anchor) }
             }
             ScrollView(.vertical, showsIndicators: false) {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(coverWidth), spacing: pitch - coverWidth,
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(cover.width), spacing: pitch - cover.width,
                                                              alignment: .top), count: columns),
-                          alignment: .leading, spacing: rowSpacing) {
+                          alignment: .leading, spacing: rowPitch - cellHeight) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        cell(index, item).id(item.id)
+                        cell(index, item)
+                            .frame(width: cover.width, height: cellHeight, alignment: .topLeading)
+                            .id(item.id)
                     }
                 }
+                .frame(width: gridWidth, alignment: .topLeading)
+                .background(alignment: .topLeading) {
+                    if items.indices.contains(picked) {
+                        let origin = gridOrigin(picked, columns: columns, pitch: CGSize(width: pitch, height: rowPitch))
+                        SelectionFrame(cover: cover, unit: m(16) / 11, corner: m(LibraryLayout.coverCorner) * area.fit,
+                                       colors: [0x4af4f4, 0x3db8fc])
+                            .frame(width: cover.width, height: cover.height)
+                            .offset(x: origin.x, y: origin.y)
+                            .opacity(focused ? 1 : 0)
+                            .animation(.easeOut(duration: 0.18), value: focused)
+                    }
+                }
+                .animation(reduceMotion ? nil : state.focusAnimation, value: picked)
+                .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.86), value: items.map(\.id))
                 .padding(.leading, leading)
                 .padding(.top, top)
                 .padding(.bottom, bottom)
@@ -323,10 +419,8 @@ struct LibraryScreen: View {
                 if state.grid.index >= columns { bringRow(nil) }
             }
             .onChange(of: columns) { state.setGridColumns($0) }
-            .onChange(of: state.grid.index / columns) { _ in bringRow(state.focusAnimation) }
+            .onChange(of: state.grid.index / columns) { _ in bringRow(reduceMotion ? nil : state.focusAnimation) }
         }
-        // Another tab or collection starts from its top.
-        .id("\(state.libraryTab) \(state.extras.openCollection ?? "")")
     }
 
     private func emptyText(_ m: LibraryLayout) -> some View {
@@ -394,5 +488,21 @@ private struct KeyCap: View {
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .scaleEffect(focused ? 1.06 : 1)
         .animation(.easeOut(duration: 0.12), value: focused)
+    }
+}
+
+// A part of the library coming in from `offset` when the screen opens; with Reduce Motion it only fades in.
+private struct Entrance: ViewModifier {
+    let shown: Bool
+    let offset: CGSize
+    let delay: Double
+    let calm: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .offset(shown || calm ? .zero : offset)
+            .opacity(shown ? 1 : 0)
+            .animation(calm ? .easeOut(duration: 0.25) : .spring(response: 0.5, dampingFraction: 0.86).delay(delay),
+                       value: shown)
     }
 }

@@ -61,6 +61,8 @@ final class HomeState: ObservableObject {
     }
     // The place in the library's left column the controller is on; nil while it is on the games.
     @Published var sidebarFocus: LibrarySidebarItem?
+    // Which way the last change of tab or collection went, for the games' transition.
+    @Published private(set) var shelfMove = ShelfMove.down
     // Where Back goes from Settings.
     private var settingsReturn = HomeSection.home
     // PS: the side menu; PS held: quick access; Power over the side menu.
@@ -382,6 +384,7 @@ final class HomeState: ObservableObject {
 
     func switchTab(_ tab: LibraryTab) {
         guard tab != libraryTab || extras.openCollection != nil else { return }
+        shelfMove = tab == libraryTab ? .out : ShelfMove(from: libraryTab, to: tab)
         libraryTab = tab
         extras.openCollection = nil
         refreshShelf(resetFocus: true)
@@ -420,6 +423,7 @@ final class HomeState: ObservableObject {
             guard listed.indices.contains(index) else { return }
             // A search for the collection's name would hide its games.
             query = ""
+            shelfMove = .into
             extras.openCollection = listed[index].id
             return
         }
@@ -432,6 +436,7 @@ final class HomeState: ObservableObject {
     func closeCollection() {
         guard let id = extras.openCollection else { return }
         query = ""
+        shelfMove = .out
         extras.openCollection = nil
         if let index = extras.shownCollections(query: query).firstIndex(where: { $0.id == id }) { grid.focus(index) }
     }

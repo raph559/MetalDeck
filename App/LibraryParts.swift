@@ -60,6 +60,8 @@ struct LibrarySidebar: View {
     let layout: LibraryLayout
     // The tab shown, or the place the controller is on in the column.
     let selected: LibrarySidebarItem
+    // The controller is in the column.
+    let focused: Bool
     let counts: [LibraryTab: Int]
     let storage: LibraryStorage
     let installed: Int
@@ -68,6 +70,7 @@ struct LibrarySidebar: View {
 
     private static let tabTop: CGFloat = 390
     private static let tabStep: CGFloat = 128
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let m = layout
@@ -94,12 +97,20 @@ struct LibrarySidebar: View {
                 .place(x: left + m(229), y: m(220), width: m(420), height: m(80), alignment: .leading)
             rule.place(x: left + m(120), y: m(348), width: m(489), height: m.line(3))
             highlight
+                .scaleEffect(focused && !reduceMotion ? 1.025 : 1)
+                .animation(.spring(response: 0.3, dampingFraction: 0.7), value: focused)
                 .place(x: left + m(85), y: m(Self.tabTop + CGFloat(index(selected)) * Self.tabStep),
                        width: m(560), height: m(120))
+                .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.8),
+                           value: index(selected))
             ForEach(LibrarySidebarItem.all.indices, id: \.self) { row in
-                tab(LibrarySidebarItem.all[row])
-                    .place(x: left + m(85), y: m(Self.tabTop + CGFloat(row) * Self.tabStep),
-                           width: m(560), height: m(120))
+                let item = LibrarySidebarItem.all[row]
+                SidebarTab(title: title(item), symbol: symbol(item), count: count(item), lit: item == selected,
+                           layout: m) {
+                    Feedback.play(.move)
+                    choose(item)
+                }
+                .place(x: left + m(85), y: m(Self.tabTop + CGFloat(row) * Self.tabStep), width: m(560), height: m(120))
             }
             footer
         }
@@ -153,40 +164,9 @@ struct LibrarySidebar: View {
         .allowsHitTesting(false)
     }
 
-    private func tab(_ item: LibrarySidebarItem) -> some View {
-        let m = layout
-        let lit = item == selected
-        let count: Int? = { if case .tab(let tab) = item { return counts[tab] } else { return nil } }()
-        return Button {
-            Feedback.play(.move)
-            choose(item)
-        } label: {
-            HStack(spacing: 0) {
-                Image(systemName: symbol(item))
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: m(66), height: m(48))
-                    .frame(width: m(130 - 34), alignment: .leading)
-                    .padding(.leading, m(34))
-                Text(title(item))
-                    .font(.system(size: m(49), weight: .medium))
-                    .tracking(m.closing(49))
-                    .lineLimit(1)
-                Spacer(minLength: m(10))
-                if let count {
-                    Text("\(count)")
-                        .font(.system(size: m(43)).monospacedDigit())
-                        .foregroundStyle(Color(hex: 0x8993a8))
-                        .padding(.trailing, m(36))
-                }
-            }
-            .foregroundStyle(lit ? .white : Color(hex: 0xc3cbdb))
-            .frame(width: m(560), height: m(120))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title(item))
-        .accessibilityAddTraits(lit ? .isSelected : [])
+    private func count(_ item: LibrarySidebarItem) -> Int? {
+        if case .tab(let tab) = item { return counts[tab] }
+        return nil
     }
 
     private func title(_ item: LibrarySidebarItem) -> String {
@@ -211,30 +191,107 @@ struct LibrarySidebar: View {
         let left = m.shift + m(85)
         return ZStack(alignment: .topLeading) {
             rule.place(x: left, y: bottom - m(188), width: m(559), height: m.line(3))
-            Text(storageLine(storage, installed: installed))
+            let line = storageLine(storage, installed: installed)
+            Text(line)
                 .font(.system(size: m(37)).monospacedDigit())
                 .tracking(m.closing(37, by: 0.04))
                 .foregroundStyle(Color(hex: 0x9aa3b5))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                .contentTransition(.numericText())
+                .animation(.easeOut(duration: 0.35), value: line)
                 .place(x: left, y: bottom - m(135), width: m(559), height: m(48), alignment: .leading)
             if let fraction = storage.fraction {
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color(hex: 0x363c4f))
-                    if fraction > 0 {
-                        Capsule()
-                            .fill(Color(hex: 0x737c8f))
-                            .overlay(Capsule().strokeBorder(Color(hex: 0xc4ccdc), lineWidth: m.line(3)))
-                            .frame(width: max(m(559) * CGFloat(min(fraction, 1)), m(19)))
-                    }
+                StorageFill(fraction: fraction, layout: m)
+                    .place(x: left, y: bottom - m(71), width: m(559), height: m(19))
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.3), value: storage.fraction != nil)
+    }
+}
+
+// A place in the column. Its icon springs when it becomes the one chosen, and its count rolls when it changes.
+private struct SidebarTab: View {
+    let title: String
+    let symbol: String
+    let count: Int?
+    let lit: Bool
+    let layout: LibraryLayout
+    let action: () -> Void
+    @State private var pop: CGFloat = 1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let m = layout
+        Button(action: action) {
+            HStack(spacing: 0) {
+                Image(systemName: symbol)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: m(66), height: m(48))
+                    .scaleEffect(pop)
+                    .frame(width: m(130 - 34), alignment: .leading)
+                    .padding(.leading, m(34))
+                Text(title)
+                    .font(.system(size: m(49), weight: .medium))
+                    .tracking(m.closing(49))
+                    .lineLimit(1)
+                Spacer(minLength: m(10))
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: m(43)).monospacedDigit())
+                        .foregroundStyle(Color(hex: 0x8993a8))
+                        .contentTransition(.numericText())
+                        .animation(.easeOut(duration: 0.35), value: count)
+                        .padding(.trailing, m(36))
                 }
-                .place(x: left, y: bottom - m(71), width: m(559), height: m(19))
+            }
+            .foregroundStyle(lit ? .white : Color(hex: 0xc3cbdb))
+            .animation(.easeOut(duration: 0.2), value: lit)
+            .frame(width: m(560), height: m(120))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(lit ? .isSelected : [])
+        .onChange(of: lit) { now in
+            guard now, !reduceMotion else { return }
+            withAnimation(.easeOut(duration: 0.09)) { pop = 1.18 }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.5)) { pop = 1 }
             }
         }
     }
 }
 
-// A game in the grid: its cover, with the ring and Play when it is the one picked, and its name under it.
+// The storage bar: it fills from its start when it first shows, then follows the space the games take.
+private struct StorageFill: View {
+    let fraction: Double
+    let layout: LibraryLayout
+    @State private var filled = false
+
+    var body: some View {
+        let m = layout
+        let width = m(559)
+        ZStack(alignment: .leading) {
+            Capsule().fill(Color(hex: 0x363c4f))
+            if fraction > 0 {
+                Capsule()
+                    .fill(Color(hex: 0x737c8f))
+                    .overlay(Capsule().strokeBorder(Color(hex: 0xc4ccdc), lineWidth: m.line(3)))
+                    .frame(width: filled ? max(width * CGFloat(min(fraction, 1)), m(19)) : m(19))
+            }
+        }
+        .frame(width: width, height: m(19), alignment: .leading)
+        .animation(.spring(response: 0.6, dampingFraction: 0.9), value: fraction)
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.8).delay(0.3)) { filled = true }
+        }
+    }
+}
+
+// A game in the grid: its cover, with Play when it is the one picked, and its name under it.
 struct LibraryCell: View {
     let game: Game
     let download: StoreDownload?
@@ -250,7 +307,7 @@ struct LibraryCell: View {
         let m = layout
         let size = CGSize(width: m(LibraryLayout.cover.width) * fit, height: m(LibraryLayout.cover.height) * fit)
         VStack(alignment: .leading, spacing: m(19) * fit) {
-            LibraryCover(size: size, corner: m(LibraryLayout.coverCorner) * fit, selected: selected, layout: m) {
+            LibraryCover(corner: m(LibraryLayout.coverCorner) * fit, selected: selected, layout: m) {
                 ArtView(url: game.art.cover, game: game, side: size.height)
                     .frame(width: size.width, height: size.height)
                     .overlay(alignment: .bottomLeading) {
@@ -267,7 +324,9 @@ struct LibraryCell: View {
                                 Capsule().fill(Palette.glow).frame(width: (size.width - m(48)) * fraction)
                             }
                             .frame(width: size.width - m(48), height: m(14))
+                            .animation(.easeOut(duration: 0.3), value: fraction)
                             .padding(.bottom, m(24))
+                            .transition(.opacity)
                         }
                     }
             }
@@ -276,6 +335,7 @@ struct LibraryCell: View {
                     PlayPill(play: play, layout: m, act: act)
                         .scaleEffect(fit, anchor: .bottomTrailing)
                         .padding(m(19) * fit)
+                        .transition(.scale(scale: 0.6, anchor: .bottomTrailing).combined(with: .opacity))
                 }
             }
             LibraryName(name: game.name, width: size.width, selected: selected, layout: m, fit: fit)
@@ -308,7 +368,7 @@ struct CollectionCell: View {
         let m = layout
         let size = CGSize(width: m(LibraryLayout.cover.width) * fit, height: m(LibraryLayout.cover.height) * fit)
         VStack(alignment: .leading, spacing: m(19) * fit) {
-            LibraryCover(size: size, corner: m(LibraryLayout.coverCorner) * fit, selected: selected, layout: m) {
+            LibraryCover(corner: m(LibraryLayout.coverCorner) * fit, selected: selected, layout: m) {
                 ZStack {
                     Color(hex: 0x1b2438)
                     if let first = games.first {
@@ -333,9 +393,8 @@ struct CollectionCell: View {
     }
 }
 
-// A cover's shape: rounded with a thin rim, and the ring of light standing off it when picked.
+// A cover's shape: rounded with a thin rim, fainter on the picked one.
 private struct LibraryCover<Content: View>: View {
-    let size: CGSize
     let corner: CGFloat
     let selected: Bool
     let layout: LibraryLayout
@@ -346,12 +405,6 @@ private struct LibraryCover<Content: View>: View {
         content
             .clipShape(shape)
             .overlay(shape.strokeBorder(.white.opacity(selected ? 0.08 : 0.16), lineWidth: layout.line(3)))
-            .background {
-                if selected {
-                    // The ring's outer edge stands 16 of the mockup's pixels off the cover.
-                    SelectionFrame(cover: size, unit: layout(16) / 11, corner: corner, colors: [0x4af4f4, 0x3db8fc])
-                }
-            }
     }
 }
 
@@ -441,9 +494,10 @@ struct LibraryHints: View {
 
     var body: some View {
         let m = layout
+        let items = hints.map { HintItem(button: $0.0, label: $0.1) }
         HStack(spacing: m(56)) {
-            ForEach(hints.indices, id: \.self) { index in
-                let (button, label) = hints[index]
+            ForEach(items) { hint in
+                let (button, label) = (hint.button, hint.label)
                 HStack(spacing: m(22)) {
                     Image(systemName: filled(glyphs[button] ?? "circle"))
                         .resizable()
@@ -455,12 +509,20 @@ struct LibraryHints: View {
                         .tracking(m.closing(42))
                         .foregroundStyle(Color(hex: 0xd5dae5))
                 }
+                .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .trailing)))
             }
         }
+        .animation(.easeInOut(duration: 0.22), value: items.map(\.id))
         .padding(.trailing, m(68))
         .frame(width: max(m.size.width - m.sidebarWidth, 0), height: m(LibraryLayout.hintBar), alignment: .trailing)
         .background(Color(hex: 0x161c28, opacity: 0.96))
         .overlay(alignment: .top) { Color.white.opacity(0.11).frame(height: m.line(3)) }
+    }
+
+    private struct HintItem: Identifiable {
+        let button: PadButton
+        let label: String
+        var id: String { label }
     }
 
     private func filled(_ symbol: String) -> String {

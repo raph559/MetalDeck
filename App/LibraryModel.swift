@@ -29,6 +29,23 @@ struct LibraryExtras: Equatable {
     }
 }
 
+// How the games on screen give way to others: a tab lower or higher in the column, into a collection or back out.
+enum ShelfMove: Equatable {
+    case down, up, into, out
+
+    init(from old: LibraryTab, to new: LibraryTab) {
+        let order = LibraryTab.allCases
+        self = (order.firstIndex(of: new) ?? 0) >= (order.firstIndex(of: old) ?? 0) ? .down : .up
+    }
+}
+
+// Where the cover at `index` stands in a grid of `columns`, from the grid's top left corner; `pitch` is from one cover
+// to the next, across and down.
+func gridOrigin(_ index: Int, columns: Int, pitch: CGSize) -> CGPoint {
+    let columns = max(columns, 1)
+    return CGPoint(x: CGFloat(index % columns) * pitch.width, y: CGFloat(index / columns) * pitch.height)
+}
+
 func collectionGames(_ library: Library, _ collection: SteamCollection) -> [Game] {
     let apps = Set(collection.apps)
     return library.all.filter { apps.contains($0.id) }
