@@ -202,6 +202,43 @@ actor ArtLoader {
         return image
     }
 
+    nonisolated func cachedTrimmed(_ url: URL, maxPixel: Int) -> CGImage? {
+        cache.object(forKey: "\(url.path)#\(maxPixel)#trimmed" as NSString)
+    }
+
+    // Art without the transparent margins Steam's logos often carry, so the logo itself fills the room it is given.
+    func trimmed(_ url: URL, maxPixel: Int) -> CGImage? {
+        let key = "\(url.path)#\(maxPixel)#trimmed" as NSString
+        if let cached = cache.object(forKey: key) { return cached }
+        guard let image = image(url, maxPixel: maxPixel) else { return nil }
+        let trimmed = Self.trim(image) ?? image
+        cache.setObject(trimmed, forKey: key, cost: trimmed.bytesPerRow * trimmed.height)
+        return trimmed
+    }
+
+    // The box of the pixels that show, counting a faint glow as margin.
+    private static func trim(_ image: CGImage) -> CGImage? {
+        let width = image.width, height = image.height
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = context.data else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let pixels = data.assumingMemoryBound(to: UInt8.self)
+        var left = width, right = -1, top = height, bottom = -1
+        for y in 0..<height {
+            for x in 0..<width where pixels[(y * width + x) * 4 + 3] > 20 {
+                left = min(left, x)
+                right = max(right, x)
+                top = min(top, y)
+                bottom = max(bottom, y)
+            }
+        }
+        guard right >= left, bottom >= top else { return nil }
+        // The first rows in memory are the top of the picture, as cropping counts them.
+        return image.cropping(to: CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1))
+    }
+
     func empty() {
         cache.removeAllObjects()
     }
@@ -691,12 +728,17 @@ struct ArtView: View {
     let side: CGFloat
     var fit = false
     var placeholder = true
+    // Without its transparent margins, decoded twice as large for the margins it loses.
+    var trimmed = false
     @State private var loaded: (url: URL, image: CGImage)?
     @Environment(\.displayScale) private var scale
 
     var body: some View {
+        let pixels = Int(side * scale * (trimmed ? 2 : 1))
         let image = url.flatMap { url in
-            loaded?.url == url ? loaded?.image : ArtLoader.shared.cached(url, maxPixel: Int(side * scale))
+            loaded?.url == url ? loaded?.image
+                : trimmed ? ArtLoader.shared.cachedTrimmed(url, maxPixel: pixels)
+                : ArtLoader.shared.cached(url, maxPixel: pixels)
         }
         Group {
             if fit {
@@ -707,7 +749,10 @@ struct ArtView: View {
             }
         }
         .task(id: url) {
-            guard let url, let image = await ArtLoader.shared.image(url, maxPixel: Int(side * scale)) else { return }
+            guard let url else { return }
+            let image = trimmed ? await ArtLoader.shared.trimmed(url, maxPixel: pixels)
+                : await ArtLoader.shared.image(url, maxPixel: pixels)
+            guard let image else { return }
             withAnimation(.easeOut(duration: 0.25)) { loaded = (url, image) }
         }
     }

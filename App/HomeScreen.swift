@@ -568,7 +568,7 @@ struct HomeScreen: View {
             Backdrop(layout: layout)
             if !state.showsSignIn(service), state.rows.indices.contains(state.focus.row) {
                 CoverLights(games: state.rows[state.focus.row], row: state.focus.row, column: state.focus.column,
-                            layout: layout, animation: state.focusAnimation, scroll: state.rowScroll,
+                            layout: layout, animation: CoverRow.motion(state.gliding), scroll: state.rowScroll,
                             book: state.lightBook)
             }
             // The home steps back while another screen or a game's page is in front of it; its room stays.
@@ -957,8 +957,11 @@ private struct LibraryRows: View {
         let u = layout
         let rows = state.rows
         let barFoot = u.barTop + u.barHeight
-        // It ends above the focused cover's breathing light, which would make it draw again on every frame.
-        let blurHeight = barFoot + u(30)
+        // About as far below the bar as the bar stands below the screen's top: whole for half that, then fading out
+        // by the focused row's title, which it must not soften. Over the focused cover's breathing light it draws
+        // again as the light breathes.
+        let blurHeight = u(RowHeight.above) + u.top
+        let blurSolid = (barFoot + (u.barTop - u.top) / 2) / blurHeight
         let lowerRow = state.focus.row > (rows.firstIndex { !$0.isEmpty } ?? 0)
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
@@ -989,7 +992,7 @@ private struct LibraryRows: View {
             }
         }
         .overlay(alignment: .top) {
-            BarBlur(shown: TracksRise.available ? risen : lowerRow, solid: (barFoot - u(8)) / blurHeight)
+            BarBlur(shown: TracksRise.available ? risen : lowerRow, solid: blurSolid)
                 .frame(height: blurHeight)
                 .allowsHitTesting(false)
         }
@@ -1055,14 +1058,19 @@ private struct CoverRow: View {
     let layout: HomeLayout
     // The column the row was left on, which it stays at once the focus has gone to another row.
     @State private var kept = 0
+    // The focused column as last seen, to tell a move along the row from the focus coming or going.
+    @State private var last: Int?
     // Where the row has scrolled to, kept without redrawing the row.
     @State private var scrolled = ScrollMark()
+    @State private var glider = RowGlider()
     @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
         let u = layout
         let open = state.focus.row == index
         let column = open ? state.focus.column : nil
+        let motion = Self.motion(state.gliding)
+        let ringShift = CGPoint(x: (slot(open: true, focused: true) - u(CoverSize.focused.width)) / 2, y: u(11))
         VStack(alignment: .leading, spacing: 0) {
             RowTitle(title: HomeState.rowTitles[index], focused: open, layout: u)
             ScrollViewReader { proxy in
@@ -1072,11 +1080,15 @@ private struct CoverRow: View {
                             card(game, at: position, open: open, column: column)
                         }
                     }
+                    .background(alignment: .topLeading) {
+                        ScrollFinder { glider.attach($0, log: service.log) }
+                            .frame(width: 1, height: 1)
+                    }
                     // The ring glides from cover to cover: its light behind the covers it passes, its line over them.
                     .backgroundPreferenceValue(FocusedCover.self) { cover in
                         if let column, !calm {
-                            RingPlace(cover: cover, otherwise: ringPlace(column), size: u(CoverSize.focused),
-                                      column: column, animation: state.focusAnimation) {
+                            RingPlace(cover: cover, shift: ringShift, otherwise: ringPlace(column),
+                                      size: u(CoverSize.focused), column: column, animation: motion) {
                                 SelectionFrame(cover: u(CoverSize.focused), unit: u.unit, line: false)
                             }
                             .transition(.opacity)
@@ -1084,8 +1096,8 @@ private struct CoverRow: View {
                     }
                     .overlayPreferenceValue(FocusedCover.self) { cover in
                         if let column, !calm {
-                            RingPlace(cover: cover, otherwise: ringPlace(column), size: u(CoverSize.focused),
-                                      column: column, animation: state.focusAnimation) {
+                            RingPlace(cover: cover, shift: ringShift, otherwise: ringPlace(column),
+                                      size: u(CoverSize.focused), column: column, animation: motion) {
                                 SelectionLine(cover: u(CoverSize.focused), unit: u.unit)
                             }
                             .transition(.opacity)
@@ -1108,16 +1120,25 @@ private struct CoverRow: View {
                     scrolled.x = x
                     if state.focus.row == index { state.rowScroll.report(row: index, x: x) }
                 })
-                // In step with the scroll, even while a held direction runs through the covers.
-                .animation(state.focusAnimation, value: column)
+                .animation(motion, value: column)
                 .onAppear {
                     kept = column ?? kept
+                    last = column
                     scroll(proxy, to: kept, open: open, animation: nil)
                 }
+                .onDisappear { glider.stop() }
                 .onChange(of: column) { column in
                     if column != nil { state.rowScroll.report(row: index, x: scrolled.x) }
+                    let along = last != nil
+                    last = column
                     kept = column ?? kept
-                    scroll(proxy, to: kept, open: column != nil, animation: state.focusAnimation)
+                    // A move along the open row: the scroll view follows on the covers' own spring.
+                    if along, let column, glider.glide(to: CGFloat(column) * slot(open: true, focused: false),
+                                                       response: Self.response(state.gliding)) {
+                        return
+                    }
+                    glider.stop()
+                    scroll(proxy, to: kept, open: column != nil, animation: motion)
                 }
             }
             .padding(.top, u(open ? 9.5 : 20))
@@ -1143,6 +1164,23 @@ private struct CoverRow: View {
     // How much wider the focused cover's place is than the others': the covers after it stand aside by this much.
     static func aside(_ u: HomeLayout) -> CGFloat { slot(open: true, focused: true, u) - slot(open: true, focused: false, u) }
 
+    // The focused cover against one beside it: how much larger it is, and how far its corner is from the other's.
+    static let grow = CoverSize.focused.height / CoverSize.beside.height
+
+    static func lift(_ u: HomeLayout) -> CGSize {
+        CGSize(width: (slot(open: true, focused: true, u) - u(CoverSize.focused.width)) / 2
+                   - (slot(open: true, focused: false, u) - u(CoverSize.beside.width)) / 2,
+               height: u(11) - u(88.5))
+    }
+
+    // How the row follows the focus, its scroll view moved on the covers' and the ring's own spring: briskly while a
+    // held direction runs through the covers, so they slow to a stop when it is let go, more gently for a single move.
+    static func response(_ gliding: Bool) -> CGFloat { gliding ? 0.2 : 0.3 }
+
+    static func motion(_ gliding: Bool) -> Animation {
+        .spring(response: Double(response(gliding)), dampingFraction: 1)
+    }
+
     // Where the open row rests with `column` focused: how far along it the screen's left edge is.
     static func restingScroll(column: Int, count: Int, _ u: HomeLayout) -> CGFloat {
         let beside = slot(open: true, focused: false, u)
@@ -1163,17 +1201,16 @@ private struct CoverRow: View {
     private func card(_ game: Game, at position: Int, open: Bool, column: Int?) -> some View {
         let u = layout
         let focused = position == column
-        let size = focused ? CoverSize.focused : open ? CoverSize.beside : CoverSize.other
-        let room = slot(open: open, focused: false)
-        return HomeCard(game: game, download: service.downloads[game.id], size: u(size), focused: focused,
-                        reflects: open, layout: u)
+        return HomeCard(game: game, download: service.downloads[game.id],
+                        size: u(open ? CoverSize.beside : CoverSize.other), focused: focused, reflects: open, layout: u)
+            // Every cover keeps a slot of the same width in the lazy row, so a move of the focus never lays the row
+            // out again and the covers it has not drawn yet stand where it reckons them; the focused one only looks
+            // larger.
+            .modifier(Lens(focus: CGFloat(column ?? kept), open: open ? 1 : 0, index: CGFloat(position),
+                           grow: Self.grow, lift: Self.lift(u), aside: Self.aside(u)))
+            .padding(.top, u(open ? 88.5 : 0))
+            .frame(width: slot(open: open, focused: false))
             .anchorPreference(key: FocusedCover.self, value: .bounds) { focused ? $0 : nil }
-            .padding(.top, u(focused ? 11 : open ? 88.5 : 0))
-            .frame(width: slot(open: open, focused: focused), alignment: .top)
-            .offset(x: column.map { position > $0 ? Self.aside(u) : 0 } ?? 0)
-            // Every cover takes the same room in the lazy row, so a move of the focus never lays the row out again,
-            // and the covers it has not drawn yet stand where it reckons them: the focused one is only drawn wider.
-            .frame(width: room, alignment: .leading)
             // The focused cover's light falls behind its neighbours on both sides.
             .zIndex(focused ? 0 : 1)
             .id(game.id)
@@ -1197,7 +1234,7 @@ private struct CoverRow: View {
     }
 }
 
-// The focused cover's frame as its row lays it out.
+// The focused cover's slot as its row lays it out.
 private struct FocusedCover: PreferenceKey {
     static let defaultValue: Anchor<CGRect>? = nil
 
@@ -1206,10 +1243,12 @@ private struct FocusedCover: PreferenceKey {
     }
 }
 
-// The ring stands on the focused cover where the row has put it; while that cover is scrolled off and not drawn, on
-// the place the row's layout gives it.
+// The ring stands on the focused cover in the slot where the row has put it; while that cover is scrolled off and not
+// drawn, on the place the row's layout gives it.
 private struct RingPlace<Content: View>: View {
     let cover: Anchor<CGRect>?
+    // From the slot's corner to the focused cover's.
+    let shift: CGPoint
     let otherwise: CGPoint
     let size: CGSize
     let column: Int
@@ -1218,13 +1257,174 @@ private struct RingPlace<Content: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let place = cover.map { geometry[$0].origin } ?? otherwise
+            let place = cover.map { CGPoint(x: geometry[$0].minX + shift.x, y: geometry[$0].minY + shift.y) }
+                ?? otherwise
             content
                 .frame(width: size.width, height: size.height)
                 .offset(x: place.x, y: place.y)
                 .animation(animation, value: column)
         }
         .allowsHitTesting(false)
+    }
+}
+
+// A cover of the open row as the focus passes: grown to the focused cover's size and place as the focus reaches it,
+// moved aside once the focus is before it, and in between while the focus glides. A transform only, so the row is not
+// laid out again at each move.
+private struct Lens: GeometryEffect {
+    var focus: CGFloat
+    var open: CGFloat
+    let index: CGFloat
+    let grow: CGFloat
+    let lift: CGSize
+    let aside: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(focus, open) }
+        set {
+            focus = newValue.first
+            open = newValue.second
+        }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let near = max(1 - abs(index - focus), 0) * open
+        let scale = 1 + (grow - 1) * near
+        let x = lift.width * near + aside * min(max(index - focus, 0), 1) * open
+        return ProjectionTransform(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: x, ty: lift.height * near))
+    }
+}
+
+// Moves a row's scroll view itself, frame by frame on a critically damped spring, to where the focus wants it: a held
+// direction runs smoothly through the covers and slows to a stop when it is let go, where SwiftUI's scrollTo, called
+// again before its last move has ended, jumps. A finger on the row takes over at once.
+@MainActor
+final class RowGlider: NSObject {
+    private weak var scrollView: UIScrollView?
+    private var log: ((String) -> Void)?
+    private var link: CADisplayLink?
+    private var target: CGFloat = 0
+    private var velocity: CGFloat = 0
+    private var response: CGFloat = 0.3
+    private var last: CFTimeInterval = 0
+    // Each glide's frames for MetalDeck.log: how even they came, and whether anything else moved the scroll view.
+    private var frames = 0
+    private var shownAt: CFTimeInterval = 0
+    private var gaps: CFTimeInterval = 0
+    private var worstGap: CFTimeInterval = 0
+    private var written: CGFloat?
+    private var movedElsewhere = 0
+
+    func attach(_ scrollView: UIScrollView, log: ((String) -> Void)?) {
+        self.log = log
+        if self.scrollView !== scrollView { log?("home: a row's scroll view is found for the controller's glide") }
+        self.scrollView = scrollView
+    }
+
+    // False while there is no scroll view to move.
+    func glide(to x: CGFloat, response: CGFloat) -> Bool {
+        guard let scrollView else {
+            log?("home: a row has no scroll view found for the controller's glide; it scrolls with scrollTo")
+            return false
+        }
+        if scrollView.isDecelerating { scrollView.setContentOffset(scrollView.contentOffset, animated: false) }
+        let lowest = -scrollView.adjustedContentInset.left
+        let highest = max(scrollView.contentSize.width - scrollView.bounds.width + scrollView.adjustedContentInset.right,
+                          lowest)
+        target = min(max(x, lowest), highest)
+        self.response = response
+        if link == nil {
+            velocity = 0
+            last = CACurrentMediaTime()
+            frames = 0
+            shownAt = 0
+            gaps = 0
+            worstGap = 0
+            written = nil
+            movedElsewhere = 0
+            let link = CADisplayLink(target: self, selector: #selector(step))
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+        return true
+    }
+
+    func stop(_ why: String = "cut short") {
+        guard let link else { return }
+        link.invalidate()
+        self.link = nil
+        velocity = 0
+        if frames > 1 {
+            let mean = gaps / Double(frames - 1) * 1000, worst = worstGap * 1000
+            log?("home: row glide \(why) after \(frames) frames, \(String(format: "%.1f", mean)) ms apart on average, "
+                 + "\(String(format: "%.1f", worst)) ms at worst; the scroll view moved by something else "
+                 + "\(movedElsewhere) times")
+        }
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        guard let scrollView, !scrollView.isTracking else {
+            stop("taken over by a finger")
+            return
+        }
+        if let written, abs(scrollView.contentOffset.x - written) > 0.5 { movedElsewhere += 1 }
+        if shownAt > 0 {
+            let gap = link.timestamp - shownAt
+            gaps += gap
+            worstGap = max(worstGap, gap)
+        }
+        shownAt = link.timestamp
+        frames += 1
+        let now = link.targetTimestamp
+        let elapsed = CGFloat(min(max(now - last, 0), 1.0 / 30))
+        last = now
+        // x(t) = (from + push t) e^(-ωt), the critically damped spring from where it is at the speed it has.
+        let omega = 2 * .pi / response
+        let from = scrollView.contentOffset.x - target
+        let push = velocity + omega * from
+        let decay = exp(-omega * elapsed)
+        let away = (from + push * elapsed) * decay
+        velocity = (push - omega * (from + push * elapsed)) * decay
+        if abs(away) < 0.25 && abs(velocity) < 2 {
+            scrollView.contentOffset.x = target
+            stop("settled")
+        } else {
+            scrollView.contentOffset.x = target + away
+            written = scrollView.contentOffset.x
+        }
+    }
+}
+
+// Hands over the UIKit scroll view a SwiftUI ScrollView is drawn with, found from a view inside its content.
+private struct ScrollFinder: UIViewRepresentable {
+    let found: (UIScrollView) -> Void
+
+    func makeUIView(context: Context) -> FinderView {
+        let view = FinderView()
+        view.isUserInteractionEnabled = false
+        view.found = found
+        return view
+    }
+
+    func updateUIView(_ view: FinderView, context: Context) {
+        view.found = found
+    }
+
+    final class FinderView: UIView {
+        var found: ((UIScrollView) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            var view = superview
+            while let current = view {
+                if let scrollView = current as? UIScrollView {
+                    found?(scrollView)
+                    return
+                }
+                view = current.superview
+            }
+        }
     }
 }
 
@@ -1270,6 +1470,7 @@ private struct HomeCard: View {
                                        .init(color: .white.opacity(0), location: 0.3)],
                                startPoint: .top, endPoint: .bottom)
             }
+            // The row draws the focused cover `CoverRow.grow` times larger; its labels keep their own size.
             .overlay(alignment: .topTrailing) {
                 if !game.canRunHere {
                     Text("Windows")
@@ -1279,12 +1480,14 @@ private struct HomeCard: View {
                         .frame(height: u(43))
                         .background(.black.opacity(0.55), in: Capsule())
                         .padding(u(13))
+                        .scaleEffect(focused ? 1 / CoverRow.grow : 1, anchor: .topTrailing)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
                 if focused && game.canRunHere {
                     RunsHereBadge(layout: u)
                         .padding(u(15))
+                        .scaleEffect(1 / CoverRow.grow, anchor: .bottomTrailing)
                         .transition(.opacity)
                 }
             }
@@ -1298,7 +1501,7 @@ private struct HomeCard: View {
             // With Reduce Motion the ring does not glide: each focused cover has its own, faded in.
             .background {
                 if focused && calm {
-                    SelectionFrame(cover: u(CoverSize.focused), unit: u.unit)
+                    SelectionFrame(cover: size, unit: u.unit / CoverRow.grow)
                         .transition(.opacity)
                 }
             }

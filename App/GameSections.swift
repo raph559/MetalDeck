@@ -54,7 +54,7 @@ struct PageContent: View {
                         .padding(.bottom, p(27.5))
                 }
                 about(p)
-                details(p)
+                details(p, width: max(p.right - p.left - p(874) - p(48), 0))
                     .padding(.top, p(44))
             }
             .frame(width: max(p.right - p.left - p(874) - p(48), 0), alignment: .leading)
@@ -114,25 +114,28 @@ struct PageContent: View {
         }
     }
 
-    private func details(_ p: PageLayout) -> some View {
+    // Two to a line, each line as tall as its longer value: a lazy grid measured long values narrower than it drew
+    // them, and what came after ran into them.
+    private func details(_ p: PageLayout, width: CGFloat) -> some View {
         let rows = detailRows
+        let column = max((width - p(40)) / 2, 0)
         return VStack(alignment: .leading, spacing: p(30)) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: p(40), alignment: .topLeading),
-                                GridItem(.flexible(), spacing: p(40), alignment: .topLeading)],
-                      alignment: .leading, spacing: p(30)) {
-                ForEach(rows.indices, id: \.self) { index in
-                    VStack(alignment: .leading, spacing: p(10)) {
-                        Text(rows[index].label.uppercased())
-                            .font(.system(size: p(22), weight: .semibold))
-                            .tracking(p(1.1))
-                            .foregroundStyle(Color(hex: 0x9ea6ae))
-                        Text(rows[index].value)
-                            .font(.system(size: p(29), weight: .medium))
-                            .tracking(-p(0.72))
-                            .foregroundStyle(.white)
-                            .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(stride(from: 0, to: rows.count, by: 2)), id: \.self) { start in
+                HStack(alignment: .top, spacing: p(40)) {
+                    ForEach(start..<min(start + 2, rows.count), id: \.self) { index in
+                        VStack(alignment: .leading, spacing: p(10)) {
+                            Text(rows[index].label.uppercased())
+                                .font(.system(size: p(22), weight: .semibold))
+                                .tracking(p(1.1))
+                                .foregroundStyle(Color(hex: 0x9ea6ae))
+                            Text(rows[index].value)
+                                .font(.system(size: p(29), weight: .medium))
+                                .tracking(-p(0.72))
+                                .foregroundStyle(.white)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(width: column, alignment: .leading)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if let genres = store?.genres, !genres.isEmpty {

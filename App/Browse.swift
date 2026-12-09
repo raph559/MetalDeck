@@ -281,6 +281,18 @@ struct PageFocus: Equatable {
 
     private var offset: Int { tab == .info && items.change ? 1 : 0 }
 
+    // The buttons beside Play stand over Game Info's screenshots and over Media's two right columns: what a move down
+    // from them lands on, the right-hand screenshot of the first row.
+    private var underTools: Int? {
+        switch tab {
+        case .info: return items.shots > 0 ? offset + min(1, items.shots - 1) : nil
+        case .media:
+            let last = min(Self.columns(.media), items.shots) - 1
+            return last >= 2 ? last : nil
+        case .launch: return nil
+        }
+    }
+
     private func count(_ tab: PageTab) -> Int {
         switch tab {
         case .info: return (items.change ? 1 : 0) + items.shots
@@ -354,7 +366,12 @@ struct PageFocus: Equatable {
                 guard action < items.tools.count else { return false }
                 action += 1
             case .down:
-                zone = .tabs
+                if action > 0, let under = underTools {
+                    zone = .content
+                    item = under
+                } else {
+                    zone = .tabs
+                }
             case .up:
                 return false
             }
@@ -363,8 +380,8 @@ struct PageFocus: Equatable {
             case .left, .right:
                 return switchTab(by: direction == .left ? -1 : 1)
             case .up:
+                // Back to Play or to the button the controller came down from.
                 zone = .actions
-                action = 0
             case .down:
                 guard count(tab) > 0 else { return false }
                 zone = .content
@@ -415,7 +432,14 @@ struct PageFocus: Equatable {
             guard column < columns - 1, shot + 1 < items.shots else { return false }
             item += 1
         case .up:
-            if row == 0 { zone = .tabs } else { item -= columns }
+            if row > 0 {
+                item -= columns
+            } else if !items.tools.isEmpty && (tab == .info || column >= 2) {
+                zone = .actions
+                action = max(action, 1)
+            } else {
+                zone = .tabs
+            }
         case .down:
             if shot + columns < items.shots {
                 item += columns

@@ -74,8 +74,10 @@ struct GamePage: View {
                     .onChange(of: focus.item) { _ in reveal(proxy) }
                     .onChange(of: focus.tab) { _ in reveal(proxy) }
                 }
-                BarBlur(shown: risen, solid: 0.7)
-                    .frame(height: p(150))
+                // Whole down to the bar's foot, 104 units down, then fading out: halfway through it reaches as far
+                // below the bar as the bar's 35 units above it.
+                BarBlur(shown: risen, solid: 104 / 174)
+                    .frame(height: p(174))
                     .allowsHitTesting(false)
                 bar(p)
                 if let menu = state.pageMenu {
@@ -234,7 +236,7 @@ struct GamePage: View {
     @ViewBuilder
     private func title(_ p: PageLayout) -> some View {
         if let logo = game.art.logo {
-            ArtView(url: logo, game: game, side: p(338), fit: true, placeholder: false)
+            ArtView(url: logo, game: game, side: p(338), fit: true, placeholder: false, trimmed: true)
                 .frame(maxWidth: p(338), maxHeight: p(154), alignment: .bottomLeading)
         } else {
             Text(game.name)
@@ -320,7 +322,7 @@ struct GamePage: View {
             ForEach(items.tools.indices, id: \.self) { index in
                 let tool = items.tools[index]
                 PageToolButton(symbol: symbol(tool), size: iconSize(tool), label: label(tool), layout: p,
-                               focused: shown == .tool(tool), lit: state.pageMenu == menu(tool)) {
+                               focused: shown == .tool(tool), lit: menu(tool).map { state.pageMenu == $0 } ?? false) {
                     press(tool)
                 }
                 .transition(.scale(scale: 0.8).combined(with: .opacity))
