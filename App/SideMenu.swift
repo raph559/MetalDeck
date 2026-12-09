@@ -84,7 +84,7 @@ private struct MenuRow: View {
                 if let detail {
                     Text(detail)
                         .font(.system(size: u(43), weight: .medium).monospacedDigit())
-                        .foregroundStyle(Color(hex: 0x9ba0a9))
+                        .foregroundStyle(Color(hex: 0x91969f))
                         .lineLimit(1)
                         .padding(.trailing, u(41))
                 }
@@ -181,9 +181,9 @@ struct SideMenu: View {
         }
         .frame(width: u.sideMenuWidth)
         .frame(maxHeight: .infinity)
-        .background(Color(hex: 0x12161f, opacity: 0.95))
+        .background(Color(hex: 0x111418, opacity: 0.95))
         .overlay(alignment: .trailing) {
-            Color.white.opacity(0.09).frame(width: u.line(3))
+            Color(hex: 0xb4d6ff, opacity: 0.145).frame(width: u.line(3))
         }
         .onAppear { shown = true }
     }
@@ -215,14 +215,14 @@ struct SideMenu: View {
         return VStack(alignment: .leading, spacing: u(40)) {
             MenuRows(items: items, focus: focus, layout: u) { _, item in
                 MenuRow(title: item.title, symbol: item.symbol,
-                        tint: item == .quit ? Color(hex: 0xf67270) : item == .cancel ? Color(hex: 0x9ba0a9) : .white,
+                        tint: item == .quit ? Color(hex: 0xf67270) : item == .cancel ? Color(hex: 0x91969f) : .white,
                         layout: u) {
                     state.actions?.choose(item)
                 }
             }
             Text(inGame ? "Quitting closes the game first." : "Quitting closes the game session first.")
                 .font(.system(size: u(43)))
-                .foregroundStyle(Color(hex: 0x9ba0a9))
+                .foregroundStyle(Color(hex: 0x91969f))
                 .frame(width: u(MenuRow.width - 178), alignment: .leading)
                 .padding(.leading, u(178))
         }
@@ -242,8 +242,8 @@ struct SideMenu: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 Text("NOW PLAYING")
-                    .font(.system(size: u(42), weight: .medium))
-                    .foregroundStyle(Color(hex: 0x9ba0a9))
+                    .font(.system(size: u(41), weight: .medium))
+                    .foregroundStyle(Color(hex: 0x91969f))
                     .frame(height: u(50))
                 Text(game?.name ?? "Game")
                     .font(.system(size: u(59), weight: .bold))
@@ -256,14 +256,14 @@ struct SideMenu: View {
                         Text(playingLine(seconds: context.date.timeIntervalSince(since)))
                     }
                     .font(.system(size: u(43)))
-                    .foregroundStyle(Color(hex: 0x9ba0a9))
+                    .foregroundStyle(Color(hex: 0x91969f))
                     .frame(height: u(52))
                     .padding(.top, u(10))
                 }
             }
             .frame(width: u(game == nil ? 896 : 663), alignment: .leading)
             .offset(x: u(game == nil ? 281 : 514), y: u(112))
-            Color.white.opacity(0.1)
+            Color.white.opacity(0.115)
                 .frame(width: u(896), height: u.line(3.4))
                 .offset(x: u(281), y: u(393.3))
         }
@@ -699,8 +699,8 @@ struct MenusOver: View {
                 if menu && inGame {
                     MenuClock(layout: layout)
                         .frame(height: layout(60))
-                        .padding(.top, layout(67))
-                        .padding(.trailing, layout(283))
+                        .padding(.top, layout(65.5))
+                        .padding(.trailing, layout(279))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         .transition(.opacity)
                 }

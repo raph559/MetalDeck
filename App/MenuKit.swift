@@ -41,7 +41,7 @@ struct MenuBlur: UIViewRepresentable {
     }
 
     final class BlurView: UIView {
-        private static let strength: CGFloat = 0.09
+        private static let strength: CGFloat = 0.11
         private static let length: CGFloat = 0.2
         private var effectView: UIVisualEffectView?
         private var animator: UIViewPropertyAnimator?
@@ -184,11 +184,11 @@ struct SideHints: View {
         HStack(spacing: u(60)) {
             ForEach(hints.indices, id: \.self) { index in
                 let (button, label) = hints[index]
-                HStack(spacing: u(26)) {
+                HStack(spacing: u(22.5)) {
                     Image(systemName: glyphs[button] ?? "circle")
                         .resizable()
                         .scaledToFit()
-                        .frame(width: u(60), height: u(60))
+                        .frame(width: u(58), height: u(58))
                     Text(label)
                         .font(.system(size: u(45), weight: .medium))
                         .fixedSize()
@@ -197,7 +197,7 @@ struct SideHints: View {
                 }
             }
         }
-        .foregroundStyle(Color(hex: 0xd7dae1))
+        .foregroundStyle(Color(hex: 0xcdd0d7))
         .padding(.leading, u(52))
         .padding(.trailing, u(50))
         .frame(height: u(116))
@@ -214,7 +214,7 @@ struct MenuClock: View {
 
     var body: some View {
         let u = layout
-        HStack(spacing: u(43)) {
+        HStack(spacing: u(41.5)) {
             TimelineView(.everyMinute) { context in
                 Text(context.date, format: .dateTime.hour().minute())
             }
@@ -225,8 +225,8 @@ struct MenuClock: View {
                 Text("\(Int((battery * 100).rounded()))%")
             }
         }
-        .font(.system(size: u(43), weight: .medium))
-        .foregroundStyle(Color(hex: 0xe4e6e9))
+        .font(.system(size: u(41), weight: .medium))
+        .foregroundStyle(Color(hex: 0xd4d6d9))
         .fixedSize()
         .onAppear {
             UIDevice.current.isBatteryMonitoringEnabled = true
