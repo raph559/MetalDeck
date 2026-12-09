@@ -8,16 +8,17 @@ import UIKit
 struct HomeLayout {
     let size: CGSize
     let unit: CGFloat
-    // Where the content starts and, from the right edge, ends.
+    // Where the content starts from the left edge, and ends from the right one: the housing's room on its side only.
     let column: CGFloat
+    let trailingColumn: CGFloat
     // Added above everything where the top of the screen is taken.
     let top: CGFloat
 
     init(size: CGSize, insets: EdgeInsets) {
         self.size = size
         unit = min(size.height / 1125, size.width / 2000)
-        // The housing's room on both sides, as iOS reports it in landscape: content stays put whichever side it is on.
-        column = sideMargin(room: max(insets.leading, insets.trailing), unit: unit)
+        column = sideMargin(room: insets.leading, unit: unit)
+        trailingColumn = sideMargin(room: insets.trailing, unit: unit)
         top = max(insets.top - 30 * unit, 0)
     }
 
@@ -34,7 +35,7 @@ struct HomeLayout {
     var barTop: CGFloat { 42.3 * unit + top }
     var barHeight: CGFloat { 73.5 * unit }
     var barLeading: CGFloat { barMargin(column: column, offset: 112.5 * unit) }
-    var barTrailing: CGFloat { barMargin(column: column, offset: 115 * unit) }
+    var barTrailing: CGFloat { barMargin(column: trailingColumn, offset: 115 * unit) }
 }
 
 // A part of a screen coming in from `offset` when the screen opens; with Reduce Motion it only fades in.

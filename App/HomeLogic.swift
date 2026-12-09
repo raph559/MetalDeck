@@ -1005,6 +1005,16 @@ func quickTrailing(room: Double, homeUnit: Double, menuUnit: Double) -> Double {
     max(sideMargin(room: room, unit: homeUnit), 83 * menuUnit)
 }
 
+// How the content reaches the housing's side: put there when the side is first read or no longer known, slid there
+// when the phone is turned over, faded out and back in there with Reduce Motion.
+enum HousingMove: Equatable { case none, put, slide, fade }
+
+func housingMove(from old: HousingSide?, to new: HousingSide?, calm: Bool) -> HousingMove {
+    guard old != new else { return .none }
+    guard old != nil, new != nil else { return .put }
+    return calm ? .fade : .slide
+}
+
 // The top bar runs along the top edge, past the housing: it keeps its place beside the content's column, and the
 // corners' clearance.
 func barMargin(column: Double, offset: Double) -> Double { max(column - offset, cornerMargin) }

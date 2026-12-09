@@ -7,7 +7,7 @@ struct MenuLayout {
     let unit: CGFloat
     let insets: EdgeInsets
     // How far the side menu's content moves from the mockup's 254 units in, to stand where the home's content does
-    // beside the sensor housing, or beside the corners without one: its panel narrows or widens with it.
+    // beside the sensor housing on its side, or beside the corners without one: its panel narrows or widens with it.
     let leadingShift: CGFloat
     // How far quick settings' rows keep from the right edge.
     let trailingMargin: CGFloat
@@ -16,7 +16,7 @@ struct MenuLayout {
         unit = min(size.height / 1376, size.width / 2991)
         self.insets = insets
         let homeUnit = min(size.height / 1125, size.width / 2000)
-        leadingShift = sideMargin(room: max(insets.leading, insets.trailing), unit: homeUnit) - 254 * unit
+        leadingShift = sideMargin(room: insets.leading, unit: homeUnit) - 254 * unit
         trailingMargin = quickTrailing(room: insets.trailing, homeUnit: homeUnit, menuUnit: unit)
     }
 

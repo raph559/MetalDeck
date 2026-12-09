@@ -41,7 +41,10 @@ final class HomeState: ObservableObject {
     private var filesLibrary = Library()
     var withPlays: ((Library) -> Library)?
     // The side of the screen the notch or Dynamic Island is on, from how the phone is held.
-    @Published var housing: HousingSide?
+    @Published private(set) var housing: HousingSide?
+    // The content fades out on its way to the housing's new side, with Reduce Motion.
+    @Published private(set) var housingHidden = false
+    private var housingRead: HousingSide?
     @Published var focus = FocusGrid(rowCounts: [0, 0, 0])
     @Published var page: UInt32? { didSet { pageChanged(from: oldValue) } }
     @Published var pageFocus = PageFocus()
@@ -205,6 +208,27 @@ final class HomeState: ObservableObject {
     func ask(_ question: Prompt) {
         promptFocus = question.focusIndex
         prompt = question
+    }
+
+    // A side read while the content fades is taken when it comes back.
+    func moveHousing(to side: HousingSide?) {
+        housingRead = side
+        guard !housingHidden else { return }
+        switch housingMove(from: housing, to: side, calm: UIAccessibility.isReduceMotionEnabled) {
+        case .none:
+            break
+        case .put:
+            housing = side
+        case .slide:
+            withAnimation(.spring(response: 0.45, dampingFraction: 0.9)) { housing = side }
+        case .fade:
+            withAnimation(.easeOut(duration: 0.15)) { housingHidden = true }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self else { return }
+                self.housing = self.housingRead
+                withAnimation(.easeIn(duration: 0.2)) { self.housingHidden = false }
+            }
+        }
     }
 
     // nil: the cancel answer, or none when the question has no cancel.
@@ -533,6 +557,7 @@ struct HomeScreen: View {
                     QuittingView().zIndex(6)
                 }
             }
+            .opacity(state.housingHidden ? 0 : 1)
             .ignoresSafeArea()
             .animation(.easeInOut(duration: 0.35), value: state.page)
             .animation(.easeInOut(duration: 0.35), value: state.section)
@@ -1070,7 +1095,8 @@ private struct RowTitle: View {
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, u.column)
+        .padding(.leading, u.column)
+        .padding(.trailing, u.trailingColumn)
         .frame(height: u(RowHeight.title))
         .animation(.easeInOut(duration: 0.2), value: focused)
     }
@@ -1185,7 +1211,7 @@ private struct CoverRow: View {
     static func leading(_ open: Bool, _ u: HomeLayout) -> CGFloat { u.column - u(open ? 13 : 15.8) }
 
     // Scrolling ends with the last cover at the content's right margin.
-    static func trailing(_ open: Bool, _ u: HomeLayout) -> CGFloat { u.column - u(open ? 16.5 : 15.8) }
+    static func trailing(_ open: Bool, _ u: HomeLayout) -> CGFloat { u.trailingColumn - u(open ? 16.5 : 15.8) }
 
     static func slot(open: Bool, focused: Bool, _ u: HomeLayout) -> CGFloat {
         u(focused ? 336.7 : open ? 289.7 : 272.6)
@@ -1712,7 +1738,7 @@ private struct HeroDetail: View {
     var body: some View {
         let u = layout
         let play = homePlay(game, service: service)
-        let actions = u.size.width - u.column - u(373)
+        let actions = u.size.width - u.trailingColumn - u(373)
         ZStack(alignment: .topLeading) {
             PageDots(count: count, current: current, layout: u)
                 .frame(width: u.size.width, height: u(10))
