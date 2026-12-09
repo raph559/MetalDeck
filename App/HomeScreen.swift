@@ -920,44 +920,11 @@ private struct TracksRise: ViewModifier {
     }
 }
 
-// The views a scroll view reports its position by.
-private struct ScrollTargets: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 17.0, *) {
-            content.scrollTargetLayout()
-        } else {
-            content
-        }
-    }
-}
-
-// What a scroll view does once the finger has let it go and it has stopped: told the view at `anchor`. Before iOS 18
-// it only scrolls.
-private struct SettlesOnRelease<ID: Hashable>: ViewModifier {
-    @Binding var position: ID?
-    let anchor: UnitPoint
-    let settle: (ID?) -> Void
-
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-                .scrollPosition(id: $position, anchor: anchor)
-                .onScrollPhaseChange { old, new in
-                    if new == .idle && (old == .interacting || old == .decelerating) { settle(position) }
-                }
-        } else {
-            content
-        }
-    }
-}
-
 private struct LibraryRows: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput
     let layout: HomeLayout
-    // The row at the focused row's place, as the finger leaves the list.
-    @State private var under: String?
     @State private var risen = false
 
     var body: some View {
@@ -987,12 +954,8 @@ private struct LibraryRows: View {
                     }
                     Color.clear.frame(height: max(u.size.height - u(RowHeight.above + RowHeight.open) - u.top, 0))
                 }
-                .modifier(ScrollTargets())
                 .animation(.spring(response: 0.4, dampingFraction: 0.9), value: state.focus.row)
             }
-            .modifier(SettlesOnRelease(position: $under, anchor: UnitPoint(
-                x: 0.5, y: (u(RowHeight.above + 25) + u.top) / max(u.size.height, 1)),
-                settle: { id in settle(on: id, proxy: proxy) }))
             .modifier(TracksRise(risen: $risen, threshold: u(24)))
             .onAppear { show(state.focus.row, with: proxy, animation: nil) }
             .onChange(of: state.focus.row) { row in
@@ -1004,18 +967,6 @@ private struct LibraryRows: View {
                 .frame(height: blurHeight)
                 .allowsHitTesting(false)
         }
-    }
-
-    // Let go between rows, the list settles on the row nearest the focused row's place and focuses it.
-    private func settle(on id: String?, proxy: ScrollViewProxy) {
-        let target = id.flatMap { Int($0.dropFirst(3)) } ?? state.focus.row
-        if target == state.focus.row {
-            show(target, with: proxy, animation: .spring(response: 0.4, dampingFraction: 0.9))
-            return
-        }
-        let direction: Direction = target > state.focus.row ? .down : .up
-        while state.focus.row != target, state.focus.move(direction) {}
-        Feedback.play(.move)
     }
 
     // The focused row's name comes where the first row's is.
@@ -1078,8 +1029,6 @@ private struct CoverRow: View {
     let layout: HomeLayout
     // The column the row was left on, which it stays at once the focus has gone to another row.
     @State private var kept = 0
-    // The cover at the focused place, as the finger leaves it.
-    @State private var under: UInt32?
     // Where the row has scrolled to, kept without redrawing the row.
     @State private var scrolled = ScrollMark()
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -1097,8 +1046,6 @@ private struct CoverRow: View {
                             card(game, at: position, open: open, focused: position == column)
                         }
                     }
-                    // On the stack itself: the covers are what the scroll view reports.
-                    .modifier(ScrollTargets())
                     // The ring glides to the focused cover's place, worked out from the row's layout rather than read
                     // from the cover, which the row lets go once it scrolls off: its light behind the covers it passes,
                     // its line over them.
@@ -1127,9 +1074,6 @@ private struct CoverRow: View {
                 }
                 .padding(.top, -u(Self.roomAbove))
                 .padding(.bottom, -u(Self.roomBelow))
-                .modifier(SettlesOnRelease(position: $under, anchor: UnitPoint(
-                    x: (leading(true) + slot(open: true, focused: true) / 2) / max(u.size.width, 1), y: 0.5),
-                    settle: { id in settle(on: id, proxy: proxy) }))
                 .modifier(ReportsScroll { x in
                     scrolled.x = x
                     if state.focus.row == index { state.rowScroll.report(row: index, x: x) }
@@ -1178,17 +1122,6 @@ private struct CoverRow: View {
         let u = layout
         let beside = slot(open: true, focused: false), wide = slot(open: true, focused: true)
         return CGSize(width: CGFloat(column) * beside + (wide - u(CoverSize.focused.width)) / 2, height: u(11))
-    }
-
-    // Swiped by hand, the focused row selects the cover left at the focused place and settles it there.
-    private func settle(on id: UInt32?, proxy: ScrollViewProxy) {
-        guard state.focus.row == index else { return }
-        if let id, let column = games.firstIndex(where: { $0.id == id }), column != state.focus.column {
-            Feedback.play(.move)
-            state.focus.focus(row: index, column: column)
-        } else {
-            scroll(proxy, to: state.focus.column, open: true, animation: .spring(response: 0.34, dampingFraction: 0.86))
-        }
     }
 
     private func slot(open: Bool, focused: Bool) -> CGFloat { Self.slot(open: open, focused: focused, layout) }
@@ -1295,19 +1228,25 @@ private struct HomeCard: View {
                         .transition(.opacity)
                 }
             }
-            // Behind the cover and its ring; the picture's foot row lies 6 units under the cover.
+            // Behind the cover and its ring; the picture's foot row lies 6 units under the cover. Both kinds are
+            // there, ready, and fade into each other as the cover grows or shrinks.
             .background(alignment: .top) {
                 if reflects {
-                    let picture = ArtLoader.reflectionSize(focused: focused)
-                    let pixel = size.width / CGFloat(ArtLoader.reflectionWidth)
-                    CoverReflection(game: game, focused: focused)
-                        .frame(width: CGFloat(picture.width) * pixel, height: CGFloat(picture.height) * pixel)
-                        .id(focused)
-                        .transition(.opacity)
-                        .offset(y: size.height + u(6) - CGFloat(ArtLoader.reflectionPad) * pixel)
+                    ZStack(alignment: .top) {
+                        reflection(focused: false, size: size).opacity(focused ? 0 : 1)
+                        reflection(focused: true, size: size).opacity(focused ? 1 : 0)
+                    }
                 }
             }
             .accessibilityLabel(game.name)
+    }
+
+    private func reflection(focused: Bool, size: CGSize) -> some View {
+        let picture = ArtLoader.reflectionSize(focused: focused)
+        let pixel = size.width / CGFloat(ArtLoader.reflectionWidth)
+        return CoverReflection(game: game, focused: focused)
+            .frame(width: CGFloat(picture.width) * pixel, height: CGFloat(picture.height) * pixel)
+            .offset(y: size.height + layout(6) - CGFloat(ArtLoader.reflectionPad) * pixel)
     }
 }
 
