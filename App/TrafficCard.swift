@@ -13,7 +13,8 @@ struct TrafficCard<Control: View>: View {
     @ObservedObject var traffic: TrafficMonitor
     let layout: SettingsLayout
     let downloading: Bool
-    let limit: Double?
+    // The speed limit while it is on, in tenths of MB/s.
+    let limitTenths: Int?
     @ViewBuilder let control: Control
     @State private var scale = EasedScale(100_000)
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -21,7 +22,7 @@ struct TrafficCard<Control: View>: View {
     var body: some View {
         let s = layout
         let history = traffic.history
-        let target = history.scale(limit: limit)
+        let target = history.scale(limit: limitTenths.map { Double(limitBytes(tenths: $0)) })
         VStack(alignment: .leading, spacing: s(22)) {
             HStack(alignment: .top, spacing: s(44)) {
                 legend("Network", color: TrafficColor.network, now: history.current.network,
@@ -67,9 +68,10 @@ struct TrafficCard<Control: View>: View {
         .accessibilityElement(children: .combine)
     }
 
-    // Under Reduce Motion the curves move a reading at a time instead of scrolling.
+    // Under Reduce Motion the curves move a reading at a time instead of scrolling; with nothing moving, they rest.
     private func plot(_ history: TrafficHistory, _ s: SettingsLayout) -> some View {
-        TimelineView(.animation(minimumInterval: calm ? 0.5 : 1.0 / 30, paused: false)) { _ in
+        let resting = !downloading && history.points.allSatisfy { $0.rates == .zero }
+        return TimelineView(.animation(minimumInterval: calm ? 0.5 : 1.0 / 30, paused: resting)) { _ in
             Canvas { canvas, size in
                 let uptime = ProcessInfo.processInfo.systemUptime
                 let now = calm ? history.points.last?.time ?? uptime : uptime
@@ -127,14 +129,14 @@ struct TrafficCard<Control: View>: View {
                               style: StrokeStyle(lineWidth: s(4), lineCap: .round, lineJoin: .round))
             }
         }
-        if let limit {
-            let level = y(limit)
+        if let limitTenths {
+            let level = y(Double(limitBytes(tenths: limitTenths)))
             var dashes = Path()
             dashes.move(to: CGPoint(x: 0, y: level))
             dashes.addLine(to: CGPoint(x: size.width, y: level))
             canvas.stroke(dashes, with: .color(.white.opacity(0.55)),
                           style: StrokeStyle(lineWidth: s(2.5), dash: [s(12), s(10)]))
-            let label = canvas.resolve(Text("Limit \(formatRate(bytesPerSecond: limit))")
+            let label = canvas.resolve(Text("Limit \(limitTitle(tenths: limitTenths))")
                 .font(.system(size: s(20), weight: .semibold).monospacedDigit())
                 .foregroundColor(.white.opacity(0.75)))
             canvas.draw(label, at: CGPoint(x: size.width - s(6), y: level - s(6)), anchor: .bottomTrailing)

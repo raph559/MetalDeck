@@ -1030,19 +1030,19 @@ async fn run_driver(ctx: DriverCtx<'_>) {
 
         // Under a speed limit, as many requests run as it gives a healthy pace. When it is lowered with more running,
         // the newest stop and wait their turn again, without it costing them an attempt.
-        let cap = opts.limit.requests().map_or(window.current, |most| most.min(window.current));
-        let running_now = inflight.len().saturating_sub(shed.len());
-        if running_now > cap {
+        let limited = opts.limit.requests();
+        let cap = limited.map_or(window.current, |most| most.min(window.current));
+        let excess = shed_count(inflight.len().saturating_sub(shed.len()), limited);
+        if excess > 0 {
             let mut newest: Vec<u64> = aborts.keys().filter(|id| !shed.contains(*id)).copied().collect();
             newest.sort_unstable_by(|a, b| b.cmp(a));
-            let excess: Vec<u64> = newest.into_iter().take(running_now - cap).collect();
-            for id in &excess {
-                if let Some((_, notify)) = aborts.get(id) {
+            for id in newest.into_iter().take(excess) {
+                if let Some((_, notify)) = aborts.get(&id) {
                     notify.notify_one();
                 }
-                shed.insert(*id);
+                shed.insert(id);
             }
-            log(&format!("limit-shed label={label} requeued={} cap={cap}", excess.len()));
+            log(&format!("limit-shed label={label} requeued={excess} cap={cap}"));
         }
         while inflight.len() < cap {
             if cancel.load(Ordering::Relaxed)
@@ -1311,6 +1311,12 @@ window_shrink={} msg={}",
 
     drop(inflight);
     drop(txs);
+}
+
+/// How many of the requests running stop for a speed limit that allows `limited` at once: none without a limit, which
+/// leaves a smaller window to wait for the running ones to finish.
+fn shed_count(running: usize, limited: Option<usize>) -> usize {
+    limited.map_or(0, |most| running.saturating_sub(most))
 }
 
 fn silent_since(last_rx_at: Option<Instant>, watch_from: Instant) -> Instant {
@@ -2549,6 +2555,13 @@ mod tests {
     }
 
     #[test]
+    fn only_a_limit_sends_running_requests_back() {
+        assert_eq!(shed_count(8, None), 0);
+        assert_eq!(shed_count(8, Some(3)), 5);
+        assert_eq!(shed_count(2, Some(3)), 0);
+    }
+
+    #[test]
     fn the_counters_add_up_failed_requests_included() {
         // The cut body sends half of itself, then the connection closes: those bytes were read too.
         let mut bodies = HashMap::new();
@@ -2567,6 +2580,7 @@ mod tests {
             retry_once_id: None,
             retried: AtomicUsize::new(0),
         };
+        let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let outcome = run_fetch(
             items,
             &["127.0.0.1".to_string()],
@@ -2574,9 +2588,10 @@ mod tests {
             &sink,
             &AtomicBool::new(false),
             &|_: u64, _: u64| {},
-            &|_: &str| {},
+            &|line: &str| lines.lock().unwrap().push(line.to_string()),
         );
         assert!(outcome.ok(), "{outcome:?}");
+        assert!(!lines.lock().unwrap().iter().any(|l| l.starts_with("limit-shed")), "no limit, nothing shed");
         assert_eq!(stub.hits.lock().unwrap()["/cut"], 2);
         assert_eq!(traffic.network(), 300_000 + 100_000 + 200_000);
         // CollectSink writes each body twice, as a chunk two files share.

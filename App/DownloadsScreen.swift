@@ -41,6 +41,8 @@ struct DownloadsScreen: View {
     // The parts come in one after the other once the screen is up.
     @State private var entered = false
     @State private var spaceReading: SpaceReading?
+    // The keyboard is up for the speed limit's value.
+    @State private var limitTyping = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var rowLight
 
@@ -181,7 +183,7 @@ struct DownloadsScreen: View {
                     proxy.scrollTo(first.map { "section \($0.group.title)" } ?? AnyHashable(id), anchor: nil)
                 }
             }
-            .onChange(of: place.limit != nil) { onLimit in
+            .onChange(of: place.limit != nil || limitTyping) { onLimit in
                 guard onLimit else { return }
                 withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
                     proxy.scrollTo(Self.trafficID, anchor: .top)
@@ -194,7 +196,7 @@ struct DownloadsScreen: View {
     // The graph of what all the downloads move, and the speed limit they share beside it.
     private func trafficCard(_ s: SettingsLayout, place: DownloadsPlace) -> some View {
         TrafficCard(traffic: service.traffic, layout: s, downloading: !service.downloads.isEmpty,
-                    limit: service.limitOn ? Double(service.downloadLimit) : nil) {
+                    limitTenths: service.limitOn ? service.limitTenths : nil) {
             HStack(spacing: s(10)) {
                 Text("Limit download speed")
                     .font(.system(size: s(26), weight: .semibold))
@@ -202,7 +204,7 @@ struct DownloadsScreen: View {
                     .foregroundStyle(Color(hex: 0xacb5c2))
                     .lineLimit(1)
                 LimitControl(service: service, layout: s, focus: pad.connected ? place.limit : nil,
-                             wheels: place.wheels)
+                             wheels: place.wheels, typingChanged: { limitTyping = $0 })
             }
         }
     }
@@ -351,7 +353,7 @@ struct DownloadsScreen: View {
         let filter = PadHint(buttons: [.leftShoulder, .rightShoulder], label: "Filter")
         let back = PadHint(buttons: [.b], label: "Back")
         if let stop = place.limit {
-            let label = stop == .value ? "Change" : service.limitOn ? "Turn off" : "Turn on"
+            let label = stop == .value && service.limitOn ? "Change" : service.limitOn ? "Turn off" : "Turn on"
             return [PadHint(buttons: [.a], label: label), back, filter]
         }
         guard !place.inColumn, let entry = shown.first(where: { $0.id == state.downloadsFocus.id }) else {

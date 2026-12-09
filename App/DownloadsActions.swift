@@ -85,7 +85,9 @@ extension InputRouter {
             return
         }
         if let stop = state.downloadsPlace.limit, button == .a {
-            if pressLimit(stop, wheels: &state.downloadsPlace.wheels) { state.downloadsPlace.toSwitch() }
+            // A value turned off by touch is gone: the controller is on the switch.
+            let on: LimitStop = service.limitOn ? stop : .toggle
+            if pressLimit(on, wheels: &state.downloadsPlace.wheels) { state.downloadsPlace.toSwitch() }
             return
         }
         let shown = downloadsShown

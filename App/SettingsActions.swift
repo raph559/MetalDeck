@@ -41,7 +41,8 @@ extension InputRouter {
             let row = state.settingsPlace.row
             guard rows.indices.contains(row), settingsRowKind(rows[row]) != .info else { return }
             if rows[row].id == limitSettingID {
-                let stop: LimitStop = state.settingsPlace.onValue ? .value : .toggle
+                // A value turned off by touch is gone: the controller is on the switch.
+                let stop: LimitStop = state.settingsPlace.onValue && service.limitOn ? .value : .toggle
                 if pressLimit(stop, wheels: &state.settingsPlace.wheels) { state.settingsPlace.toSwitch() }
                 return
             }

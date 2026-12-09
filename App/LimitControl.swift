@@ -12,12 +12,19 @@ struct LimitControl: View {
     // Where the controller is on the controls, when it is on them, and the wheels while it rolls the value.
     let focus: LimitStop?
     let wheels: LimitWheels?
+    // The keyboard is up for the value, or went down: the screen brings the controls above it.
+    var typingChanged: (Bool) -> Void = { _ in }
     @State private var typing = false
     @State private var text = ""
+    // The field held the keyboard once: only then does losing it set the value.
+    @State private var held = false
     @FocusState private var fieldFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var calm
 
     private var shownOn: Bool { service.limitOn || typing || wheels != nil }
+
+    // The controller left on the value when it went away is on the switch.
+    private var stop: LimitStop? { focus == .value && !shownOn ? .toggle : focus }
 
     var body: some View {
         let s = layout
@@ -25,7 +32,7 @@ struct LimitControl: View {
             Button(action: toggle) {
                 SettingsSwitch(on: shownOn, layout: s)
                     .padding(s(7))
-                    .background { if focus == .toggle && wheels == nil { ControlRing(layout: s) } }
+                    .background { if stop == .toggle && wheels == nil { ControlRing(layout: s) } }
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel("Limit download speed")
@@ -39,8 +46,13 @@ struct LimitControl: View {
         .animation(calm ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.8),
                    value: wheels == nil)
         .onChange(of: fieldFocused) { focused in
-            if !focused && typing { commit() }
+            if focused {
+                held = true
+            } else if typing && held {
+                commit()
+            }
         }
+        .onChange(of: typing) { typingChanged($0) }
         .onDisappear {
             if typing { commit() }
         }
@@ -92,7 +104,7 @@ struct LimitControl: View {
                         .contentTransition(.opacity)
                 }
                 .padding(s(7))
-                .background { if focus == .value { ControlRing(layout: s) } }
+                .background { if stop == .value { ControlRing(layout: s) } }
             }
             .buttonStyle(PressStyle())
             .animation(.easeInOut(duration: 0.2), value: service.limitTenths)
@@ -102,13 +114,16 @@ struct LimitControl: View {
         }
     }
 
-    // The switch by touch: off it goes, or on it goes straight to the value, from the last one typed.
+    // The switch by touch: off it goes, leaving any value being typed, or on it goes straight to the value, from the last
+    // one typed.
     private func toggle() {
+        if typing {
+            cancel()
+            guard service.limitOn else { return }
+        }
         if service.limitOn {
             Feedback.play(.toggle(on: false))
             service.turnDownloadLimitOff()
-        } else if typing {
-            cancel()
         } else {
             Feedback.play(.toggle(on: true))
             edit()
@@ -117,6 +132,7 @@ struct LimitControl: View {
 
     private func edit() {
         text = limitFieldStart(tenths: service.limitTenths)
+        held = false
         typing = true
         // The field has to be on screen before it can take the keyboard.
         DispatchQueue.main.async { fieldFocused = true }

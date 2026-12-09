@@ -206,6 +206,8 @@ struct SettingsScreen: View {
     let insets: EdgeInsets
     // The parts come in one after the other once the screen is up.
     @State private var entered = false
+    // The keyboard is up for the speed limit's value.
+    @State private var limitTyping = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var rowLight
 
@@ -333,8 +335,15 @@ struct SettingsScreen: View {
                 .padding(.leading, leading)
                 .padding(.trailing, s(136))
                 .padding(.top, s(Self.firstHeader - Self.rowsTop))
-                .padding(.bottom, s(80) + insets.bottom)
+                // Room under the rows for the speed limit's row to come up above the keyboard.
+                .padding(.bottom, (limitTyping ? s(560) : s(80)) + insets.bottom)
                 .frame(width: width, alignment: .leading)
+            }
+            .onChange(of: limitTyping) { typing in
+                guard typing else { return }
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.3)) {
+                    proxy.scrollTo(limitSettingID, anchor: .top)
+                }
             }
             .onChange(of: focusedID) { id in
                 guard let id else { return }
@@ -352,7 +361,8 @@ struct SettingsScreen: View {
                               focusedID: String?) -> AnyView? {
         guard item.id == limitSettingID else { return nil }
         let focus: LimitStop? = focusedID == limitSettingID ? (place.onValue ? .value : .toggle) : nil
-        return AnyView(LimitControl(service: service, layout: s, focus: focus, wheels: place.wheels))
+        return AnyView(LimitControl(service: service, layout: s, focus: focus, wheels: place.wheels,
+                                    typingChanged: { limitTyping = $0 }))
     }
 
     // What A does on the row the controller is on, and the buttons that work everywhere on Settings.
@@ -370,7 +380,7 @@ struct SettingsScreen: View {
                 case .action: hints.append(PadHint(buttons: [.a], label: "Open"))
                 case .info: break
                 case .pair:
-                    let label = place.onValue ? "Change" : service.limitOn ? "Turn off" : "Turn on"
+                    let label = place.onValue && service.limitOn ? "Change" : service.limitOn ? "Turn off" : "Turn on"
                     hints.append(PadHint(buttons: [.a], label: label))
                 }
             }
