@@ -6,22 +6,24 @@ import UIKit
 struct MenuLayout {
     let unit: CGFloat
     let insets: EdgeInsets
+    // How far the side menu's content moves from the mockup's 254 units in, to stand where the home's content does
+    // beside the sensor housing, or beside the corners without one: its panel narrows or widens with it.
+    let leadingShift: CGFloat
+    // How far quick settings' rows keep from the right edge.
+    let trailingMargin: CGFloat
 
     init(size: CGSize, insets: EdgeInsets) {
         unit = min(size.height / 1376, size.width / 2991)
         self.insets = insets
+        let homeUnit = min(size.height / 1125, size.width / 2000)
+        leadingShift = sideMargin(room: max(insets.leading, insets.trailing), unit: homeUnit) - 254 * unit
+        trailingMargin = quickTrailing(room: insets.trailing, homeUnit: homeUnit, menuUnit: unit)
     }
 
     func callAsFunction(_ units: CGFloat) -> CGFloat { units * unit }
 
     // A rule, never thinner than two pixels.
     func line(_ units: CGFloat) -> CGFloat { max(units * unit, 0.67) }
-
-    // How far the side menu moves right to clear a notch or Dynamic Island wider than the mockup's margin.
-    var leadingShift: CGFloat { max(insets.leading + 12 - 254 * unit, 0) }
-
-    // How far quick settings' rows keep from the right edge, for the same reason.
-    var trailingMargin: CGFloat { max(insets.trailing + 12, 83 * unit) }
 
     var sideMenuWidth: CGFloat { 1272 * unit + leadingShift }
     var quickWidth: CGFloat { (1286 + 40) * unit + trailingMargin }
