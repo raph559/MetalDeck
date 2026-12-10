@@ -51,9 +51,9 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(nonatomic) BOOL fullScreen;
 @property(nonatomic) NSInteger upscaler;
 // The share of the display's width and height the X screen has, in percent, 25 to 100 (native): games pick their
-// resolution from it. From the next game while one is on the screen.
+// resolution from it. At once.
 @property(nonatomic) double renderScale;
-// The frames a second shown, 0 for the screen's highest: at once while frames are made, else from the next game.
+// The frames a second shown, 0 for the screen's highest. At once.
 @property(nonatomic) NSInteger frameLimit;
 // Frame generation: a preset, or GenerationOff, and the multiplier, 2 to 4 or 0 for auto. Both are saved for the next
 // game, and while a game is on the screen they apply at once, generation starting or stopping included.

@@ -75,7 +75,6 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     NSArray<NSLayoutConstraint *> *_betweenSides;
     __weak UIWindow *_geometryWindow;
     NSString *_geometry;  // the X screen's size, as last asked of the engine or the server
-    double _screenScale;  // its renderScale: a running game keeps the one it started with
     BOOL _steamSession;   // the X server is the Steam session's (prepareSteamSession), not a test's
 }
 
@@ -299,7 +298,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     _gameOnScreen = NO;
     if (_screen.generating) [_screen generateFrames:NO screenRate:PinguinShownRate() cycle:NO];
     self.loadingText = nil;
-    [self applyRenderScale];
+    // A resize the X server did not answer in time under the game gets another try.
+    [self fitXScreen];
     [self updateMenu];
 }
 
@@ -423,7 +423,6 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 // for a screen it sizes itself.
 - (NSString *)steamGeometryForWindow:(UIWindow *)window {
     _geometryWindow = window;
-    _screenScale = self.renderScale;
     _geometry = [self geometryForWindow:window];
     return _geometry;
 }
@@ -434,7 +433,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     BOOL landscape = size.width >= size.height;
     CGFloat longSide = MAX(size.width, size.height), shortSide = MIN(size.width, size.height);
     if (!self.fullScreen) longSide -= landscape ? insets.left + insets.right : insets.top + insets.bottom;
-    double share = (_screenScale ?: 100) / 100;
+    double share = self.renderScale / 100;
     CGFloat scale = (window.windowScene.screen.nativeScale ?: 1) * share;
     unsigned width = (unsigned)lround(longSide * scale), height = ((unsigned)lround(shortSide * scale)) & ~1u;
     // A width in eights: down at native, to stay on the display; below it the nearest one, which keeps the display's
@@ -443,8 +442,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     return [NSString stringWithFormat:@"%ux%u", width, height];
 }
 
-// Resizes the Steam session's running X screen to the shape full screen asks for, when it has another. Resizes run
-// one after another: each is several requests to the server.
+// Resizes the Steam session's running X screen to what full screen and renderScale ask for, when it has another size,
+// under a running game too: every change of size comes through here. Resizes run one after another: each is several
+// requests to the server.
 - (void)fitXScreen {
     static dispatch_queue_t resizes;
     static dispatch_once_t once;
@@ -595,13 +595,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 - (void)setRenderScale:(double)percent {
     if (percent < 25 || percent > 100) return;
     [NSUserDefaults.standardUserDefaults setDouble:percent forKey:@"renderScale"];
-    if (!_gameOnScreen) [self applyRenderScale];
-    [self updateMenu];
-}
-
-- (void)applyRenderScale {
-    _screenScale = self.renderScale;
     [self fitXScreen];
+    [self updateMenu];
 }
 
 - (NSInteger)upscaler {
