@@ -29,8 +29,11 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(nonatomic, copy, nullable) void (^lineHandler)(NSString *line);
 // After a test session has stopped.
 @property(nonatomic, copy, nullable) void (^endHandler)(void);
-// A touch on the menu button over a game: the app opens its menu, as the PS button does.
+// Over a game a touch on the menu button widens it into a capsule of the keyboard and the menu; the menu's touch is
+// handed here, and the app opens its menu, as the PS button does.
 @property(nonatomic, copy, nullable) void (^menuHandler)(void);
+// The capsule closes, at once or animated, as anything comes over the game.
+- (void)closeMenuCapsuleAnimated:(BOOL)animated NS_SWIFT_NAME(closeMenuCapsule(animated:));
 // The dark glass ⋯ that opens MetalDeck's menu over a game; a game's launch screen shows the same one in the same place.
 + (UIButton *)menuButton NS_SWIFT_NAME(makeMenuButton());
 // In the screen's top right corner, past the safe area: its 36 point disc stays inside the display's rounded corner,
