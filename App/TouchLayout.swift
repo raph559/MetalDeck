@@ -377,8 +377,8 @@ struct TouchPlacement: Codable, Equatable {
     }
 }
 
-// The safe area's insets on the screen. Its side margins tell a notch or Dynamic Island, which MetalDeck's own layouts
-// keep clear of; the player's controls go anywhere.
+// The safe area's insets on the screen: the editor's bar and panel keep inside them, and version 1 files measured from
+// them; the controls themselves go anywhere.
 struct TouchInsets: Equatable {
     var top = 0.0
     var left = 0.0
@@ -547,9 +547,10 @@ extension TouchLayout: Codable {
 }
 
 // MetalDeck's own layouts on a screen, from the whole screen's edges: the sticks, the d-pad and the face buttons low
-// and in from the sides, where the thumbs fall; the triggers and bumpers in the top corners; Back, Guide and Start
-// close together at the top in the middle; the middle of the screen left to the game. The sticks and buttons stand in
-// from the sides as little as the screen's room allows, the same on both sides, and so do the triggers and bumpers.
+// and near the sides, where the thumbs fall; the triggers and bumpers in the top corners; Back, Guide and Start close
+// together at the top in the middle; the middle of the screen left to the game. The sticks and buttons stand in from
+// the sides as little as the screen's room allows, the same on both sides, and so do the triggers and bumpers. A notch
+// or Dynamic Island takes no room of its own, by design: the controls stand as near the sides beside one.
 extension TouchLayout {
     static func builtIn(_ family: TouchFamily, on screen: TouchScreen) -> TouchLayout {
         let keys = family == .keyboard
@@ -615,23 +616,18 @@ extension TouchLayout {
 }
 
 // Where MetalDeck's own layouts may put a control on a screen, in its points: inside corners as round as the iPhone
-// 16 Pro's, the roundest for its size, with a little to spare for their curve; out of the side margins iOS keeps for a
-// notch or Dynamic Island, in the middle three fifths of the height where a housing can be, on both sides as it is on
-// either; and clear of MetalDeck's menu button, which MetalSessionController keeps 44 points wide, 12 down and 16 in
-// from the top right corner.
+// 16 Pro's, the roundest for its size, with a little to spare for their curve, and clear of MetalDeck's menu button,
+// which MetalSessionController keeps 44 points wide, 12 down and 16 in from the top right corner.
 private struct DefaultRoom {
     let screen: TouchScreen
     let bounds: CGRect
     let corner: Double
-    let housing: Double?
     let menu: CGRect
 
     init(_ screen: TouchScreen) {
         self.screen = screen
         bounds = screen.bounds
         corner = 62 * screen.scale
-        let insets = screen.insets
-        housing = hasHousing(leading: insets.left, trailing: insets.right) ? max(insets.left, insets.right) + 2 : nil
         menu = CGRect(x: Double(bounds.maxX) - 60, y: Double(bounds.minY) + 12, width: 44, height: 44)
             .insetBy(dx: -4, dy: -4)
     }
@@ -641,7 +637,7 @@ private struct DefaultRoom {
         // A button or a stick is drawn round; a trigger's or a d-pad's frame is taken whole.
         let drawnRound = control.kind == .button || control.kind == .stick
         return insideCorners(frame, rounding: drawnRound ? Double(min(frame.width, frame.height)) / 2 : 0)
-            && clearOfHousing(frame) && !overlapping(frame, menu)
+            && !overlapping(frame, menu)
     }
 
     // A shape is inside when its core, the frame less its rounding, is inside the screen's outline drawn in by that
@@ -658,15 +654,6 @@ private struct DefaultRoom {
                 return dx * dx + dy * dy <= curve * curve + 1e-9
             }
         }
-    }
-
-    private func clearOfHousing(_ frame: CGRect) -> Bool {
-        guard let housing else { return true }
-        let band = Double(bounds.height) / 5
-        guard Double(frame.maxY) > Double(bounds.minY) + band, Double(frame.minY) < Double(bounds.maxY) - band else {
-            return true
-        }
-        return Double(frame.minX) >= Double(bounds.minX) + housing && Double(frame.maxX) <= Double(bounds.maxX) - housing
     }
 
     private func overlapping(_ a: CGRect, _ b: CGRect) -> Bool {
