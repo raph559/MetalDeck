@@ -7,6 +7,7 @@
 pub mod fetch_core;
 pub mod fetch_tuning;
 pub mod ffi;
+pub mod pause;
 pub mod priority;
 pub mod rate_limit;
 pub mod steam;

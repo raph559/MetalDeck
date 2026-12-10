@@ -166,6 +166,7 @@ pub fn download_prepared(
         free_bytes,
         traffic,
         installed,
+        pause: &crate::pause::GAMEPLAY,
     };
     write_depot(&request, cancel, progress, log)
 }

@@ -433,7 +433,7 @@ private struct DownloadHero: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
-                ProgressLine(fraction: entry.fraction, paused: false, height: s(14))
+                ProgressLine(fraction: entry.fraction, paused: entry.waiting, height: s(14))
                     .padding(.top, s(6))
                 Group {
                     if s.narrow {
@@ -572,7 +572,7 @@ private struct DownloadRow: View {
             .foregroundStyle(Color(hex: 0xacb5c2))
             .lineLimit(1)
         if entry.group != .installed {
-            ProgressLine(fraction: entry.fraction, paused: entry.group == .paused, height: s(10))
+            ProgressLine(fraction: entry.fraction, paused: entry.group == .paused || entry.waiting, height: s(10))
                 .frame(maxWidth: s(560))
                 .padding(.top, s(6))
         }

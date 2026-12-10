@@ -9,6 +9,7 @@ use crate::fetch_tuning::{
     WINDOW_PLATEAU_REARM_MS, WINDOW_PROBE_INTERVAL_MS, WINDOW_SHRINK_FACTOR,
     WINDOW_SLOW_START_FACTOR, WINDOW_STEP_UP,
 };
+use crate::pause::{Pause, GAMEPLAY};
 use crate::rate_limit::{pace, RateLimiter, DOWNLOAD_LIMIT};
 use crate::traffic::{Traffic, DOWNLOADS};
 use futures_util::future::{select, Either};
@@ -61,6 +62,8 @@ pub struct FetchOptions {
     pub limit: &'static RateLimiter,
     /// Where the bytes read and the bytes the sink wrote are counted.
     pub traffic: &'static Traffic,
+    /// While it holds, no request runs: the running ones go back to the queue without costing an attempt.
+    pub pause: &'static Pause,
 }
 
 impl Default for FetchOptions {
@@ -76,6 +79,7 @@ impl Default for FetchOptions {
             stream: false,
             limit: &DOWNLOAD_LIMIT,
             traffic: &DOWNLOADS,
+            pause: &GAMEPLAY,
         }
     }
 }
@@ -213,7 +217,9 @@ mode={}",
                     return;
                 }
                 meter.sample();
-                log(&meter.summary_line(label));
+                if !opts.pause.held() {
+                    log(&meter.summary_line(label));
+                }
             }
         });
 
@@ -940,6 +946,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
     let mut shed: HashSet<u64> = HashSet::new();
     let mut next_req_id: u64 = 0;
     let mut last_stall_check = Instant::now();
+    let mut held_since: Option<Instant> = None;
     let mut inflight: FuturesUnordered<_> = FuturesUnordered::new();
 
     'outer: loop {
@@ -980,12 +987,41 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             }
         }
 
+        // While a game runs, what runs goes back to the queue without costing an attempt, and nothing starts.
+        let holding = opts.pause.held();
+        if holding != held_since.is_some() {
+            let now = Instant::now();
+            match held_since.take() {
+                None => {
+                    let mut requeued = 0usize;
+                    for (id, (_, notify)) in &aborts {
+                        if shed.insert(*id) {
+                            notify.notify_one();
+                            requeued += 1;
+                        }
+                    }
+                    held_since = Some(now);
+                    log(&format!("fetch-hold label={label} requeued={requeued}"));
+                }
+                Some(since) => {
+                    // The time held is no host's silence and no drop in throughput.
+                    watch_from.iter_mut().for_each(|from| *from = now);
+                    last_rx_at.iter_mut().for_each(|at| *at = None);
+                    window.restart_probe(now, meter.total_bytes());
+                    log(&format!(
+                        "fetch-resume label={label} held_ms={}",
+                        now.duration_since(since).as_millis()
+                    ));
+                }
+            }
+        }
+
         let probe_now = Instant::now();
-        if window.maybe_probe(probe_now, meter.total_bytes()) {
+        if !holding && window.maybe_probe(probe_now, meter.total_bytes()) {
             log(&window.summary_line(label, inflight.len(), probe_now));
         }
 
-        if probe_now.duration_since(last_stall_check) >= Duration::from_millis(STALL_CHECK_MS) {
+        if !holding && probe_now.duration_since(last_stall_check) >= Duration::from_millis(STALL_CHECK_MS) {
             last_stall_check = probe_now;
             for s in 0..hosts.len() {
                 let rx = host_rx[s].load(Ordering::Relaxed);
@@ -1032,7 +1068,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
         // the newest stop and wait their turn again, without it costing them an attempt.
         let limited = opts.limit.requests();
         let cap = limited.map_or(window.current, |most| most.min(window.current));
-        let excess = shed_count(inflight.len().saturating_sub(shed.len()), limited);
+        let excess = if holding { 0 } else { shed_count(inflight.len().saturating_sub(shed.len()), limited) };
         if excess > 0 {
             let mut newest: Vec<u64> = aborts.keys().filter(|id| !shed.contains(*id)).copied().collect();
             newest.sort_unstable_by(|a, b| b.cmp(a));
@@ -1044,7 +1080,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             }
             log(&format!("limit-shed label={label} requeued={excess} cap={cap}"));
         }
-        while inflight.len() < cap {
+        while !holding && inflight.len() < cap {
             if cancel.load(Ordering::Relaxed)
                 || error_slot.lock().expect("err slot poisoned").is_some()
             {
@@ -1183,7 +1219,7 @@ async fn run_driver(ctx: DriverCtx<'_>) {
             if next_item >= items.len() && retry.is_empty() && outstanding == 0 {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::time::sleep(Duration::from_millis(if holding { DRIVER_POLL_MS } else { 5 })).await;
             continue;
         }
 
@@ -1853,6 +1889,12 @@ impl AdaptiveWindow {
         }
     }
 
+    /// The next probe measures from `now`: a time nothing was asked for says nothing of the link.
+    fn restart_probe(&mut self, now: Instant, total_bytes: u64) {
+        self.last_probe = now;
+        self.last_bytes = total_bytes;
+    }
+
     fn cooldown_left_ms(&self, now: Instant) -> u64 {
         self.cooldown_until
             .map(|t| t.saturating_duration_since(now).as_millis() as u64)
@@ -2364,6 +2406,7 @@ mod tests {
             stream: false,
             limit: &DOWNLOAD_LIMIT,
             traffic: &DOWNLOADS,
+            pause: Box::leak(Box::new(Pause::new())),
         }
     }
 
@@ -2680,6 +2723,81 @@ mod tests {
         );
         stopper.join().unwrap();
         assert!(outcome.cancelled, "{outcome:?}");
+        assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_game_holds_the_requests_and_its_end_lets_them_go_on() {
+        // Each body takes about a second from the paced host. A game starts while some run and ends after longer than
+        // the requests' timeout and the stall check (1.5 s in tests): nothing is read meanwhile, and nothing fails.
+        let base = start_paced_stub(false);
+        let items: Vec<FetchItem> = (0..6u64)
+            .map(|i| item(i, &[format!("{base}/item{i}").as_str()], None))
+            .collect();
+        let traffic = own_traffic();
+        let mut options = opts("held");
+        options.traffic = traffic;
+        options.timeout = Duration::from_millis(1_500);
+        let pause = options.pause;
+        let game = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            pause.set(true);
+            thread::sleep(Duration::from_millis(400));
+            let before = traffic.network();
+            thread::sleep(Duration::from_millis(2_000));
+            let read = traffic.network() - before;
+            pause.set(false);
+            read
+        });
+        let sink = CollectSink {
+            got: Mutex::new(HashMap::new()),
+            retry_once_id: None,
+            retried: AtomicUsize::new(0),
+        };
+        let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let outcome = run_fetch(
+            items,
+            &[base.clone()],
+            &options,
+            &sink,
+            &AtomicBool::new(false),
+            &|_: u64, _: u64| {},
+            &|line: &str| lines.lock().unwrap().push(line.to_string()),
+        );
+        let read_while_held = game.join().unwrap();
+        let lines = lines.lock().unwrap();
+        assert!(outcome.ok(), "outcome={outcome:?} lines={lines:?}");
+        assert_eq!(outcome.items_ok, 6);
+        assert_eq!(read_while_held, 0, "{lines:?}");
+        let held = |l: &&String| l.starts_with("fetch-hold label=held requeued=") && !l.ends_with("requeued=0");
+        assert!(lines.iter().any(|l| held(&l)), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("fetch-resume label=held held_ms=")), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.starts_with("host-stall") || l.starts_with("fetch-error")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_stop_reaches_a_download_held_by_a_game() {
+        let base = start_paced_stub(false);
+        let options = opts("held-stop");
+        options.pause.set(true);
+        let cancel: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
+        let stopper = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            cancel.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let outcome = run_fetch(
+            vec![item(1, &[format!("{base}/item").as_str()], None)],
+            &[base.clone()],
+            &options,
+            &CountSink,
+            cancel,
+            &|_: u64, _: u64| {},
+            &|_: &str| {},
+        );
+        stopper.join().unwrap();
+        assert!(outcome.cancelled, "{outcome:?}");
+        assert_eq!(outcome.items_ok, 0);
         assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
     }
 

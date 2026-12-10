@@ -102,6 +102,10 @@ final class SteamService: ObservableObject {
     private var loadWatch: Task<Void, Never>?
     // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
     private var steamPlaying: Task<Void, Never>?
+    // Downloads wait from a game's launch to its end, as Steam's do with downloads during gameplay off.
+    private var gameRunning = false {
+        didSet { if gameRunning != oldValue { StoreBridge.setGameRunning(gameRunning) } }
+    }
     private var steamRuntimeTried = false
     private var sessionWatch: Task<Void, Never>?
     private var sessionTriggers: Set<AnyCancellable> = []
@@ -454,6 +458,7 @@ final class SteamService: ObservableObject {
         guard canPlay, case .installed(let directory, _) = game.install, let launch = game.launch else { return }
         willPlay?()
         launching = game.id
+        gameRunning = true
         let started = Date()
         let ownPad = game.details.controller != nil
         pinguin_gamepad_set_guest_pad(ownPad)
@@ -467,6 +472,7 @@ final class SteamService: ObservableObject {
         })
         guard accepted else {
             launching = nil
+            gameRunning = false
             pinguin_gamepad_set_guest_pad(true)
             session.endGameScreen()
             endSteamGame()
@@ -527,6 +533,7 @@ final class SteamService: ObservableObject {
         stopLoadingWatch()
         launching = nil
         playing = nil
+        gameRunning = false
         playingSince = nil
         pinguin_gamepad_set_guest_pad(true)
         endSteamGame()
@@ -1010,6 +1017,7 @@ final class SteamService: ObservableObject {
     func closeGame() {
         if !engine.stopSteamGame(done: { _ in }) {
             launching = nil
+            gameRunning = false
             endPlay()
             if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         }

@@ -278,6 +278,11 @@ enum StoreBridge {
         md_stores_set_download_limit(bytesPerSecond)
     }
 
+    // From a game's launch to its end every download and update waits, then goes on where it was.
+    static func setGameRunning(_ running: Bool) {
+        md_stores_set_game_running(running)
+    }
+
     // What the downloads moved since MetalDeck opened, all of them for app 0 or one game's: the bytes read from
     // Steam's servers and the bytes written to games' files.
     static func traffic(appId: UInt32) -> (network: UInt64, disk: UInt64) {

@@ -64,6 +64,12 @@ extension DownloadEntry {
         return false
     }
 
+    // A download a running game holds: it goes on by itself when the game ends.
+    var waiting: Bool {
+        if case .active(let download) = status { return download.phase == waitingPhase }
+        return false
+    }
+
     // A game's download, running or paused, can be cancelled: it stops and what it wrote is removed. The runtime's X
     // already cancels it, and an update only stops: the game it updates stays.
     var cancellable: Bool {
@@ -193,6 +199,10 @@ func downloadLines(_ entry: DownloadEntry, rate: Double?, unit: SpeedUnit = .meg
             return DownloadLines(state: "Finishing", done: "Adding the game to the library", pace: "")
         case queuedPhase:
             return DownloadLines(state: "Queued", done: "Waiting its turn", pace: "")
+        case waitingPhase:
+            let held = "Paused while playing"
+            return DownloadLines(state: held, done: download.total > 0 ? part(download.done, of: download.total) : "",
+                                 pace: held)
         default:
             let state = download.phase == "shared" ? "Shared files" : entry.update ? "Updating" : "Downloading"
             guard download.total > 0 else { return DownloadLines(state: state, done: "Working out the size", pace: "") }
@@ -217,6 +227,9 @@ func downloadLines(_ entry: DownloadEntry, rate: Double?, unit: SpeedUnit = .meg
         return DownloadLines(state: state, done: "Ready to play", pace: "")
     }
 }
+
+// The phase Stores reports while a game runs: the download waits for it to end, as Steam's do.
+let waitingPhase = "waiting"
 
 // Stop is the runtime's cancel, which only stops it; Cancel stops a game's download and removes what it wrote.
 enum DownloadOption: Equatable {

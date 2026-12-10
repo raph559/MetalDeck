@@ -48,6 +48,8 @@ char *md_stores_install_app(uint32_t app_id,
                             void *progress_ctx);
 void md_stores_cancel_install(uint32_t app_id);
 void md_stores_set_download_limit(uint64_t bytes_per_second);
+// While a game runs every download and update waits, and goes on where it was when the game ends.
+void md_stores_set_game_running(bool running);
 void md_stores_traffic(uint32_t app_id, uint64_t *network, uint64_t *disk);
 char *md_stores_uninstall_app(uint32_t app_id,
                               const char *steam_root,

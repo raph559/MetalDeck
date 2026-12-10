@@ -10,6 +10,7 @@
 //! build already has at the same place as written, as the Steam client does, and reads the rest.
 
 use crate::fetch_core::{run_fetch, FetchItem, FetchOptions, FetchSink, SinkError};
+use crate::pause::Pause;
 use crate::steam::cdn;
 use crate::steam::content_manifest::{ChunkData, ContentManifest, FileMapping};
 use crate::steam::depot_chunk::{process_depot_chunk, steam_adler_hash};
@@ -49,6 +50,8 @@ pub struct DepotWriteRequest<'a> {
     pub traffic: &'static crate::traffic::Traffic,
     /// For an update, the build on disk; None reads back every chunk a file on disk should have.
     pub installed: Option<Installed<'a>>,
+    /// While it holds, nothing is read back or fetched.
+    pub pause: &'static Pause,
 }
 
 /// What an update knows of the build on disk for one depot.
@@ -436,6 +439,7 @@ fn prepare(
         &trusted,
         &root,
         request.process_workers,
+        request.pause,
         cancel,
     );
     if cancel.load(Ordering::Relaxed) {
@@ -549,6 +553,7 @@ total_bytes={total}",
         process_workers: request.process_workers.max(1),
         label: format!("steam depot={}", manifest.metadata.depot_id),
         traffic: request.traffic,
+        pause: request.pause,
         ..Default::default()
     };
     let sink = ChunkSink {
@@ -637,6 +642,7 @@ fn verify_existing(
     trusted: &[Vec<bool>],
     root: &Path,
     workers: usize,
+    pause: &Pause,
     cancel: &AtomicBool,
 ) -> Vec<Vec<bool>> {
     let mut out: Vec<Vec<bool>> = trusted.to_vec();
@@ -672,6 +678,7 @@ fn verify_existing(
                         if *flag {
                             continue;
                         }
+                        pause.wait(cancel);
                         if cancel.load(Ordering::Relaxed) {
                             break;
                         }
@@ -876,9 +883,10 @@ mod tests {
         }];
         let root = fs::canonicalize(&dir).unwrap();
         let none = [vec![false, false]];
-        let flags = verify_existing(&manifest, &slots, &[10], &none, &root, 2, &AtomicBool::new(false));
+        let pause = Pause::new();
+        let flags = verify_existing(&manifest, &slots, &[10], &none, &root, 2, &pause, &AtomicBool::new(false));
         assert_eq!(flags, vec![vec![true, false]]);
-        let cancelled = verify_existing(&manifest, &slots, &[10], &none, &root, 2, &AtomicBool::new(true));
+        let cancelled = verify_existing(&manifest, &slots, &[10], &none, &root, 2, &pause, &AtomicBool::new(true));
         assert_eq!(cancelled, vec![vec![false, false]]);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -920,6 +928,7 @@ mod tests {
             free_bytes: Some(1 << 51),
             traffic: &crate::traffic::DOWNLOADS,
             installed: None,
+            pause: &crate::pause::GAMEPLAY,
         };
         let refused = prepare(&request, &AtomicBool::new(false)).err().and_then(|o| o.error);
         let _ = fs::remove_dir_all(&dir);
@@ -941,6 +950,7 @@ mod tests {
             free_bytes: Some(100 << 20),
             traffic: &crate::traffic::DOWNLOADS,
             installed: None,
+            pause: &crate::pause::GAMEPLAY,
         };
         let refused = prepare(&request, &AtomicBool::new(false)).err().and_then(|o| o.error);
         let _ = fs::remove_dir_all(&dir);
@@ -1031,6 +1041,7 @@ mod tests {
             free_bytes: None,
             traffic: &crate::traffic::DOWNLOADS,
             installed: None,
+            pause: &crate::pause::GAMEPLAY,
         };
         let cancel = AtomicBool::new(false);
         let prepared = prepare(&request, &cancel).unwrap();
@@ -1199,6 +1210,7 @@ mod tests {
                 contested: &contested,
                 resumed,
             }),
+            pause: &crate::pause::GAMEPLAY,
         };
         let fetched = |prepared: &Prepared| -> Vec<(String, u64)> {
             let mut list: Vec<(String, u64)> = prepared

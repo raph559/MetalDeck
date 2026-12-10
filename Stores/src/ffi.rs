@@ -344,9 +344,9 @@ pub extern "C" fn md_stores_install_app(
     progress_cb: Option<ProgressCallback>,
     progress_ctx: *mut c_void,
 ) -> *mut c_char {
-    let Some(live) = session::current() else {
+    if session::current().is_none() {
         return to_c_json(json!({"ok": false, "error": "not_signed_in"}));
-    };
+    }
     let (Some(steam_root), Some(library_host), Some(library_guest), Some(journal_dir)) = (
         c_str_opt(steam_root),
         c_str_opt(library_host),
@@ -393,6 +393,12 @@ pub extern "C" fn md_stores_install_app(
         cb: progress_cb,
         ctx: progress_ctx as usize,
     };
+    if !install::wait_for_game(&crate::pause::GAMEPLAY, &cancel, &events) {
+        return to_c_json(json!({"ok": false, "error": "cancelled"}));
+    }
+    let Some(live) = session::current() else {
+        return to_c_json(json!({"ok": false, "error": "not_signed_in"}));
+    };
     to_c_json(install::run(&live, &req, &cancel, &events))
 }
 
@@ -409,6 +415,19 @@ pub extern "C" fn md_stores_cancel_install(app_id: u32) {
 #[no_mangle]
 pub extern "C" fn md_stores_set_download_limit(bytes_per_second: u64) {
     crate::rate_limit::DOWNLOAD_LIMIT.set(bytes_per_second);
+}
+
+/// From a game's launch to its end every download and update waits, as Steam's do with downloads during gameplay
+/// off, and then goes on where it was.
+#[no_mangle]
+pub extern "C" fn md_stores_set_game_running(running: bool) {
+    if crate::pause::GAMEPLAY.set(running) {
+        crate::steam::log(if running {
+            "downloads: paused while a game runs"
+        } else {
+            "downloads: the game ended, going on"
+        });
+    }
 }
 
 /// What the downloads moved since MetalDeck opened, all of them for app 0 or one game's: the bytes read from Steam's
