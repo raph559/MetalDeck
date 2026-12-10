@@ -129,13 +129,15 @@ struct SelectionFrame: View {
     var breathing: Float?
     // Without its line, for a screen that draws the line above the covers and SelectionLine there.
     var line = true
+    // Around glass, which would let the light through.
+    var hollow = false
 
     var body: some View {
         Group {
             if colors.isEmpty || breathing != nil {
                 ZStack {
                     BreathingImage(image: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors,
-                                                            part: .light),
+                                                            part: .light, hollow: hollow),
                                    low: colors.isEmpty ? 0.74 : breathing ?? 1)
                     if line {
                         Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors,
@@ -144,7 +146,8 @@ struct SelectionFrame: View {
                     }
                 }
             } else {
-                Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors))
+                Image(uiImage: HomeArt.selection(cover: cover, unit: unit, corner: corner, colors: colors,
+                                                 hollow: hollow))
                     .resizable()
             }
         }

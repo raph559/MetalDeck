@@ -49,9 +49,11 @@ actor ArtLoader {
     // these sizes in pixels, three passes each, from the foot's to the one at the end of a row cover's reflection.
     private static let reflectionBlurs: [(down: Int, across: Int)] = [(5, 5), (9, 7), (13, 7), (19, 9), (25, 11), (33, 11)]
 
-    // The picture's size in pixels, its cover's foot `reflectionTop` rows from its top.
-    nonisolated static func reflectionSize(focused: Bool) -> (width: Int, height: Int) {
-        let length = Int((Float(reflectionWidth * 3 / 2) * fade(focused: focused).length).rounded(.up))
+    // The picture's size in pixels, its cover's foot `reflectionTop` rows from its top. A cover is half again as high as
+    // it is wide; another picture says how high it is.
+    nonisolated static func reflectionSize(focused: Bool, coverHeight: Int = reflectionWidth * 3 / 2)
+        -> (width: Int, height: Int) {
+        let length = Int((Float(coverHeight) * fade(focused: focused).length).rounded(.up))
         return (reflectionWidth + 2 * reflectionSide, reflectionTop + length)
     }
 
@@ -61,17 +63,26 @@ actor ArtLoader {
     func reflection(of game: Game, focused: Bool) -> CGImage? {
         let key = Self.reflectionKey(game, focused: focused)
         if let cached = cachedReflection(key) { return cached }
-        let width = Self.reflectionWidth, coverHeight = width * 3 / 2, top = Self.reflectionTop
+        let width = Self.reflectionWidth, coverHeight = width * 3 / 2
         guard let cover = game.art.cover.flatMap({ image($0, maxPixel: coverHeight) })
                 ?? Self.tile(game, width: width, height: coverHeight),
-              let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-        let size = Self.reflectionSize(focused: focused)
+              let image = Self.reflection(of: cover, height: coverHeight, focused: focused) else { return nil }
+        cache.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
+        return image
+    }
+
+    // Any picture reflected as a cover is, drawn `reflectionWidth` pixels wide and `coverHeight` high with a cover's
+    // corners.
+    nonisolated static func reflection(of cover: CGImage, height coverHeight: Int, focused: Bool) -> CGImage? {
+        let width = reflectionWidth, top = reflectionTop
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let size = reflectionSize(focused: focused, coverHeight: coverHeight)
         guard let context = CGContext(data: nil, width: size.width, height: size.height, bitsPerComponent: 8,
                                       bytesPerRow: size.width * 4, space: space,
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let data = context.data else { return nil }
         context.interpolationQuality = .high
-        context.translateBy(x: CGFloat(Self.reflectionSide), y: CGFloat(size.height - top))
+        context.translateBy(x: CGFloat(reflectionSide), y: CGFloat(size.height - top))
         context.scaleBy(x: 1, y: -0.88)
         let card = CGRect(x: 0, y: 0, width: width, height: coverHeight)
         let corner = CGFloat(width) * 0.075
@@ -82,12 +93,9 @@ actor ArtLoader {
         let drawn = CGSize(width: CGFloat(cover.width) * scale, height: CGFloat(cover.height) * scale)
         context.draw(cover, in: CGRect(x: (card.width - drawn.width) / 2, y: (card.height - drawn.height) / 2,
                                        width: drawn.width, height: drawn.height))
-        Self.blurAndFade(data.assumingMemoryBound(to: UInt8.self), width: size.width, height: size.height,
-                         rowBytes: context.bytesPerRow, top: top, coverHeight: coverHeight,
-                         fade: Self.fade(focused: focused))
-        guard let image = context.makeImage() else { return nil }
-        cache.setObject(image, forKey: key as NSString, cost: image.bytesPerRow * image.height)
-        return image
+        blurAndFade(data.assumingMemoryBound(to: UInt8.self), width: size.width, height: size.height,
+                    rowBytes: context.bytesPerRow, top: top, coverHeight: coverHeight, fade: fade(focused: focused))
+        return context.makeImage()
     }
 
     // Each row takes the blur its distance from the foot calls for, between the two nearest of `reflectionBlurs`.
@@ -395,11 +403,21 @@ enum HomeArt {
     // A piece of a lit image, so its light can rise and fall while the rest stays still.
     enum Part: String { case whole, light, shape }
 
+    // A hollow frame keeps its light off the place it frames: the glass it frames would let it through.
     static func selection(cover: CGSize, unit: CGFloat, corner: CGFloat? = nil, colors: [UInt32] = [],
-                          part: Part = .whole) -> UIImage {
-        painted("selection \(cover.width) \(cover.height) \(unit) \(corner ?? -1) \(colors) \(part)",
+                          part: Part = .whole, hollow: Bool = false) -> UIImage {
+        painted("selection \(cover.width) \(cover.height) \(unit) \(corner ?? -1) \(colors) \(part) \(hollow)",
                 size: CGSize(width: cover.width + 2 * selectionReach * unit,
                              height: cover.height + 2 * selectionReach * unit)) { context, size in
+            defer {
+                if hollow && part != .shape {
+                    let place = CGRect(origin: .zero, size: size).insetBy(dx: selectionReach * unit,
+                                                                          dy: selectionReach * unit)
+                    context.addPath(UIBezierPath(roundedRect: place, cornerRadius: corner ?? 0).cgPath)
+                    context.setBlendMode(.clear)
+                    context.fillPath()
+                }
+            }
             let inset = (selectionReach - 11 + 2.25) * unit
             let ring = CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset)
             // A given corner is the cover's: the ring turns around it, as far off as its sides are.
