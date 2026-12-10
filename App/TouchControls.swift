@@ -123,8 +123,8 @@ final class TouchControls: ObservableObject {
         if !shown { appear() }
     }
 
-    // Builds 209 to 213 kept their layouts in this screen's points: the first time the screen is known, they are kept
-    // in the iPhone 16 Pro's units from the screen's edges instead, each control staying where it was.
+    // A file before version 3 kept its layouts in this screen's points: the first time the screen is known, they are
+    // kept in the iPhone 16 Pro's units from the screen's edges instead, each control staying where it was.
     private func upgrade(on screen: TouchScreen) {
         guard layouts.upgradeNeeded, !screen.bounds.isEmpty else { return }
         let from = layouts.version

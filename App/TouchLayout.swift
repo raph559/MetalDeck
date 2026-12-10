@@ -432,7 +432,7 @@ struct TouchControl: Equatable, Identifiable {
         return CGRect(x: Double(center.x) - width / 2, y: Double(center.y) - height / 2, width: width, height: height)
     }
 
-    // A control kept in points by builds before 214, in the units of the iPhone 16 Pro on a screen of this scale.
+    // A control a file before version 3 kept in points, in the units of the iPhone 16 Pro on a screen of this scale.
     func unscaled(_ scale: Double) -> TouchControl {
         var control = self
         control.place.x /= scale
@@ -685,8 +685,8 @@ enum TouchLayoutScope: Hashable {
 struct TouchLayouts: Equatable {
     private(set) var families: [String: TouchLayout] = [:]
     private(set) var games: [String: TouchLayout] = [:]
-    // Version 1 (builds 209 to 212) kept points from the safe area's edges, version 2 (213) points from the screen's,
-    // version 3 the iPhone 16 Pro's units from the screen's.
+    // Version 1, from build 209, kept points from the safe area's edges; version 2, from build 213, points from the
+    // screen's; version 3 the iPhone 16 Pro's units from the screen's.
     private(set) var version = 3
 
     var upgradeNeeded: Bool { version < 3 }
