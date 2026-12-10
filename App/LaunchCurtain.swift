@@ -250,22 +250,21 @@ private struct LaunchStage: UIViewRepresentable {
             openMenu?()
         }
 
-        // The words keep a unit of the screen's height in 1125, as the home does.
+        // The words keep the home's unit.
         override func layoutSubviews() {
             super.layoutSubviews()
             let size = bounds.size
-            let u = size.height / 1125
+            let frames = curtainFrames(width: Double(size.width), height: Double(size.height))
+            let u = CGFloat(frames.unit)
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             for full in [backdrop, haze, shade] { full.frame = bounds }
-            logo.frame = CGRect(x: size.width * 0.29, y: size.height * 0.27, width: size.width * 0.42,
-                                height: size.height * 0.26)
+            logo.frame = CGRect(x: frames.logo.x, y: frames.logo.y, width: frames.logo.width, height: frames.logo.height)
             CATransaction.commit()
             words.frame = bounds
             chrome.frame = bounds
             name.font = .systemFont(ofSize: 70 * u, weight: .bold)
-            name.frame = CGRect(x: size.width * 0.2, y: size.height * 0.27, width: size.width * 0.6,
-                                height: size.height * 0.26)
+            name.frame = CGRect(x: frames.name.x, y: frames.name.y, width: frames.name.width, height: frames.name.height)
             starting.font = .systemFont(ofSize: 40 * u, weight: .semibold)
             starting.sizeToFit()
             let dotSide = 8 * u, row = starting.bounds.width + 4 * u + dotSide * 5
@@ -382,8 +381,9 @@ private struct LaunchStage: UIViewRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.52) { [weak self] in self?.gone?() }
         }
 
+        // 62 hundredths of the iPhone 16 Pro's height, times the screen's scale.
         private var posterRect: CGRect {
-            let height = bounds.height * 0.62, width = height * 2 / 3
+            let height = 0.62 * 402 * CGFloat(screenScale(height: Double(bounds.height))), width = height * 2 / 3
             return CGRect(x: (bounds.width - width) / 2, y: bounds.height * 0.42 - height / 2, width: width,
                           height: height)
         }

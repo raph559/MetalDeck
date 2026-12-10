@@ -17,7 +17,7 @@ struct HomeLayout {
 
     init(size: CGSize, insets: EdgeInsets) {
         self.size = size
-        unit = min(size.height / 1125, size.width / 2000)
+        unit = homeUnit(height: size.height)
         column = sideMargin(room: insets.leading, unit: unit)
         trailingColumn = sideMargin(room: insets.trailing, unit: unit)
         top = max(insets.top - 30 * unit, 0)
@@ -93,6 +93,19 @@ struct HintPill: View {
         .background(Capsule().fill(Color(hex: 0x242830, opacity: 0.96)))
         .fixedSize()
         .animation(.easeInOut(duration: 0.2), value: hints.map(\.1))
+    }
+}
+
+// A tap area at least 44 points each way around what is drawn, and at least `reach` past it. Rows stacked a short gap
+// apart reach no more than `room` up and down, so their areas don't overlap.
+struct MinimumHit: Shape {
+    var reach: CGFloat = 0
+    var room: CGFloat = .infinity
+
+    func path(in rect: CGRect) -> Path {
+        let dx = hitPad(Double(rect.width), reach: Double(reach))
+        let dy = min(hitPad(Double(rect.height), reach: Double(reach)), Double(room))
+        return Path(rect.insetBy(dx: -CGFloat(dx), dy: -CGFloat(dy)))
     }
 }
 
@@ -216,6 +229,8 @@ struct BarButton: View {
     let label: String
     let fill: Double
     let layout: HomeLayout
+    // Its word, which a bar short of room leaves out.
+    var labelShown = true
     let action: () -> Void
 
     var body: some View {
@@ -230,7 +245,7 @@ struct BarButton: View {
                     .scaledToFit()
                     .fontWeight(.semibold)
                     .frame(width: u(icon), height: u(icon))
-                Text(label)
+                if labelShown { Text(label) }
             }
             .font(.system(size: u(31), weight: .medium))
             .tracking(u(-0.8))
@@ -243,7 +258,7 @@ struct BarButton: View {
                         glow: Color(hex: 0xdcecf7), layout: u)
                     .offset(y: u(35))
             }
-            .contentShape(Rectangle().inset(by: -8))
+            .contentShape(MinimumHit(reach: 8))
         }
         .buttonStyle(PressStyle())
         .fixedSize()
@@ -375,7 +390,7 @@ struct StatusCapsule: View {
             }
         }
         .frame(height: u(m.height))
-        .contentShape(Rectangle().inset(by: -8))
+        .contentShape(MinimumHit(reach: 8))
     }
 
     private var device: some View {
@@ -428,7 +443,7 @@ struct StatusCapsule: View {
             }
         }
         .frame(height: u(m.height))
-        .contentShape(Rectangle().inset(by: -8))
+        .contentShape(MinimumHit(reach: 8))
     }
 
     private var percent: some View {

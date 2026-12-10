@@ -54,14 +54,19 @@ private struct PromptCard: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let p = PageLayout(size: geometry.size, insets: insets)
+            let fit = questionFit(width: geometry.size.width, height: geometry.size.height, leading: insets.leading,
+                                  trailing: insets.trailing, top: insets.top, contentBottom: contentBottom)
+            let p = PageLayout(size: geometry.size, insets: insets, unit: CGFloat(fit.unit))
             ZStack(alignment: .topLeading) {
-                heading(p)
-                if let game = prompt.game { cover(game, p) }
-                if prompt.layout == .list { list(p) } else { answers(p) }
+                ZStack(alignment: .topLeading) {
+                    heading(p)
+                    if let game = prompt.game { cover(game, p) }
+                    if prompt.layout == .list { list(p) } else { answers(p) }
+                }
+                .offset(x: fit.x, y: fit.y)
                 if pad.connected {
                     HintPill(glyphs: pad.glyphs, hints: hints, unit: p.unit)
-                        .offset(x: max(p(28), insets.leading), y: p(832))
+                        .offset(x: fit.hintX, y: fit.hintY)
                         .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: p(40)), delay: 0.12,
                                            calm: calm))
                 }
@@ -70,6 +75,14 @@ private struct PromptCard: View {
         }
         .ignoresSafeArea()
         .onAppear { entered = true }
+    }
+
+    // Where the answers end, in the mockup's units: a long list reaches below the cover.
+    private var contentBottom: Double {
+        guard prompt.layout == .list else { return QuestionMeasures.coverBottom }
+        let count = Double(rows.count), tall = rows.count > 5
+        let total = count * (tall ? 70 : 84) + max(count - 1, 0) * (tall ? 10 : 14)
+        return max(QuestionMeasures.coverBottom, 316 + total)
     }
 
     private var focused: PromptTarget? {
@@ -216,13 +229,13 @@ private struct PromptCard: View {
                     case .choice(let index):
                         PromptListRow(title: prompt.choices[index].title, symbol: prompt.choices[index].symbol,
                                       quiet: prompt.choices[index].role == .cancel,
-                                      enabled: prompt.choices[index].enabled, height: height, layout: p) {
+                                      enabled: prompt.choices[index].enabled, height: height, room: gap / 2, layout: p) {
                             answer(index)
                         }
                     case .flag:
                         if let flag = prompt.flag {
                             PromptListRow(title: flag.title, symbol: flag.on ? "checkmark.square.fill" : "square",
-                                          quiet: true, enabled: true, height: height, layout: p) {
+                                          quiet: true, enabled: true, height: height, room: gap / 2, layout: p) {
                                 Feedback.play(.toggle(on: !flag.on))
                                 state.toggleFlag()
                             }
@@ -274,7 +287,7 @@ private struct PromptAnswer: View {
                 .background(shape.fill(fill))
                 .overlay(shape.strokeBorder(rim, lineWidth: p.line(look == .destructive ? 2 : 1.5)))
                 .opacity(choice.enabled ? 1 : 0.55)
-                .contentShape(shape)
+                .contentShape(MinimumHit())
         }
         .buttonStyle(PressStyle())
         .disabled(!choice.enabled)
@@ -304,6 +317,8 @@ private struct PromptListRow: View {
     let quiet: Bool
     let enabled: Bool
     let height: CGFloat
+    // Half the gap to the next row: how far its tap area may reach up and down.
+    let room: CGFloat
     let layout: PageLayout
     let action: () -> Void
 
@@ -330,7 +345,7 @@ private struct PromptListRow: View {
             .background(shape.fill(Color(hex: quiet ? 0x121b2c : 0x172842)))
             .overlay(shape.strokeBorder(Color(hex: quiet ? 0x243551 : 0x2d4568), lineWidth: p.line(1.5)))
             .opacity(enabled ? 1 : 0.55)
-            .contentShape(shape)
+            .contentShape(MinimumHit(room: p(room)))
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)

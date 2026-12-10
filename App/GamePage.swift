@@ -11,9 +11,11 @@ struct PageLayout {
     // The home's units for this screen, for the parts it shares with the home.
     let home: HomeLayout
 
-    init(size: CGSize, insets: EdgeInsets) {
+    // A question screen gives the unit its block fits with.
+    init(size: CGSize, insets: EdgeInsets, unit: CGFloat? = nil) {
         self.size = size
-        unit = min(size.height / 920, size.width / 2000)
+        self.unit = unit ?? CGFloat(pageUnit(height: Double(size.height)))
+        let unit = self.unit
         left = max(103 * unit, insets.leading + 6)
         right = min(size.width - 103 * unit, size.width - insets.trailing - 6)
         home = HomeLayout(size: size, insets: insets)
@@ -25,6 +27,9 @@ struct PageLayout {
 
     // A rule or a rim, never thinner than two pixels.
     func line(_ units: CGFloat) -> CGFloat { max(units * unit, 0.67) }
+
+    // Between the content's edges, in units.
+    var contentWidth: CGFloat { (right - left) / unit }
 }
 
 enum PageMenu: Equatable {
@@ -84,6 +89,7 @@ struct GamePage: View {
                     Color.black.opacity(0.001)
                         .onTapGesture { closeMenu() }
                     PageMenuPanel(menu: menu, game: game, state: state, service: service, layout: p,
+                                  top: toolsRaised(p) ? 475.5 : 600,
                                   focusShown: padConnected)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
                         .zIndex(1)
@@ -97,8 +103,8 @@ struct GamePage: View {
             }
             .animation(.easeInOut(duration: 0.25), value: state.viewer)
             .animation(.spring(response: 0.3, dampingFraction: 0.86), value: state.pageMenu)
-            .onAppear { state.pageFocus.update(items) }
-            .onChange(of: items) { state.pageFocus.update($0) }
+            .onAppear { state.pageFocus.update(focusItems(p)) }
+            .onChange(of: focusItems(p)) { state.pageFocus.update($0) }
         }
         .ignoresSafeArea()
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
@@ -114,6 +120,14 @@ struct GamePage: View {
     }
 
     // What the controller can stand on, from what the page knows of the game.
+    // With the screenshots to a row the page's width gives Game Info and Media.
+    private func focusItems(_ p: PageLayout) -> PageItems {
+        var items = self.items
+        items.infoColumns = infoShotColumns(width: Double(p.contentWidth))
+        items.mediaColumns = mediaColumns(width: Double(p.contentWidth))
+        return items
+    }
+
     private var items: PageItems {
         let secondary = pageSecondary(game, service: service)
         let launches = game.isInstalled && game.launches.count > 1 ? game.launches.count : 0
@@ -163,7 +177,7 @@ struct GamePage: View {
                 .padding(.trailing, p(27))
                 .frame(height: p(69))
                 .background(Glass(shape: Capsule(), rim: p.line(2.5), fill: 0.14))
-                .contentShape(Rectangle().inset(by: -8))
+                .contentShape(MinimumHit(reach: 8))
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel("Back")
@@ -180,7 +194,7 @@ struct GamePage: View {
 
     // The hero, the game's logo and state, Play and the facts, the tools, and the tabs.
     private func top(_ p: PageLayout) -> some View {
-        let heroHeight = p.size.width / 3.1
+        let heroHeight = CGFloat(pageHeroHeight(height: Double(p.size.height)))
         return ZStack(alignment: .topLeading) {
             hero(p, height: heroHeight)
             title(p)
@@ -198,9 +212,10 @@ struct GamePage: View {
             facts(p)
                 .offset(x: p.left + p(400), y: p(502))
                 .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: p(30)), delay: 0.12, calm: calm))
+            // Raised, their middle stands on the badge's.
             tools(p)
                 .frame(width: p.right - p.left, alignment: .trailing)
-                .offset(x: p.left, y: p(497))
+                .offset(x: p.left, y: p(toolsRaised(p) ? 372.5 : 497))
                 .modifier(Entrance(shown: entered, offset: CGSize(width: p(60), height: 0), delay: 0.12, calm: calm))
             PageTabs(tabs: items.tabs, selected: focus.tab, focused: shown.flatMap { target -> PageTab? in
                 if case .tab(let tab) = target { return tab }
@@ -318,6 +333,10 @@ struct GamePage: View {
             }
         }
         .fixedSize()
+    }
+
+    private func toolsRaised(_ p: PageLayout) -> Bool {
+        pageToolsRaised(left: Double(p.left / p.unit), right: Double(p.right / p.unit), tools: items.tools.count)
     }
 
     private func tools(_ p: PageLayout) -> some View {
@@ -480,7 +499,7 @@ private struct PagePlay: View {
                 }
                 .scaleEffect(focused ? 1.03 : 1)
                 .animation(.spring(response: 0.3, dampingFraction: 0.8), value: focused)
-                .contentShape(Rectangle().inset(by: -6))
+                .contentShape(MinimumHit(reach: 6))
             }
             .buttonStyle(PressStyle())
             .disabled(!play.enabled && !play.opensDownloads)
@@ -548,7 +567,7 @@ private struct PageToolButton: View {
                 .overlay(shape.strokeBorder(.white.opacity(focused ? 0.9 : 0), lineWidth: p.line(3)).padding(-p(5)))
                 .scaleEffect(focused ? 1.06 : 1)
                 .animation(.spring(response: 0.3, dampingFraction: 0.8), value: focused)
-                .contentShape(Rectangle().inset(by: -6))
+                .contentShape(MinimumHit(reach: 6))
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(label)
@@ -602,7 +621,7 @@ private struct PageTabs: View {
                                         .matchedGeometryEffect(id: "line", in: glide)
                                 }
                             }
-                            .contentShape(Rectangle())
+                            .contentShape(MinimumHit())
                     }
                     .buttonStyle(.plain)
                 }
@@ -620,6 +639,8 @@ private struct PageMenuPanel: View {
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     let layout: PageLayout
+    // Under the tools, in units.
+    let top: CGFloat
     let focusShown: Bool
 
     var body: some View {
@@ -635,7 +656,7 @@ private struct PageMenuPanel: View {
         .frame(width: p(560), alignment: .leading)
         .background(shape.fill(Color(hex: 0x161c28, opacity: 0.97)))
         .overlay(shape.strokeBorder(.white.opacity(0.12), lineWidth: p.line(2)))
-        .offset(x: p.right - p(560), y: p(600))
+        .offset(x: p.right - p(560), y: p(top))
     }
 
     private var controller: some View {
@@ -692,7 +713,7 @@ private struct PageMenuPanel: View {
             .padding(.horizontal, p(22))
             .frame(height: p(76))
             .background(shape.fill(focused ? Color(hex: 0x27405a) : .clear))
-            .contentShape(shape)
+            .contentShape(MinimumHit(room: p(5)))
         }
         .buttonStyle(.plain)
     }

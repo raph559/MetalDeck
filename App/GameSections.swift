@@ -43,9 +43,13 @@ struct PageContent: View {
         .animation(.spring(response: 0.4, dampingFraction: 0.9), value: focus.tab)
     }
 
-    // Game Info: how it starts, what it is and its details on the left; its screenshots two to a row on the right.
+    // Game Info: how it starts, what it is and its details on the left; its screenshots two to a row on the right, one
+    // where the page is too narrow for two beside the text.
     private func info(_ p: PageLayout) -> some View {
         let launches = game.isInstalled && game.launches.count > 1
+        let columns = infoShotColumns(width: Double(p.contentWidth))
+        let gridWidth = p(CGFloat(columns) * 422 + CGFloat(columns - 1) * 30)
+        let text = max(p.right - p.left - gridWidth - p(48), 0)
         return HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 if launches {
@@ -54,13 +58,13 @@ struct PageContent: View {
                         .padding(.bottom, p(27.5))
                 }
                 about(p)
-                details(p, width: max(p.right - p.left - p(874) - p(48), 0))
+                details(p, width: text)
                     .padding(.top, p(44))
             }
-            .frame(width: max(p.right - p.left - p(874) - p(48), 0), alignment: .leading)
+            .frame(width: text, alignment: .leading)
             Spacer(minLength: 0)
-            grid(p, columns: 2, cell: p(422), offset: launches ? 1 : 0, tab: .info)
-                .frame(width: p(874), alignment: .topLeading)
+            grid(p, columns: columns, cell: p(422), offset: launches ? 1 : 0, tab: .info)
+                .frame(width: gridWidth, alignment: .topLeading)
         }
     }
 
@@ -90,7 +94,7 @@ struct PageContent: View {
             .background(Glass(shape: shape, rim: p.line(2), fill: 0.08))
             .overlay(shape.strokeBorder(.white.opacity(on(.change) ? 0.9 : 0), lineWidth: p.line(3)).padding(-p(5)))
             .animation(.easeOut(duration: 0.15), value: on(.change))
-            .contentShape(shape)
+            .contentShape(MinimumHit())
         }
         .buttonStyle(PressStyle())
     }
@@ -153,13 +157,15 @@ struct PageContent: View {
         }
     }
 
-    // Media: every screenshot, four to a row.
+    // Media: every screenshot, four to a row on the iPhone 16 Pro, more on a wider page.
     @ViewBuilder
     private func media(_ p: PageLayout) -> some View {
         if shots.isEmpty {
             about(p)
         } else {
-            grid(p, columns: 4, cell: (p.right - p.left - 3 * p(30)) / 4, offset: 0, tab: .media)
+            let columns = mediaColumns(width: Double(p.contentWidth))
+            grid(p, columns: columns, cell: (p.right - p.left - CGFloat(columns - 1) * p(30)) / CGFloat(columns),
+                 offset: 0, tab: .media)
         }
     }
 
