@@ -166,7 +166,9 @@ final class SteamService: ObservableObject {
             }
         }
         guard sessionTriggers.isEmpty else { return }
+        // @Published sends before the value changes: the main queue hop reads it after.
         network.$online.removeDuplicates().dropFirst().filter { $0 }
+            .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.checkSession(.networkBack) }
             .store(in: &sessionTriggers)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
