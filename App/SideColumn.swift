@@ -1,9 +1,5 @@
 import SwiftUI
 
-// Where the column's places stand, in the Library's pixels: the first one's top, and from one to the next.
-private let columnTabTop: CGFloat = 390
-private let columnTabStep: CGFloat = 128
-
 // A place in a screen's left column: one of the Library's tabs, one of Settings' categories.
 struct ColumnPlace: Equatable {
     let title: String
@@ -33,9 +29,9 @@ struct SideColumn<Foot: View>: View {
             LinearGradient(colors: [Color(hex: 0x141b29), Color(hex: 0x191f32)], startPoint: .top, endPoint: .bottom)
                 .overlay(alignment: .trailing) { Color(hex: 0x2a3245).frame(width: m.line(3)) }
             backButton
-                .place(x: left + m(120), y: m(55), width: m(236), height: m(89))
+                .place(m.backFrame)
             BrandMark(color: .white)
-                .place(x: left + m(125), y: m(223), width: m(68), height: m(74))
+                .place(x: left + m(125), y: m.top + m(223), width: m(68), height: m(74))
             // A gradient for the name's light: a shadow here would be composited again on every frame the rows scroll.
             Text("MetalDeck")
                 .font(.system(size: m(60), weight: .bold))
@@ -48,9 +44,9 @@ struct SideColumn<Foot: View>: View {
                         .padding(.horizontal, -m(50))
                         .padding(.vertical, -m(26))
                 }
-                .place(x: left + m(229), y: m(220), width: m(420), height: m(80), alignment: .leading)
+                .place(x: left + m(229), y: m.top + m(220), width: m(420), height: m(80), alignment: .leading)
             Color(hex: 0x363e50)
-                .place(x: left + m(120), y: m(348), width: m(489), height: m.line(3))
+                .place(x: left + m(120), y: m.top + m(348), width: m(489), height: m.line(3))
             placed(highlight(.light))
             ForEach(places.indices, id: \.self) { row in
                 let place = places[row]
@@ -59,8 +55,7 @@ struct SideColumn<Foot: View>: View {
                     Feedback.play(.move)
                     choose(row)
                 }
-                .place(x: left + m(85), y: m(columnTabTop + CGFloat(row) * columnTabStep), width: m(560),
-                       height: m(120))
+                .place(m.placeFrame(row))
             }
             // The frame's line goes over the places it passes as it slides; its fill and light stay under them.
             placed(highlight(.line))
@@ -90,7 +85,7 @@ struct SideColumn<Foot: View>: View {
             .padding(.leading, m(41))
             .frame(width: m(236), height: m(89), alignment: .leading)
             .background(Glass(shape: Capsule(), rim: m.line(3)))
-            .contentShape(Rectangle().inset(by: -8))
+            .contentShape(MinimumHit(reach: 8))
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(back)
@@ -102,8 +97,7 @@ struct SideColumn<Foot: View>: View {
         return layer
             .scaleEffect(focused && !reduceMotion ? 1.025 : 1)
             .animation(.spring(response: 0.3, dampingFraction: 0.7), value: focused)
-            .place(x: m.columnLeft + m(85), y: m(columnTabTop + CGFloat(selected) * columnTabStep),
-                   width: m(560), height: m(120))
+            .place(m.placeFrame(selected))
             .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.8),
                        value: selected)
     }
@@ -168,7 +162,8 @@ private struct SidebarTab: View {
             .foregroundStyle(lit ? .white : Color(hex: 0xcdd5e7))
             .animation(.easeOut(duration: 0.2), value: lit)
             .frame(width: m(560), height: m(120))
-            .contentShape(Rectangle())
+            // Its touches reach halfway to the next place at most: on a phone they fill its whole step.
+            .contentShape(MinimumHit(room: m(LibraryLayout.placeStep - LibraryLayout.placeHeight) / 2))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)

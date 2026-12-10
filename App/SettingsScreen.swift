@@ -8,29 +8,6 @@ func appVersion() -> String {
     return "\(version) (\(build))"
 }
 
-// Settings' measures, in the pixels of its 2000 by 920 mockup. Its column is the Library's, standing 99 of the
-// Library's pixels further right.
-struct SettingsLayout {
-    static let columnInset: CGFloat = 99
-    let column: LibraryLayout
-
-    init(size: CGSize, insets: EdgeInsets) {
-        column = LibraryLayout(size: size, insets: insets, inset: Self.columnInset)
-    }
-
-    var size: CGSize { column.size }
-    var shift: CGFloat { column.shift }
-    // Points to a pixel of Settings' mockup.
-    var scale: CGFloat { column.scale * 1376 / 920 }
-
-    func callAsFunction(_ pixels: CGFloat) -> CGFloat { pixels * scale }
-
-    func line(_ pixels: CGFloat) -> CGFloat { max(pixels * scale, 0.67) }
-
-    // SF sets small text wider than the mockup draws it: letters close up by this share of the font's size.
-    func closing(_ font: CGFloat, by share: CGFloat = 0.025) -> CGFloat { -font * share * scale }
-}
-
 struct SettingsSection: Identifiable {
     let title: String
     let items: [SettingItem]
@@ -218,9 +195,8 @@ struct SettingsScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var rowLight
 
-    // In the mockup's pixels: where the rows are cut as they scroll under the title, and the first header's top.
-    private static let rowsTop: CGFloat = 112
-    private static let firstHeader: CGFloat = 149.3
+    // In the mockup's pixels: the first header's top, below where the rows are cut as they scroll under the title.
+    private static let firstHeader: CGFloat = 149.3 - 112
 
     var body: some View {
         GeometryReader { geometry in
@@ -282,33 +258,22 @@ struct SettingsScreen: View {
     }
 
     private func header(_ s: SettingsLayout) -> some View {
-        let m = s.column
-        return ZStack(alignment: .topLeading) {
-            Text("Settings")
-                .font(.system(size: m(73), weight: .bold))
-                .tracking(m.closing(73, by: 0.01))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .place(x: s(588) + s.shift, y: m(55), width: s(560), height: m(89), alignment: .leading)
+        ScreenHeader(title: "Settings", layout: s) {
             StatusCapsule(service: service, padConnected: pad.connected, layout: HomeLayout(size: s.size, insets: insets),
                           quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn }, style: .library)
-                .place(x: 0, y: m(55), width: s.size.width - s(84), height: m(89), alignment: .trailing)
         }
-        .frame(width: s.size.width, height: m(144), alignment: .topLeading)
     }
 
     // The chosen category's settings. Another category comes in from the side of the column it lies on.
     private func rows(_ s: SettingsLayout, place: SettingsPlace) -> some View {
-        let left = s.column.sidebarWidth
-        let top = s(Self.rowsTop)
-        let width = max(s.size.width - left, 0), height = max(s.size.height - top, 0)
+        let list = s.listFrame
         return ZStack(alignment: .topLeading) {
-            categoryRows(s, place: place, width: width)
-                .frame(width: width, height: height, alignment: .topLeading)
+            categoryRows(s, place: place, width: list.width)
+                .frame(width: list.width, height: list.height, alignment: .topLeading)
                 .id(place.category)
                 .transition(categoryTransition(s, move: place.move))
         }
-        .place(x: left, y: top, width: width, height: height, alignment: .topLeading)
+        .place(list, alignment: .topLeading)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.9),
                    value: place.category)
     }
@@ -325,7 +290,6 @@ struct SettingsScreen: View {
         let items = sections.flatMap(\.items)
         let focusedID = pad.connected && !place.inColumn && items.indices.contains(place.row) ? items[place.row].id
             : nil
-        let leading = s(587) + s.shift - s.column.sidebarWidth
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: s(48.3)) {
@@ -339,9 +303,9 @@ struct SettingsScreen: View {
                 }
                 .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: focusedID)
                 .animation(.easeInOut(duration: 0.25), value: items.map(\.id))
-                .padding(.leading, leading)
-                .padding(.trailing, s(136))
-                .padding(.top, s(Self.firstHeader - Self.rowsTop))
+                .padding(.leading, s.listLeading)
+                .padding(.trailing, s.listTrailing)
+                .padding(.top, s(Self.firstHeader))
                 // Room under the rows for the speed limit's row to come up above the keyboard.
                 .padding(.bottom, (limitTyping ? s(560) : s(80)) + insets.bottom)
                 .frame(width: width, alignment: .leading)
@@ -499,7 +463,8 @@ extension View {
     }
 }
 
-// One setting: its icon, title and line under it, and on the right what it is now.
+// One setting: its icon, title and line under it, and on the right what it is now; where the list is too narrow for
+// that beside them, what it is goes under them.
 private struct SettingsRow: View {
     let item: SettingItem
     let layout: SettingsLayout
@@ -510,34 +475,23 @@ private struct SettingsRow: View {
 
     var body: some View {
         let s = layout
-        HStack(spacing: 0) {
-            Image(systemName: item.symbol)
-                .resizable()
-                .scaledToFit()
-                .frame(width: s(42), height: s(42))
-                .foregroundStyle(Color(hex: 0x40a6f3))
-                .padding(.leading, s(37))
-                .padding(.trailing, s(29))
-            VStack(alignment: .leading, spacing: s(7.5)) {
-                Text(item.title)
-                    .font(.system(size: s(32.5), weight: .semibold))
-                    .tracking(s.closing(32.5))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                if let note = item.note {
-                    Text(note)
-                        .font(.system(size: s(26)))
-                        .tracking(s.closing(26))
-                        .foregroundStyle(Color(hex: 0xacb5c2))
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+        Group {
+            if s.controlUnder(settingsRowKind(item)) {
+                VStack(alignment: .trailing, spacing: s(16)) {
+                    HStack(spacing: 0) {
+                        icon
+                        text.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    value
+                }
+            } else {
+                HStack(spacing: 0) {
+                    icon
+                    text
+                    Spacer(minLength: s(24))
+                    value
                 }
             }
-            Spacer(minLength: s(24))
-            Group {
-                if let control { control } else { SettingsControl(item: item, layout: s) }
-            }
-            .padding(.trailing, s(32))
         }
         .padding(.vertical, s(28))
         .frame(minHeight: s(132))
@@ -554,6 +508,42 @@ private struct SettingsRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(focused ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, tap)
+    }
+
+    private var icon: some View {
+        let s = layout
+        return Image(systemName: item.symbol)
+            .resizable()
+            .scaledToFit()
+            .frame(width: s(42), height: s(42))
+            .foregroundStyle(Color(hex: 0x40a6f3))
+            .padding(.leading, s(37))
+            .padding(.trailing, s(29))
+    }
+
+    private var text: some View {
+        let s = layout
+        return VStack(alignment: .leading, spacing: s(7.5)) {
+            Text(item.title)
+                .font(.system(size: s(32.5), weight: .semibold))
+                .tracking(s.closing(32.5))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            if let note = item.note {
+                Text(note)
+                    .font(.system(size: s(26)))
+                    .tracking(s.closing(26))
+                    .foregroundStyle(Color(hex: 0xacb5c2))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var value: some View {
+        Group {
+            if let control { control } else { SettingsControl(item: item, layout: layout) }
+        }
+        .padding(.trailing, layout(32))
     }
 }
 
@@ -640,7 +630,7 @@ private struct SettingsControl: View {
         } label: {
             chevron(symbol, enabled: enabled)
                 .frame(width: s(44), height: s(63))
-                .contentShape(Rectangle())
+                .contentShape(MinimumHit())
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)
@@ -676,6 +666,32 @@ struct ValuePill<Content: View>: View {
             .padding(.trailing, s(trailing))
             .frame(height: s(63))
             .background(Capsule().fill(Color.white.opacity(0.095)))
+    }
+}
+
+// A screen's title, the status at the right end of its row. Where the status leaves too little room, the title
+// shrinks a little rather than run under it.
+struct ScreenHeader<Status: View>: View {
+    let title: String
+    let layout: SettingsLayout
+    @ViewBuilder let status: Status
+
+    var body: some View {
+        let s = layout
+        let m = s.column
+        HStack(spacing: 0) {
+            Text(title)
+                .font(.system(size: m(73), weight: .bold))
+                .tracking(m.closing(73, by: 0.01))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .layoutPriority(1)
+            Spacer(minLength: s(20))
+            status
+        }
+        .place(s.headerFrame, alignment: .leading)
+        .frame(width: s.size.width, height: s.headerFrame.maxY, alignment: .topLeading)
     }
 }
 

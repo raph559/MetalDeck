@@ -17,9 +17,6 @@ struct LibraryScreen: View {
 
     private static let keyHeight: CGFloat = 32
     private static let keySpacing: CGFloat = 5
-    // In the mockup's pixels: where the scrolled games are cut under the header, and where the first row stands.
-    private static let shelfTop: CGFloat = 150
-    private static let firstRow: CGFloat = 222
 
     private var keyboardHeight: CGFloat {
         CGFloat(PadKeyboard.rows.count) * Self.keyHeight + CGFloat(PadKeyboard.rows.count - 1) * Self.keySpacing + 20
@@ -33,17 +30,15 @@ struct LibraryScreen: View {
             let systemKeyboard = systemKeyboardTop.map { max(0, geometry.frame(in: .global).maxY - $0) } ?? 0
             let keyboardTaken = state.keyboardOpen ? keyboardHeight : systemKeyboard
             // With a keyboard up the covers shrink, so a row with its names stays above it.
-            let fit = keyboardTaken > 0
-                ? min(max((size.height - keyboardTaken - m(Self.firstRow + 70)) / m(LibraryLayout.cover.height), 0.45), 1)
-                : 1
+            let room = size.height - keyboardTaken - m.shelfTop - m.firstRow - m(70)
+            let fit = keyboardTaken > 0 ? min(max(room / m(LibraryLayout.cover.height), 0.45), 1) : 1
             let hintsShown = pad.connected && keyboardTaken == 0
             ZStack(alignment: .topLeading) {
                 LibraryBackground()
                 ZStack(alignment: .topLeading) {
-                    games(m, width: size.width - m.sidebarWidth, height: size.height - m(Self.shelfTop), fit: fit,
-                          keyboardTaken: keyboardTaken)
-                        .place(x: m.sidebarWidth, y: m(Self.shelfTop), width: size.width - m.sidebarWidth,
-                               height: size.height - m(Self.shelfTop), alignment: .topLeading)
+                    let shelf = m.shelfFrame
+                    games(m, width: shelf.width, height: shelf.height, fit: fit, keyboardTaken: keyboardTaken)
+                        .place(shelf, alignment: .topLeading)
                         .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: m(110)), delay: 0.08,
                                            calm: reduceMotion))
                     header(m, screen: size)
@@ -141,31 +136,53 @@ struct LibraryScreen: View {
                               choose: { state.chooseSidebar($0) })
     }
 
+    // The title, then the search, the order and the status on one row; without the room for the search there, the
+    // title shares its row with the status, and the search and the order take a second one.
     private func header(_ m: LibraryLayout, screen: CGSize) -> some View {
-        ZStack(alignment: .topLeading) {
-            let title = state.libraryTab == .collections ? state.extras.opened?.name ?? "Library" : "Library"
-            Text(title)
-                .font(.system(size: m(73), weight: .bold))
-                .tracking(m.closing(73, by: 0.01))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .minimumScaleFactor(0.5)
-                .contentTransition(.opacity)
-                .animation(.easeInOut(duration: 0.25), value: title)
-                .place(x: m(776) + m.shift, y: m(55), width: m(375), height: m(89), alignment: .leading)
-            HStack(spacing: m(49)) {
-                searchField(m)
-                sortPill(m)
-                StatusCapsule(service: service, padConnected: pad.connected,
-                              layout: HomeLayout(size: screen, insets: insets),
-                              quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn },
-                              style: .library)
+        let status = StatusCapsule(service: service, padConnected: pad.connected,
+                                   layout: HomeLayout(size: screen, insets: insets),
+                                   quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn },
+                                   style: .library)
+        return ZStack(alignment: .topLeading) {
+            if m.headerRows == 1 {
+                headerTitle(m)
+                    .place(m.titleFrame, alignment: .leading)
+                HStack(spacing: m(49)) {
+                    searchField(m)
+                    sortPill(m)
+                    status
+                }
+                .animation(.spring(response: 0.35, dampingFraction: 0.86), value: state.librarySort)
+                .place(m.controlsFrame, alignment: .trailing)
+            } else {
+                HStack(spacing: m(49)) {
+                    headerTitle(m)
+                        .layoutPriority(1)
+                    Spacer(minLength: 0)
+                    status
+                }
+                .place(m.titleFrame, alignment: .leading)
+                HStack(spacing: m(49)) {
+                    searchField(m)
+                    sortPill(m)
+                }
+                .animation(.spring(response: 0.35, dampingFraction: 0.86), value: state.librarySort)
+                .place(m.controlsFrame, alignment: .leading)
             }
-            .animation(.spring(response: 0.35, dampingFraction: 0.86), value: state.librarySort)
-            .place(x: m(1179) + m.shift, y: m(55), width: max(screen.width - m(1179 + 121) - m.shift, 0),
-                   height: m(89), alignment: .trailing)
         }
-        .frame(width: screen.width, height: m(144), alignment: .topLeading)
+        .frame(width: screen.width, height: m.shelfTop, alignment: .topLeading)
+    }
+
+    private func headerTitle(_ m: LibraryLayout) -> some View {
+        let title = state.libraryTab == .collections ? state.extras.opened?.name ?? "Library" : "Library"
+        return Text(title)
+            .font(.system(size: m(73), weight: .bold))
+            .tracking(m.closing(73, by: 0.01))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .contentTransition(.opacity)
+            .animation(.easeInOut(duration: 0.25), value: title)
     }
 
     private func searchField(_ m: LibraryLayout) -> some View {
@@ -209,7 +226,7 @@ struct LibraryScreen: View {
                                    lineWidth: m.line(4))
                 .animation(.easeInOut(duration: 0.2), value: state.keyboardOpen || searchFocused)
         }
-        .contentShape(Capsule())
+        .contentShape(MinimumHit())
         .onTapGesture { searchFocused = true }
     }
 
@@ -241,7 +258,7 @@ struct LibraryScreen: View {
                 }
             }
             .animation(.spring(response: 0.3, dampingFraction: 0.6), value: state.extras.controllerOnly)
-            .contentShape(Rectangle().inset(by: -8))
+            .contentShape(MinimumHit(reach: 8))
         }
         .buttonStyle(PressStyle())
         .fixedSize()
@@ -369,16 +386,9 @@ struct LibraryScreen: View {
     private func shelf<Item: Identifiable, Cell: View>(_ items: [Item], in area: ShelfArea, focused: Bool,
                                                        @ViewBuilder cell: @escaping (Int, Item) -> Cell) -> some View {
         let m = area.layout
-        let cover = CGSize(width: m(LibraryLayout.cover.width) * area.fit,
-                           height: m(LibraryLayout.cover.height) * area.fit)
-        let pitch = m(LibraryLayout.pitch.width) * area.fit
-        let leading = m(776 - LibraryLayout.sidebar)
-        let columns = max(1, Int((area.width - leading - m(68) + pitch - cover.width) / pitch))
-        // A cover, the gap to its name and the name's line. Every cell has this height, which places the ring.
-        let cellHeight = cover.height + m(19) * area.fit + max(m(39) * area.fit, 9) * 1.2
-        let rowPitch = max(m(LibraryLayout.pitch.height) * area.fit, cellHeight + 6)
-        let gridWidth = CGFloat(columns) * pitch - (pitch - cover.width)
-        let top = m(Self.firstRow - Self.shelfTop)
+        let grid = m.shelfGrid(width: area.width, fit: area.fit)
+        let (cover, columns, cellHeight, rowPitch) = (grid.cover, grid.columns, grid.cellHeight, grid.rowPitch)
+        let top = grid.top
         let bottom = area.keyboardTaken > 0 ? area.keyboardTaken + 12 : m(LibraryLayout.hintBar + 40)
         let picked = state.grid.index
         return ScrollViewReader { proxy in
@@ -391,7 +401,7 @@ struct LibraryScreen: View {
                 withAnimation(animation) { proxy.scrollTo(items[start].id, anchor: anchor) }
             }
             ScrollView(.vertical, showsIndicators: false) {
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(cover.width), spacing: pitch - cover.width,
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(cover.width), spacing: grid.spacing,
                                                              alignment: .top), count: columns),
                           alignment: .leading, spacing: rowPitch - cellHeight) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
@@ -400,19 +410,21 @@ struct LibraryScreen: View {
                             .id(item.id)
                     }
                 }
-                .frame(width: gridWidth, alignment: .topLeading)
+                .frame(width: grid.width, alignment: .topLeading)
                 // The ring's light stays behind the covers, as at rest; its line goes over them as it moves.
                 .background(alignment: .topLeading) {
                     pickedRing(.light, at: picked, in: items.count, cover: cover, columns: columns,
-                               pitch: CGSize(width: pitch, height: rowPitch), layout: m, fit: area.fit, focused: focused)
+                               pitch: CGSize(width: grid.pitch, height: rowPitch), layout: m, fit: area.fit,
+                               focused: focused)
                 }
                 .overlay(alignment: .topLeading) {
                     pickedRing(.line, at: picked, in: items.count, cover: cover, columns: columns,
-                               pitch: CGSize(width: pitch, height: rowPitch), layout: m, fit: area.fit, focused: focused)
+                               pitch: CGSize(width: grid.pitch, height: rowPitch), layout: m, fit: area.fit,
+                               focused: focused)
                 }
                 .animation(reduceMotion ? nil : state.focusAnimation, value: picked)
                 .animation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.86), value: items.map(\.id))
-                .padding(.leading, leading)
+                .padding(.leading, grid.leading)
                 .padding(.top, top)
                 .padding(.bottom, bottom)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -446,7 +458,7 @@ struct LibraryScreen: View {
             .font(.system(size: m(42)))
             .foregroundStyle(Color(hex: 0x9aa3b5))
             .padding(.leading, m(776 - LibraryLayout.sidebar))
-            .padding(.top, m(Self.firstRow - Self.shelfTop))
+            .padding(.top, m.firstRow)
             .padding(.trailing, m(68))
     }
 

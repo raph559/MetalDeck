@@ -36,6 +36,7 @@ struct LimitControl: View {
                 SettingsSwitch(on: shownOn, layout: s)
                     .padding(s(7))
                     .background { if stop == .toggle && wheels == nil { ControlRing(layout: s) } }
+                    .contentShape(MinimumHit())
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel("Limit download speed")
@@ -110,6 +111,7 @@ struct LimitControl: View {
                 }
                 .padding(s(7))
                 .background { if stop == .value { ControlRing(layout: s) } }
+                .contentShape(MinimumHit())
             }
             .buttonStyle(PressStyle())
             .animation(.easeInOut(duration: 0.2), value: limitTitle(service.limitValue, unit: service.speedUnit))
@@ -189,9 +191,20 @@ private struct ValueButton: View {
                 .frame(width: s(48), height: s(48))
                 .background(Circle().fill(Color.white.opacity(enabled ? 0.16 : 0.06)))
                 .opacity(enabled ? 1 : 0.45)
+                .contentShape(HalfGapHit(gap: s(12)))
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)
+    }
+}
+
+// Done and Cancel stand closer than a finger: each takes a finger's height of touches and half the gap beside it, so
+// neither reaches over the other.
+private struct HalfGapHit: Shape {
+    let gap: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: -gap / 2, dy: -CGFloat(hitPad(Double(rect.height)))))
     }
 }
 

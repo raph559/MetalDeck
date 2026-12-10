@@ -46,9 +46,8 @@ struct DownloadsScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var rowLight
 
-    // In Settings' mockup pixels: where the list is cut as it scrolls under the title, and the first header's top.
-    private static let listTop: CGFloat = 112
-    private static let firstHeader: CGFloat = 149.3
+    // In Settings' mockup pixels: the first header's top, below where the list is cut as it scrolls under the title.
+    private static let firstHeader: CGFloat = 149.3 - 112
     private static let trafficID = "traffic"
 
     var body: some View {
@@ -130,30 +129,18 @@ struct DownloadsScreen: View {
     }
 
     private func header(_ s: SettingsLayout) -> some View {
-        let m = s.column
-        return ZStack(alignment: .topLeading) {
-            Text("Downloads")
-                .font(.system(size: m(73), weight: .bold))
-                .tracking(m.closing(73, by: 0.01))
-                .foregroundStyle(.white)
-                .lineLimit(1)
-                .place(x: s(588) + s.shift, y: m(55), width: s(600), height: m(89), alignment: .leading)
+        ScreenHeader(title: "Downloads", layout: s) {
             StatusCapsule(service: service, padConnected: pad.connected, layout: HomeLayout(size: s.size, insets: insets),
                           quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn }, style: .library)
-                .place(x: 0, y: m(55), width: s.size.width - s(84), height: m(89), alignment: .trailing)
         }
-        .frame(width: s.size.width, height: m(144), alignment: .topLeading)
     }
 
     // What all the downloads move, with the speed limit's controls, then the filter's downloads. Another filter comes
     // in from the side of the column it lies on; the graph stays.
     private func list(_ s: SettingsLayout, place: DownloadsPlace, entries: [DownloadEntry]) -> some View {
-        let left = s.column.sidebarWidth
-        let top = s(Self.listTop)
-        let width = max(s.size.width - left, 0), height = max(s.size.height - top, 0)
+        let list = s.listFrame
         let sections = downloadSections(entries, place.filter)
         let focusedID = pad.connected && !place.inColumn && place.limit == nil ? state.downloadsFocus.id : nil
-        let leading = s(587) + s.shift - s.column.sidebarWidth
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: s(48.3)) {
@@ -168,11 +155,11 @@ struct DownloadsScreen: View {
                                value: place.filter)
                 }
                 .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86), value: focusedID)
-                .padding(.leading, leading)
-                .padding(.trailing, s(136))
-                .padding(.top, s(Self.firstHeader - Self.listTop))
+                .padding(.leading, s.listLeading)
+                .padding(.trailing, s.listTrailing)
+                .padding(.top, s(Self.firstHeader))
                 .padding(.bottom, s(150) + insets.bottom)
-                .frame(width: width, alignment: .leading)
+                .frame(width: list.width, alignment: .leading)
             }
             .onChange(of: focusedID) { id in
                 guard let id else { return }
@@ -189,7 +176,7 @@ struct DownloadsScreen: View {
                 }
             }
         }
-        .place(x: left, y: top, width: width, height: height, alignment: .topLeading)
+        .place(list, alignment: .topLeading)
     }
 
     // While nothing downloads, the graph says whether every download is paused or there is none.
@@ -348,6 +335,7 @@ struct DownloadsScreen: View {
                         Image(systemName: "square.grid.2x2")
                         Text("Open the Library")
                     }
+                    .contentShape(MinimumHit())
                 }
                 .buttonStyle(PressStyle())
                 .padding(.top, s(8))
@@ -446,11 +434,21 @@ private struct DownloadHero: View {
                 }
                 ProgressLine(fraction: entry.fraction, paused: false, height: s(14))
                     .padding(.top, s(6))
-                HStack(spacing: s(20)) {
-                    Text(lines.done)
-                        .foregroundStyle(.white)
-                    Spacer(minLength: s(20))
-                    HeroSpeeds(traffic: traffic, appid: entry.id, left: left, unit: unit, layout: s)
+                Group {
+                    if s.narrow {
+                        VStack(alignment: .leading, spacing: s(10)) {
+                            Text(lines.done)
+                                .foregroundStyle(.white)
+                            HeroSpeeds(traffic: traffic, appid: entry.id, left: left, unit: unit, layout: s)
+                        }
+                    } else {
+                        HStack(spacing: s(20)) {
+                            Text(lines.done)
+                                .foregroundStyle(.white)
+                            Spacer(minLength: s(20))
+                            HeroSpeeds(traffic: traffic, appid: entry.id, left: left, unit: unit, layout: s)
+                        }
+                    }
                 }
                 .font(.system(size: s(29), weight: .medium).monospacedDigit())
                 .tracking(s.closing(29))
@@ -459,7 +457,8 @@ private struct DownloadHero: View {
             .padding(s(40))
         }
         .frame(maxWidth: .infinity)
-        .frame(height: s(340))
+        // On a narrow card the speeds take a line of their own.
+        .frame(height: s(s.narrow ? 385 : 340))
         .clipShape(shape)
         .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: s.line(2)))
         .overlay(alignment: .topTrailing) {
@@ -508,31 +507,26 @@ private struct DownloadRow: View {
 
     var body: some View {
         let s = layout
-        HStack(spacing: 0) {
-            ArtView(url: entry.game.art.cover, game: entry.game, side: s(108))
-                .frame(width: s(72), height: s(108))
-                .clipShape(RoundedRectangle(cornerRadius: s(10), style: .continuous))
-                .padding(.leading, s(32))
-                .padding(.trailing, s(28))
-            VStack(alignment: .leading, spacing: s(8)) {
-                Text(entry.game.name)
-                    .font(.system(size: s(32.5), weight: .semibold))
-                    .tracking(s.closing(32.5))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                Text([lines.done, lines.pace].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.system(size: s(26)).monospacedDigit())
-                    .tracking(s.closing(26))
-                    .foregroundStyle(Color(hex: 0xacb5c2))
-                    .lineLimit(1)
-                if entry.group != .installed {
-                    ProgressLine(fraction: entry.fraction, paused: entry.group == .paused, height: s(10))
-                        .frame(maxWidth: s(560))
-                        .padding(.top, s(6))
+        Group {
+            // On a narrow card the pills go under the name.
+            if s.narrow {
+                HStack(alignment: .top, spacing: 0) {
+                    cover
+                    VStack(alignment: .leading, spacing: s(8)) {
+                        text
+                        pills.padding(.top, s(8))
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, s(32))
+                }
+            } else {
+                HStack(spacing: 0) {
+                    cover
+                    VStack(alignment: .leading, spacing: s(8)) { text }
+                    Spacer(minLength: s(24))
+                    pills.padding(.trailing, s(32))
                 }
             }
-            Spacer(minLength: s(24))
-            pills.padding(.trailing, s(32))
         }
         .padding(.vertical, s(21))
         .frame(minHeight: s(150))
@@ -551,6 +545,36 @@ private struct DownloadRow: View {
         .accessibilityAddTraits(focused ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, open)
         .accessibilityActions { pillActions }
+    }
+
+    private var cover: some View {
+        let s = layout
+        return ArtView(url: entry.game.art.cover, game: entry.game, side: s(108))
+            .frame(width: s(72), height: s(108))
+            .clipShape(RoundedRectangle(cornerRadius: s(10), style: .continuous))
+            .padding(.leading, s(32))
+            .padding(.trailing, s(28))
+    }
+
+    // Its name, how far it got and how fast it goes, and its bar.
+    @ViewBuilder
+    private var text: some View {
+        let s = layout
+        Text(entry.game.name)
+            .font(.system(size: s(32.5), weight: .semibold))
+            .tracking(s.closing(32.5))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+        Text([lines.done, lines.pace].filter { !$0.isEmpty }.joined(separator: " · "))
+            .font(.system(size: s(26)).monospacedDigit())
+            .tracking(s.closing(26))
+            .foregroundStyle(Color(hex: 0xacb5c2))
+            .lineLimit(1)
+        if entry.group != .installed {
+            ProgressLine(fraction: entry.fraction, paused: entry.group == .paused, height: s(10))
+                .frame(maxWidth: s(560))
+                .padding(.top, s(6))
+        }
     }
 
     private var pills: some View {
@@ -603,6 +627,7 @@ private struct ActionPill: View {
                     .contentTransition(.opacity)
             }
             .opacity(enabled ? 1 : 0.45)
+            .contentShape(MinimumHit())
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)

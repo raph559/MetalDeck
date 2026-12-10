@@ -1,48 +1,26 @@
 import SwiftUI
 import UIKit
 
-// The library's measures, in the pixels of its 2991 by 1376 mockup.
-struct LibraryLayout {
-    static let cover = CGSize(width: 332, height: 482)
-    static let coverCorner: CGFloat = 20
-    // From a cover to the next one's, across and down.
-    static let pitch = CGSize(width: 396, height: 604)
-    static let sidebar: CGFloat = 694
-    static let hintBar: CGFloat = 122
-
-    let size: CGSize
-    // Points to a pixel of the mockup.
-    let scale: CGFloat
-    // How far the column stands right of the Library's, in the Library's pixels: Settings' mockup draws it further in.
-    let inset: CGFloat
-    // How far everything left of the games' right margin moves right, to clear a Dynamic Island or notch larger than
-    // the mockup's.
-    let shift: CGFloat
-
+extension LibraryLayout {
     init(size: CGSize, insets: EdgeInsets, inset: CGFloat = 0) {
-        self.size = size
-        self.inset = inset
-        scale = min(size.height / 1376, size.width / 2991)
-        shift = max(0, insets.leading - 8 - (85 + inset) * scale)
+        self.init(size: size, leading: insets.leading, trailing: insets.trailing, top: insets.top, inset: inset)
     }
+}
 
-    func callAsFunction(_ pixels: CGFloat) -> CGFloat { pixels * scale }
-
-    func line(_ pixels: CGFloat) -> CGFloat { max(pixels * scale, 0.67) }
-
-    // SF sets small text wider than the mockup draws it: letters close up by this share of the font's size.
-    func closing(_ font: CGFloat, by share: CGFloat = 0.025) -> CGFloat { -font * share * scale }
-
-    // Where the column's own content starts.
-    var columnLeft: CGFloat { inset * scale + shift }
-
-    var sidebarWidth: CGFloat { (Self.sidebar + inset) * scale + shift }
+extension SettingsLayout {
+    init(size: CGSize, insets: EdgeInsets) {
+        self.init(size: size, leading: insets.leading, trailing: insets.trailing, top: insets.top)
+    }
 }
 
 extension View {
     // At the mockup's place, in a stack aligned to the top left corner.
     func place(x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, alignment: Alignment = .center) -> some View {
         frame(width: width, height: height, alignment: alignment).offset(x: x, y: y)
+    }
+
+    func place(_ frame: CGRect, alignment: Alignment = .center) -> some View {
+        place(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height, alignment: alignment)
     }
 }
 
@@ -406,7 +384,7 @@ private struct PlayPill: View {
                                        startPoint: .leading, endPoint: .trailing), in: shape)
             .overlay(shape.strokeBorder(.white.opacity(0.45), lineWidth: m.line(2.5)))
             .opacity(play.enabled || play.busy ? 1 : 0.55)
-            .contentShape(Rectangle().inset(by: -10))
+            .contentShape(MinimumHit(reach: 10))
         }
         .buttonStyle(PressStyle())
         .disabled(!play.enabled)

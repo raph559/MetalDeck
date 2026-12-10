@@ -27,13 +27,16 @@ struct TrafficCard<Control: View>: View {
         let history = traffic.history
         let target = history.scale(limit: limit.map(Double.init), unit: unit)
         VStack(alignment: .leading, spacing: s(22)) {
-            HStack(alignment: .top, spacing: s(44)) {
-                legend("Network", color: TrafficColor.network, now: history.current.network,
-                       peak: history.peak.network, total: history.totals.network, s)
-                legend("Disk", color: TrafficColor.disk, now: history.current.disk, peak: history.peak.disk,
-                       total: history.totals.disk, s)
-                Spacer(minLength: s(20))
+            // On a narrow card the limit goes under the legends.
+            if s.narrow {
+                HStack(alignment: .top, spacing: s(44)) { legends(history, s) }
                 control
+            } else {
+                HStack(alignment: .top, spacing: s(44)) {
+                    legends(history, s)
+                    Spacer(minLength: s(20))
+                    control
+                }
             }
             VStack(alignment: .leading, spacing: s(8)) {
                 HStack(alignment: .firstTextBaseline) {
@@ -61,6 +64,14 @@ struct TrafficCard<Control: View>: View {
         .cardBackground(s)
         .onAppear { scale = EasedScale(target) }
         .onChange(of: target) { scale.move(to: $0) }
+    }
+
+    @ViewBuilder
+    private func legends(_ history: TrafficHistory, _ s: SettingsLayout) -> some View {
+        legend("Network", color: TrafficColor.network, now: history.current.network, peak: history.peak.network,
+               total: history.totals.network, s)
+        legend("Disk", color: TrafficColor.disk, now: history.current.disk, peak: history.peak.disk,
+               total: history.totals.disk, s)
     }
 
     private func legend(_ name: String, color: Color, now: Double, peak: Double, total: UInt64,
