@@ -124,8 +124,8 @@ struct MenuMetrics: Equatable {
         return shown >= 2 ? MenuGameCardSize(art: false, facts: shown) : nil
     }
 
-    // The status capsule at the top right is as wide as its texts, up to about 800 of the home's units: it shows only
-    // where that clears the side menu.
+    // The status capsule at the top right is as wide as its texts, about 800 of the home's units with a short account
+    // name at the bar's size: it shows only where that clears the side menu, and SideMenu leaves out a wider one.
     func statusCapsuleFits(homeUnit: Double, barTrailing: Double) -> Bool {
         width - barTrailing - 800 * homeUnit >= sideWidth + 8
     }
