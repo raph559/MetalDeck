@@ -209,13 +209,28 @@ struct LibraryScreen: View {
                 .foregroundStyle(grey)
                 .padding(.leading, m(38))
                 .padding(.trailing, m(25))
-            TextField("", text: $state.query,
-                      prompt: Text("Search games…").tracking(-m.barWords * 0.035).foregroundColor(grey))
+            TextField("", text: $state.query)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused($searchFocused)
                 .foregroundStyle(.white)
+                .accessibilityLabel("Search games")
+                // Its prompt, the longest that fits whole: a narrow field shows a shorter one, or none, never a cut
+                // one. Over the field rather than as its prompt, so the field stays the same one and keeps the keyboard.
+                .overlay(alignment: .leading) {
+                    if state.query.isEmpty {
+                        ViewThatFits(in: .horizontal) {
+                            Text("Search games…").tracking(-m.barWords * 0.035)
+                            Text("Search").tracking(-m.barWords * 0.035)
+                            Color.clear.frame(width: 0, height: 0)
+                        }
+                        .foregroundStyle(grey)
+                        .padding(.trailing, m(30))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
             if !state.query.isEmpty {
                 Button {
                     Feedback.play(.select)
