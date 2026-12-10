@@ -17,6 +17,22 @@ func touchModeItem() -> SettingItem {
                        })
 }
 
+// Over a game: what its on-screen controls press, the controller's buttons or keys and the mouse, changed at once. A
+// game with a layout of its own keeps it.
+@MainActor
+func touchFamilyItem() -> SettingItem? {
+    let touch = TouchControls.shared
+    guard let game = touch.game else { return nil }
+    let id = "touchFamily", title = "Layout", note = "This game's on-screen buttons"
+    guard touch.layouts.saved(.game(game)) == nil else {
+        return SettingItem(id: id, symbol: "gamecontroller", title: title, note: note, value: .info("Own layout"))
+    }
+    let families = TouchFamily.allCases
+    return SettingItem(id: id, symbol: "gamecontroller", title: title, note: note,
+                       value: .choice(families.map(\.choiceTitle), families.firstIndex(of: touch.family) ?? 0,
+                                      families.map { _ in true }) { touch.chooseInGame(families[$0]) })
+}
+
 @MainActor
 func touchEditItem() -> SettingItem {
     SettingItem(id: "touchEdit", symbol: "square.and.pencil", title: "Edit on-screen controls",

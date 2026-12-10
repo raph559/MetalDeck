@@ -106,6 +106,8 @@ final class SteamService: ObservableObject {
     private var gameRunning = false {
         didSet { if gameRunning != oldValue { StoreBridge.setGameRunning(gameRunning) } }
     }
+    // The running game and Steam's rule for it, while the controller is offered to it or not.
+    private var padGame: (id: UInt32, steam: TouchFamily)?
     private var steamRuntimeTried = false
     private var sessionWatch: Task<Void, Never>?
     private var sessionTriggers: Set<AnyCancellable> = []
@@ -460,15 +462,8 @@ final class SteamService: ObservableObject {
         launching = game.id
         gameRunning = true
         let started = Date()
-        // The game reads the controller itself where Steam lists controller support for it, or where the player chose
-        // the controller's layout for it in Settings; else the engine maps the controller to the keyboard and mouse.
-        let steam = TouchFamily(steam: game)
-        let chosen = TouchControls.shared.layouts.family(of: game.id, steam: steam) == .controller
-        let ownPad = steam == .controller || chosen
-        pinguin_gamepad_set_guest_pad(ownPad)
-        log?(steam == .controller ? "MetalDeck: the controller is the game's own (Steam lists controller support)"
-             : ownPad ? "MetalDeck: the controller is the game's own (Controller chosen in Settings over Steam's rule)"
-             : "MetalDeck: the controller stays the keyboard and mouse (Steam lists no controller support)")
+        padGame = (game.id, TouchFamily(steam: game))
+        offerPad()
         session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
                                               arguments: launch.arguments, directory: launch.workingDir,
@@ -478,6 +473,7 @@ final class SteamService: ObservableObject {
         guard accepted else {
             launching = nil
             gameRunning = false
+            padGame = nil
             pinguin_gamepad_set_guest_pad(true)
             session.endGameScreen()
             endSteamGame()
@@ -491,6 +487,25 @@ final class SteamService: ObservableObject {
         watchPlay()
         session.whenGameShows(within: 300) { [weak self] in self?.reveal(game) }
         watchLoading(game)
+    }
+
+    // The running game's family chosen, in Settings or over the game: the engine gives the game the controller or
+    // takes it back at once.
+    func controlsChosen(for appid: UInt32) {
+        guard padGame?.id == appid else { return }
+        offerPad(changed: true)
+    }
+
+    private func offerPad(changed: Bool = false) {
+        guard let game = padGame else { return }
+        let steam = game.steam
+        let chosen = TouchControls.shared.layouts.family(of: game.id, steam: steam)
+        let ownPad = guestPadOffered(steam: steam, chosen: chosen)
+        pinguin_gamepad_set_guest_pad(ownPad)
+        let now = changed ? " now" : ""
+        log?(steam == .controller ? "MetalDeck: the controller is the game's own\(now) (Steam lists controller support)"
+             : ownPad ? "MetalDeck: the controller is the game's own\(now) (Controller chosen over Steam's rule)"
+             : "MetalDeck: the controller stays the keyboard and mouse\(now) (Steam lists no controller support)")
     }
 
     // Until the game draws steadily, the game page and then the screen say what it does, and the log gets the
@@ -540,6 +555,7 @@ final class SteamService: ObservableObject {
         playing = nil
         gameRunning = false
         playingSince = nil
+        padGame = nil
         pinguin_gamepad_set_guest_pad(true)
         endSteamGame()
         session.endGameScreen()

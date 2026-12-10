@@ -534,6 +534,12 @@ enum TouchFamily: String, CaseIterable, Codable {
     var choiceTitle: String { self == .controller ? "Controller" : "Keyboard and mouse" }
 }
 
+// The game reads the controller itself where Steam lists controller support for it, or where the player chose the
+// controller's layout for it; else the engine maps the controller to the keyboard and mouse.
+func guestPadOffered(steam: TouchFamily, chosen: TouchFamily) -> Bool {
+    steam == .controller || chosen == .controller
+}
+
 struct TouchLayout: Equatable {
     var controls: [TouchControl]
 

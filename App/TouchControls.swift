@@ -37,6 +37,8 @@ final class TouchControls: ObservableObject {
     var gameName: ((UInt32) -> String?)?
     // Quick settings' Edit over a game: the menus go and the editor comes.
     var editRequested: (() -> Void)?
+    // A game's family chosen, for the controller of a game running.
+    var familyChosen: ((UInt32) -> Void)?
 
     private init() {
         layouts = TouchLayouts.read(Self.layoutsURL)
@@ -120,11 +122,21 @@ final class TouchControls: ObservableObject {
     }
 
     func choose(_ family: TouchFamily, for game: Game) {
-        let steam = TouchFamily(steam: game)
-        layouts.choose(family, for: game.id, steam: steam)
-        log?("MetalDeck: on-screen controls: game \(game.id) plays with \(layoutName(.family(family))) layout"
+        choose(family, for: game.id, steam: TouchFamily(steam: game))
+    }
+
+    // Quick settings over a game: the family of the game in front.
+    func chooseInGame(_ family: TouchFamily) {
+        guard let game else { return }
+        choose(family, for: game, steam: steamFamily)
+    }
+
+    private func choose(_ family: TouchFamily, for appid: UInt32, steam: TouchFamily) {
+        layouts.choose(family, for: appid, steam: steam)
+        log?("MetalDeck: on-screen controls: game \(appid) plays with \(layoutName(.family(family))) layout"
              + (family == steam ? ", Steam's rule" : ", chosen over Steam's rule"))
         store()
+        familyChosen?(appid)
     }
 
     func update() {

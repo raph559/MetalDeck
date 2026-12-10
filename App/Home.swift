@@ -27,6 +27,7 @@ public final class MDHome: NSObject {
             router?.dismissMenus()
             touch.editInGame()
         }
+        touch.familyChosen = { [weak service] appid in service?.controlsChosen(for: appid) }
         Diagnostics.shared.log = { [weak model] line in model?.append(line) }
         Diagnostics.shared.service = service
         pad.start()
