@@ -195,10 +195,6 @@ func renderPresetIndex(_ percent: Double) -> Int {
     renderPresets.indices.min { abs(renderPresets[$0].percent - percent) < abs(renderPresets[$1].percent - percent) } ?? 0
 }
 
-// By the engine's names. Its own notes give the size an upscaler enlarges to, which reads as the one rendered.
-let upscalerSummaries = ["MetalFX": "Apple's upscaler", "Linear": "Plain stretch, no GPU work",
-                         "Sharp": "Sharpened stretch", "FSR 1.0": "AMD's upscaler"]
-
 // Scaling's choices are Native, at 100%, then the engine's upscalers.
 func scalingChoice(renderScale: Double, upscaler: Int, upscalers: Int) -> Int {
     renderScale < 100 ? min(max(upscaler, 0), upscalers - 1) + 1 : 0

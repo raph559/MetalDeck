@@ -214,9 +214,7 @@ final class EngineSettings: ObservableObject {
         let index = scalingChoice(renderScale: session.renderScale, upscaler: session.upscaler,
                                   upscalers: upscalers.count)
         var note: String? = "No upscaling"
-        if index > 0 {
-            note = upscalerSummaries[names[index]] ?? (notes.indices.contains(index - 1) ? notes[index - 1] : nil)
-        }
+        if index > 0 { note = notes.indices.contains(index - 1) ? notes[index - 1] : nil }
         return SettingItem(id: "scale", symbol: "arrow.up.left.and.arrow.down.right", title: "Scaling", note: note,
                            value: .choice(names, index, names.map { _ in true }) { choice in
                                if choice == 0 {
@@ -238,6 +236,7 @@ final class EngineSettings: ObservableObject {
         let session = self.session
         let names = renderPresets.map(\.title)
         return SettingItem(id: "resolution", symbol: "display", title: "Resolution",
+                           note: "At once. Some games keep their own size",
                            value: .choice(names, renderPresetIndex(session.renderScale), names.map { _ in true }) {
                                session.renderScale = renderPresets[$0].percent
                            })

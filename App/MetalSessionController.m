@@ -433,13 +433,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     BOOL landscape = size.width >= size.height;
     CGFloat longSide = MAX(size.width, size.height), shortSide = MIN(size.width, size.height);
     if (!self.fullScreen) longSide -= landscape ? insets.left + insets.right : insets.top + insets.bottom;
-    double share = self.renderScale / 100;
-    CGFloat scale = (window.windowScene.screen.nativeScale ?: 1) * share;
-    unsigned width = (unsigned)lround(longSide * scale), height = ((unsigned)lround(shortSide * scale)) & ~1u;
-    // A width in eights: down at native, to stay on the display; below it the nearest one, which keeps the display's
-    // shape when the image is stretched.
-    width = (width + (share < 1 ? 4 : 0)) & ~7u;
-    return [NSString stringWithFormat:@"%ux%u", width, height];
+    CGFloat scale = window.windowScene.screen.nativeScale ?: 1;
+    unsigned width = ((unsigned)lround(longSide * scale)) & ~7u, height = ((unsigned)lround(shortSide * scale)) & ~1u;
+    CGSize render = PinguinRenderSizeAt(CGSizeMake(width, height), self.renderScale);
+    return [NSString stringWithFormat:@"%ux%u", (unsigned)render.width, (unsigned)render.height];
 }
 
 // Resizes the Steam session's running X screen to what full screen and renderScale ask for, when it has another size,
