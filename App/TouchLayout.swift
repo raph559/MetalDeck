@@ -272,9 +272,36 @@ enum TouchAnchor: String, Codable {
     case start, center, end
 }
 
-// Where a control's centre is: so many points in from an edge of the whole screen, or from its middle. A control
-// keeps its distance to the edge it is nearest on a screen of another size, and stays where it is when the phone
-// turns over, the sensor housing going to the other side.
+// How large the controls and the editor are on a screen against the iPhone 16 Pro they are designed on: the screen
+// scale every screen shares, and less only in a window narrower or lower than the iPhone SE, so what fits that phone
+// fits there.
+func touchScale(width: Double, height: Double) -> Double {
+    max(0.5, min(screenScale(width: width, height: height), width / 667, height / 375))
+}
+
+// A screen the controls are laid out on: its bounds, its safe area's insets, and the scale its sizes and distances
+// take.
+struct TouchScreen: Equatable {
+    let bounds: CGRect
+    let insets: TouchInsets
+    let scale: Double
+
+    init(bounds: CGRect, insets: TouchInsets = .zero) {
+        self.bounds = bounds
+        self.insets = insets
+        scale = touchScale(width: Double(bounds.width), height: Double(bounds.height))
+    }
+
+    var area: CGRect {
+        CGRect(x: Double(bounds.minX) + insets.left, y: Double(bounds.minY) + insets.top,
+               width: max(Double(bounds.width) - insets.left - insets.right, 0),
+               height: max(Double(bounds.height) - insets.top - insets.bottom, 0))
+    }
+}
+
+// Where a control's centre is: in from an edge of the whole screen, or from its middle, by a distance in the units of
+// the iPhone 16 Pro that the screen's scale turns into points. A control keeps its place against the edge it is
+// nearest on any screen, growing and shrinking with it, and stays where it is when the phone turns over.
 struct TouchPlacement: Codable, Equatable {
     var h: TouchAnchor
     var x: Double
@@ -288,68 +315,70 @@ struct TouchPlacement: Codable, Equatable {
         self.y = y
     }
 
-    // From a centre on screen: anchored to the edge of the third it is in, or to the middle.
-    init(center: CGPoint, in screen: CGRect) {
-        let cx = Double(center.x), cy = Double(center.y)
-        let left = Double(screen.minX), right = Double(screen.maxX), width = Double(screen.width)
-        let top = Double(screen.minY), bottom = Double(screen.maxY), height = Double(screen.height)
+    // From a centre on the screen: anchored to the edge of the third it is in, or to the middle.
+    init(center: CGPoint, on screen: TouchScreen) {
+        let cx = Double(center.x), cy = Double(center.y), scale = screen.scale, bounds = screen.bounds
+        let left = Double(bounds.minX), right = Double(bounds.maxX), width = Double(bounds.width)
+        let top = Double(bounds.minY), bottom = Double(bounds.maxY), height = Double(bounds.height)
         if cx < left + width / 3 {
             h = .start
-            x = cx - left
+            x = (cx - left) / scale
         } else if cx > right - width / 3 {
             h = .end
-            x = right - cx
+            x = (right - cx) / scale
         } else {
             h = .center
-            x = cx - (left + width / 2)
+            x = (cx - (left + width / 2)) / scale
         }
         if cy < top + height / 3 {
             v = .start
-            y = cy - top
+            y = (cy - top) / scale
         } else if cy > bottom - height / 3 {
             v = .end
-            y = bottom - cy
+            y = (bottom - cy) / scale
         } else {
             v = .center
-            y = cy - (top + height / 2)
+            y = (cy - (top + height / 2)) / scale
         }
     }
 
-    func center(in screen: CGRect) -> CGPoint {
+    func center(on screen: TouchScreen) -> CGPoint {
+        let bounds = screen.bounds, dx = x * screen.scale, dy = y * screen.scale
         let px: Double
         switch h {
-        case .start: px = Double(screen.minX) + x
-        case .center: px = Double(screen.midX) + x
-        case .end: px = Double(screen.maxX) - x
+        case .start: px = Double(bounds.minX) + dx
+        case .center: px = Double(bounds.midX) + dx
+        case .end: px = Double(bounds.maxX) - dx
         }
         let py: Double
         switch v {
-        case .start: py = Double(screen.minY) + y
-        case .center: py = Double(screen.midY) + y
-        case .end: py = Double(screen.maxY) - y
+        case .start: py = Double(bounds.minY) + dy
+        case .center: py = Double(bounds.midY) + dy
+        case .end: py = Double(bounds.maxY) - dy
         }
         return CGPoint(x: px, y: py)
     }
 
-    // The same place measured from the screen's edges, from one measured from the safe area inside these insets.
-    func outside(_ insets: TouchInsets) -> TouchPlacement {
+    // The same place measured from the screen's edges, from one measured from the safe area inside these insets, on
+    // a screen of this scale.
+    func outside(_ insets: TouchInsets, scale: Double) -> TouchPlacement {
         var moved = self
         switch h {
-        case .start: moved.x += insets.left
-        case .center: moved.x += (insets.left - insets.right) / 2
-        case .end: moved.x += insets.right
+        case .start: moved.x += insets.left / scale
+        case .center: moved.x += (insets.left - insets.right) / 2 / scale
+        case .end: moved.x += insets.right / scale
         }
         switch v {
-        case .start: moved.y += insets.top
-        case .center: moved.y += (insets.top - insets.bottom) / 2
-        case .end: moved.y += insets.bottom
+        case .start: moved.y += insets.top / scale
+        case .center: moved.y += (insets.top - insets.bottom) / 2 / scale
+        case .end: moved.y += insets.bottom / scale
         }
         return moved
     }
 }
 
-// The safe area's insets on the screen: MetalDeck's own layouts keep inside them, clear of the sensor housing and the
-// rounded corners; the player's controls go anywhere.
+// The safe area's insets on the screen. Its side margins tell a notch or Dynamic Island, which MetalDeck's own layouts
+// keep clear of; the player's controls go anywhere.
 struct TouchInsets: Equatable {
     var top = 0.0
     var left = 0.0
@@ -359,7 +388,8 @@ struct TouchInsets: Equatable {
     static let zero = TouchInsets()
 }
 
-// One control: where it is, its size in points, how opaque, and what it does.
+// One control: where it is, its size in the iPhone 16 Pro's points (a screen's scale turns them into its own), how
+// opaque, and what it does.
 struct TouchControl: Equatable, Identifiable {
     var id: Int
     var kind: TouchControlKind
@@ -396,9 +426,22 @@ struct TouchControl: Equatable, Identifiable {
 
     var size: CGSize { CGSize(width: width, height: height) }
 
-    func frame(in screen: CGRect) -> CGRect {
-        let center = place.center(in: screen)
+    // Where it is drawn on a screen, in points.
+    func frame(on screen: TouchScreen) -> CGRect {
+        let center = place.center(on: screen), width = self.width * screen.scale, height = self.height * screen.scale
         return CGRect(x: Double(center.x) - width / 2, y: Double(center.y) - height / 2, width: width, height: height)
+    }
+
+    // A control a file before version 3 kept in points, in the units of the iPhone 16 Pro on a screen of this scale.
+    func unscaled(_ scale: Double) -> TouchControl {
+        var control = self
+        control.place.x /= scale
+        control.place.y /= scale
+        control.width /= scale
+        control.height /= scale
+        control.stickSize /= scale
+        control.travel /= scale
+        return control
     }
 
     // The trigger's analog input when it is the controller's: its pull is the value.
@@ -503,50 +546,131 @@ extension TouchLayout: Codable {
     }
 }
 
-// MetalDeck's own layouts, before the player changes them, inside the safe area these insets leave: the sticks, the
-// d-pad and the face buttons sit low for the thumbs, the triggers and bumpers high but clear of the menu button in the
-// top right corner, and Back, Guide and Start in the top middle.
+// MetalDeck's own layouts on a screen, from the whole screen's edges: the sticks, the d-pad and the face buttons low
+// and in from the sides, where the thumbs fall; the triggers and bumpers in the top corners; Back, Guide and Start
+// close together at the top in the middle; the middle of the screen left to the game. The sticks and buttons stand in
+// from the sides as little as the screen's room allows, the same on both sides, and so do the triggers and bumpers.
 extension TouchLayout {
-    static func builtIn(_ family: TouchFamily, insets: TouchInsets = .zero) -> TouchLayout {
+    static func builtIn(_ family: TouchFamily, on screen: TouchScreen) -> TouchLayout {
         let keys = family == .keyboard
-        var controls: [TouchControl] = []
-        func add(_ kind: TouchControlKind, _ h: TouchAnchor, _ x: Double, _ v: TouchAnchor, _ y: Double,
-                 _ width: Double, _ height: Double, _ change: (inout TouchControl) -> Void) {
-            var control = TouchControl(id: controls.count + 1, kind: kind,
-                                       place: TouchPlacement(h: h, x: x, v: v, y: y).outside(insets),
+        let room = DefaultRoom(screen)
+        func key(_ keysym: UInt32) -> [TouchOutput] { [.key(keysym)] }
+        func control(_ kind: TouchControlKind, _ h: TouchAnchor, _ x: Double, _ v: TouchAnchor, _ y: Double,
+                     _ width: Double, _ height: Double, _ change: (inout TouchControl) -> Void) -> TouchControl {
+            var control = TouchControl(id: 0, kind: kind, place: TouchPlacement(h: h, x: x, v: v, y: y),
                                        width: width, height: height)
             change(&control)
-            controls.append(control)
+            return control
         }
-        func key(_ keysym: UInt32) -> [TouchOutput] { [.key(keysym)] }
+        // A group moves in from the sides, every control in it as far, until each has room.
+        func nearSides(_ group: [TouchControl]) -> [TouchControl] {
+            func moved(_ inset: Double) -> [TouchControl] {
+                group.map { control in
+                    var control = control
+                    control.place.x += inset
+                    return control
+                }
+            }
+            return stride(from: 16.0, through: 216, by: 0.5).lazy.map(moved)
+                .first { $0.allSatisfy(room.allows) } ?? moved(16)
+        }
 
-        add(.stick, .start, 105, .end, 150, 124, 124) {
-            $0.target = keys ? .keys : .leftStick
-            $0.keys = keys ? [0x77, 0x73, 0x61, 0x64] : []
-            $0.outputs = keys ? key(0xffe3) : [.pad(.ls)]
-        }
-        add(.dpad, .start, 205, .end, 62, 104, 104) {
-            $0.arms = keys ? [key(0xff52), key(0xff54), key(0xff51), key(0xff53)]
-                : [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
-        }
-        add(.stick, .end, 205, .end, 62, 104, 104) {
-            $0.target = keys ? .mouse : .rightStick
-            $0.outputs = keys ? [.mouse(.middle)] : [.pad(.rs)]
-        }
         let face: [(GamepadInput, Double, Double, UInt32)] = [
-            (.a, 105, 102, 0x20), (.b, 57, 150, 0xffe1), (.x, 153, 150, 0x65), (.y, 105, 198, 0x71),
+            (.a, 75, 92, 0x20), (.b, 27, 140, 0xffe1), (.x, 123, 140, 0x65), (.y, 75, 188, 0x71),
         ]
-        for (input, x, y, keysym) in face {
-            add(.button, .end, x, .end, y, 54, 54) { $0.outputs = keys ? key(keysym) : [.pad(input)] }
+        let low = nearSides([
+            control(.stick, .start, 62, .end, 132, 124, 124) {
+                $0.target = keys ? .keys : .leftStick
+                $0.keys = keys ? [0x77, 0x73, 0x61, 0x64] : []
+                $0.outputs = keys ? key(0xffe3) : [.pad(.ls)]
+            },
+            control(.dpad, .start, 162, .end, 60, 104, 104) {
+                $0.arms = keys ? [key(0xff52), key(0xff54), key(0xff51), key(0xff53)]
+                    : [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
+            },
+            control(.stick, .end, 162, .end, 60, 104, 104) {
+                $0.target = keys ? .mouse : .rightStick
+                $0.outputs = keys ? [.mouse(.middle)] : [.pad(.rs)]
+            },
+        ] + face.map { input, x, y, keysym in
+            control(.button, .end, x, .end, y, 54, 54) { $0.outputs = keys ? key(keysym) : [.pad(input)] }
+        })
+        let high = nearSides([
+            control(.trigger, .start, 42, .start, 30, 84, 46) { $0.outputs = keys ? [.mouse(.right)] : [.pad(.lt)] },
+            control(.button, .start, 42, .start, 79, 84, 38) { $0.outputs = keys ? [.mouse(.wheelUp)] : [.pad(.lb)] },
+            control(.trigger, .end, 42, .start, 30, 84, 46) { $0.outputs = keys ? [.mouse(.left)] : [.pad(.rt)] },
+            control(.button, .end, 42, .start, 79, 84, 38) { $0.outputs = keys ? [.mouse(.wheelDown)] : [.pad(.rb)] },
+        ])
+        let middle = [
+            control(.button, .center, -52, .start, 22, 52, 30) { $0.outputs = keys ? key(0xff09) : [.pad(.back)] },
+            control(.button, .center, 0, .start, 22, 36, 36) { $0.outputs = [.pad(.guide)] },
+            control(.button, .center, 52, .start, 22, 52, 30) { $0.outputs = keys ? key(0xff1b) : [.pad(.start)] },
+        ]
+        return TouchLayout(controls: (low + high + middle).enumerated().map { index, control in
+            var control = control
+            control.id = index + 1
+            return control
+        })
+    }
+}
+
+// Where MetalDeck's own layouts may put a control on a screen, in its points: inside corners as round as the iPhone
+// 16 Pro's, the roundest for its size, with a little to spare for their curve; out of the side margins iOS keeps for a
+// notch or Dynamic Island, in the middle three fifths of the height where a housing can be, on both sides as it is on
+// either; and clear of MetalDeck's menu button, which MetalSessionController keeps 44 points wide, 12 down and 16 in
+// from the top right corner.
+private struct DefaultRoom {
+    let screen: TouchScreen
+    let bounds: CGRect
+    let corner: Double
+    let housing: Double?
+    let menu: CGRect
+
+    init(_ screen: TouchScreen) {
+        self.screen = screen
+        bounds = screen.bounds
+        corner = 62 * screen.scale
+        let insets = screen.insets
+        housing = hasHousing(leading: insets.left, trailing: insets.right) ? max(insets.left, insets.right) + 2 : nil
+        menu = CGRect(x: Double(bounds.maxX) - 60, y: Double(bounds.minY) + 12, width: 44, height: 44)
+            .insetBy(dx: -4, dy: -4)
+    }
+
+    func allows(_ control: TouchControl) -> Bool {
+        let frame = control.frame(on: screen)
+        // A button or a stick is drawn round; a trigger's or a d-pad's frame is taken whole.
+        let drawnRound = control.kind == .button || control.kind == .stick
+        return insideCorners(frame, rounding: drawnRound ? Double(min(frame.width, frame.height)) / 2 : 0)
+            && clearOfHousing(frame) && !overlapping(frame, menu)
+    }
+
+    // A shape is inside when its core, the frame less its rounding, is inside the screen's outline drawn in by that
+    // rounding and 3 points more.
+    private func insideCorners(_ frame: CGRect, rounding: Double) -> Bool {
+        let inward = rounding + 3, curve = max(corner - inward, 0)
+        let left = Double(bounds.minX) + inward + curve, right = Double(bounds.maxX) - inward - curve
+        let top = Double(bounds.minY) + inward + curve, bottom = Double(bounds.maxY) - inward - curve
+        let xs = [Double(frame.minX) + rounding, Double(frame.maxX) - rounding]
+        let ys = [Double(frame.minY) + rounding, Double(frame.maxY) - rounding]
+        return xs.allSatisfy { x in
+            ys.allSatisfy { y in
+                let dx = max(left - x, 0, x - right), dy = max(top - y, 0, y - bottom)
+                return dx * dx + dy * dy <= curve * curve + 1e-9
+            }
         }
-        add(.trigger, .start, 110, .start, 34, 84, 46) { $0.outputs = keys ? [.mouse(.right)] : [.pad(.lt)] }
-        add(.button, .start, 110, .start, 86, 84, 38) { $0.outputs = keys ? [.mouse(.wheelUp)] : [.pad(.lb)] }
-        add(.trigger, .end, 110, .start, 34, 84, 46) { $0.outputs = keys ? [.mouse(.left)] : [.pad(.rt)] }
-        add(.button, .end, 110, .start, 86, 84, 38) { $0.outputs = keys ? [.mouse(.wheelDown)] : [.pad(.rb)] }
-        add(.button, .center, -56, .start, 26, 52, 30) { $0.outputs = keys ? key(0xff09) : [.pad(.back)] }
-        add(.button, .center, 0, .start, 26, 36, 36) { $0.outputs = [.pad(.guide)] }
-        add(.button, .center, 56, .start, 26, 52, 30) { $0.outputs = keys ? key(0xff1b) : [.pad(.start)] }
-        return TouchLayout(controls: controls)
+    }
+
+    private func clearOfHousing(_ frame: CGRect) -> Bool {
+        guard let housing else { return true }
+        let band = Double(bounds.height) / 5
+        guard Double(frame.maxY) > Double(bounds.minY) + band, Double(frame.minY) < Double(bounds.maxY) - band else {
+            return true
+        }
+        return Double(frame.minX) >= Double(bounds.minX) + housing && Double(frame.maxX) <= Double(bounds.maxX) - housing
+    }
+
+    private func overlapping(_ a: CGRect, _ b: CGRect) -> Bool {
+        a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
     }
 }
 
@@ -557,28 +681,32 @@ enum TouchLayoutScope: Hashable {
 }
 
 // Every layout the player kept: the two defaults once changed, and the games that have their own. A game without its
-// own uses its family's default; a default never changed is MetalDeck's, which depends on the screen's safe area.
+// own uses its family's default; a default never changed is MetalDeck's, which depends on the screen.
 struct TouchLayouts: Equatable {
     private(set) var families: [String: TouchLayout] = [:]
     private(set) var games: [String: TouchLayout] = [:]
-    // Version 1 measured places from the safe area's edges, version 2 from the screen's.
-    private(set) var version = 2
+    // Version 1, from build 209, kept points from the safe area's edges; version 2, from build 213, points from the
+    // screen's; version 3 the iPhone 16 Pro's units from the screen's.
+    private(set) var version = 3
 
-    var measuredInside: Bool { version < 2 }
+    var upgradeNeeded: Bool { version < 3 }
 
-    // A version 1 file's places, measured from the screen's edges now: each control stays where it was on this screen.
-    func measuredOutside(_ insets: TouchInsets) -> TouchLayouts {
-        func moved(_ layout: TouchLayout) -> TouchLayout {
+    // An earlier file's layouts in version 3's units, on the screen they were made on: each control stays where it
+    // was, as large.
+    func upgraded(on screen: TouchScreen) -> TouchLayouts {
+        guard upgradeNeeded else { return self }
+        let fromSafeArea = version < 2
+        func convert(_ layout: TouchLayout) -> TouchLayout {
             TouchLayout(controls: layout.controls.map { control in
                 var moved = control
-                moved.place = control.place.outside(insets)
-                return moved
+                if fromSafeArea { moved.place = control.place.outside(screen.insets, scale: 1) }
+                return moved.unscaled(screen.scale)
             })
         }
         var layouts = self
-        layouts.families = families.mapValues(moved)
-        layouts.games = games.mapValues(moved)
-        layouts.version = 2
+        layouts.families = families.mapValues(convert)
+        layouts.games = games.mapValues(convert)
+        layouts.version = 3
         return layouts
     }
 
@@ -589,23 +717,23 @@ struct TouchLayouts: Equatable {
         }
     }
 
-    // The family's default as it is now.
-    func layout(for family: TouchFamily, insets: TouchInsets) -> TouchLayout {
-        families[family.rawValue] ?? .builtIn(family, insets: insets)
+    // The family's default as it is now, on this screen.
+    func layout(for family: TouchFamily, on screen: TouchScreen) -> TouchLayout {
+        families[family.rawValue] ?? .builtIn(family, on: screen)
     }
 
     // What a game plays with, and where that comes from.
-    func inUse(game appid: UInt32?, family: TouchFamily, insets: TouchInsets)
+    func inUse(game appid: UInt32?, family: TouchFamily, on screen: TouchScreen)
         -> (layout: TouchLayout, scope: TouchLayoutScope) {
         if let appid, let own = games[String(appid)] { return (own, .game(appid)) }
-        return (layout(for: family, insets: insets), .family(family))
+        return (layout(for: family, on: screen), .family(family))
     }
 
     // What editing the scope starts from: a game without its own starts from its family's default.
-    func editing(_ scope: TouchLayoutScope, family: TouchFamily, insets: TouchInsets) -> TouchLayout {
+    func editing(_ scope: TouchLayoutScope, family: TouchFamily, on screen: TouchScreen) -> TouchLayout {
         switch scope {
-        case .family(let family): return layout(for: family, insets: insets)
-        case .game(let appid): return games[String(appid)] ?? layout(for: family, insets: insets)
+        case .family(let family): return layout(for: family, on: screen)
+        case .game(let appid): return games[String(appid)] ?? layout(for: family, on: screen)
         }
     }
 

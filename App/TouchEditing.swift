@@ -1,7 +1,8 @@
 import Foundation
 
-// A number the layout editor sets, typed or dragged to any value in its range. Points are whole points; shares are
-// shown and typed as whole percents.
+// A number the layout editor sets, typed or dragged to any value in its range. A size is kept in the iPhone 16 Pro's
+// points and shown, typed and dragged in the points of the screen of this scale, whole; a share is shown and typed as
+// a whole percent.
 enum TouchValue: CaseIterable {
     case width, height, size, stickSize, opacity, deadZone, travel, speed
 
@@ -42,13 +43,13 @@ enum TouchValue: CaseIterable {
         min(max(value, range.lowerBound), range.upperBound)
     }
 
-    // The number shown for a value: points as they are, shares in percent, whole.
-    func number(_ value: Double) -> Int {
-        Int((clamped(value) * (percent ? 100 : 1)).rounded())
+    // The number shown for a value: on-screen points or a percent, whole.
+    func number(_ value: Double, scale: Double) -> Int {
+        Int((clamped(value) * (percent ? 100 : scale)).rounded())
     }
 
-    func text(_ value: Double) -> String {
-        percent ? "\(number(value))%" : "\(number(value)) pt"
+    func text(_ value: Double, scale: Double) -> String {
+        percent ? "\(number(value, scale: scale))%" : "\(number(value, scale: scale)) pt"
     }
 
     // What the field keeps of what is typed: up to four digits.
@@ -57,15 +58,20 @@ enum TouchValue: CaseIterable {
     }
 
     // The value a typed number sets, held to the range; nothing typed sets nothing.
-    func parse(_ typed: String) -> Double? {
+    // The number shown for `current` sets `current` itself: a size kept in another screen's points isn't rounded to
+    // this one's by being set again as it shows.
+    func parse(_ typed: String, scale: Double, keeping current: Double? = nil) -> Double? {
         guard let number = Int(fieldText(typed)) else { return nil }
-        return clamped(Double(number) / (percent ? 100 : 1))
+        if let current, number == self.number(current, scale: scale) { return current }
+        return clamped(Double(number) / (percent ? 100 : scale))
     }
 
-    // A finger dragged sideways along the field: a point a point, or a percent every two points.
-    func dragged(from value: Double, by points: Double) -> Double {
-        let next = value + points * (percent ? 0.005 : 1)
-        return clamped(percent ? (next * 100).rounded() / 100 : next.rounded())
+    // A finger dragged sideways along the field: an on-screen point a point, or a percent every two points. Until the
+    // number shown changes, the value stays as it was.
+    func dragged(from value: Double, by points: Double, scale: Double) -> Double {
+        let shown = percent ? (value * 100 + points / 2).rounded() : (value * scale + points).rounded()
+        if Int(shown) == number(value, scale: scale) { return value }
+        return clamped(shown / (percent ? 100 : scale))
     }
 
     func value(of control: TouchControl) -> Double {
@@ -149,37 +155,38 @@ func snappedCenter(_ center: CGPoint, size: CGSize, bounds: CGRect, others: [CGR
 }
 
 // A control moved to a new centre, kept on the screen and placed from the screen's edge it is now nearest.
-func movingControl(_ control: TouchControl, to center: CGPoint, bounds: CGRect) -> TouchControl {
+func movingControl(_ control: TouchControl, to center: CGPoint, screen: TouchScreen) -> TouchControl {
     var moved = control
-    moved.place = TouchPlacement(center: keptOnScreen(center, size: control.size, bounds: bounds), in: bounds)
+    let size = CGSize(width: control.width * screen.scale, height: control.height * screen.scale)
+    moved.place = TouchPlacement(center: keptOnScreen(center, size: size, bounds: screen.bounds), on: screen)
     return moved
 }
 
-// A control resized from its corner: a round one keeps its shape, the others take each side as dragged.
-func resizingControl(_ control: TouchControl, to size: CGSize) -> TouchControl {
-    if isRound(control) {
-        return TouchValue.size.setting(max(Double(size.width), Double(size.height)), on: control)
-    }
-    let sized = TouchValue.width.setting(Double(size.width), on: control)
-    return TouchValue.height.setting(Double(size.height), on: sized)
+// A control resized from its corner to a size in the points of a screen of this scale: a round one keeps its shape,
+// the others take each side as dragged.
+func resizingControl(_ control: TouchControl, to size: CGSize, scale: Double) -> TouchControl {
+    let width = Double(size.width) / scale, height = Double(size.height) / scale
+    if isRound(control) { return TouchValue.size.setting(max(width, height), on: control) }
+    return TouchValue.height.setting(height, on: TouchValue.width.setting(width, on: control))
 }
 
 // A stick turned floating keeps its place and gets an area around it for a finger to start it in; turned fixed, it is
 // its stick's size again, where the area's middle was.
-func settingFloating(_ floating: Bool, on control: TouchControl, bounds: CGRect) -> TouchControl {
+func settingFloating(_ floating: Bool, on control: TouchControl, screen: TouchScreen) -> TouchControl {
     guard control.kind == .stick, control.floating != floating else { return control }
-    let center = control.place.center(in: bounds)
+    let center = control.place.center(on: screen)
+    let room = (width: Double(screen.bounds.width) / screen.scale, height: Double(screen.bounds.height) / screen.scale)
     var changed = control
     changed.floating = floating
     if floating {
         changed.stickSize = control.width
-        changed.width = TouchValue.width.clamped(min(max(control.width * 2.4, 220), Double(bounds.width) / 2))
-        changed.height = TouchValue.height.clamped(min(max(control.height * 2, 200), Double(bounds.height)))
+        changed.width = TouchValue.width.clamped(min(max(control.width * 2.4, 220), room.width / 2))
+        changed.height = TouchValue.height.clamped(min(max(control.height * 2, 200), room.height))
     } else {
         changed.width = TouchValue.size.clamped(control.stickSize)
         changed.height = changed.width
     }
-    return movingControl(changed, to: center, bounds: bounds)
+    return movingControl(changed, to: center, screen: screen)
 }
 
 // What a stick's target needs: keys move it with W, A, S and D until others are chosen.
@@ -191,7 +198,8 @@ func settingTarget(_ target: StickTarget, on control: TouchControl) -> TouchCont
 }
 
 // A control added in the editor, at `center`, doing what that family of games most likely wants.
-func newControl(_ kind: TouchControlKind, id: Int, family: TouchFamily, center: CGPoint, bounds: CGRect) -> TouchControl {
+func newControl(_ kind: TouchControlKind, id: Int, family: TouchFamily, center: CGPoint,
+                screen: TouchScreen) -> TouchControl {
     let keys = family == .keyboard
     var control = TouchControl(id: id, kind: kind, place: TouchPlacement(h: .center, x: 0, v: .center, y: 0),
                                width: 56, height: 56)
@@ -213,7 +221,7 @@ func newControl(_ kind: TouchControlKind, id: Int, family: TouchFamily, center: 
         control.arms = keys ? [[.key(0xff52)], [.key(0xff54)], [.key(0xff51)], [.key(0xff53)]]
             : [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
     }
-    return movingControl(control, to: center, bounds: bounds)
+    return movingControl(control, to: center, screen: screen)
 }
 
 // Where the editor's bar stands, by its middle: across the safe area's middle, at the top, the bottom, the middle or
@@ -236,8 +244,11 @@ func barCenter(size: CGSize, area: CGRect, controls: [CGRect]) -> CGPoint {
     return CGPoint(x: x, y: best?.y ?? places[0])
 }
 
-// The panel of the control picked: down the side of the screen away from it, within the safe area.
-func editorPanelFrame(control: CGRect, bounds: CGRect, area: CGRect, width: Double = 304) -> CGRect {
+// The panel of the control picked: down the side of the screen away from it, within the safe area, its width the
+// screen's scale of 304 points but never over half the screen.
+func editorPanelFrame(control: CGRect, screen: TouchScreen) -> CGRect {
+    let bounds = screen.bounds, area = screen.area
+    let width = min(304 * screen.scale, Double(bounds.width) / 2)
     let top = max(Double(area.minY), Double(bounds.minY) + 12)
     let bottom = min(Double(area.maxY), Double(bounds.maxY) - 12)
     let x = control.midX > bounds.midX ? max(Double(area.minX), Double(bounds.minX) + 14)
@@ -274,4 +285,42 @@ enum ArmsMapping: CaseIterable {
         case .own: return "Own keys"
         }
     }
+}
+
+// The editor's sizes on a screen of this scale, in points: what is drawn is the iPhone 16 Pro's size at the screen's
+// scale, and a target for a finger is never under 44 points.
+struct EditorMetrics: Equatable {
+    let scale: Double
+
+    func size(_ points: Double) -> Double { points * scale }
+
+    func target(_ points: Double) -> Double { max(minimumTouch, points * scale) }
+
+    var button: Double { target(44) }
+    var barPadding: Double { size(6) }
+    var barHeight: Double { button + 2 * barPadding }
+    var chip: Double { target(44) }
+    var row: Double { target(44) }
+    // The panel's round buttons and the buttons beside a typed value: the target, and the circle drawn in it.
+    var roundButton: Double { target(44) }
+    var roundDrawn: Double { size(34) }
+    var smallDrawn: Double { size(28) }
+    var tileWidth: Double { target(82) }
+    var tileHeight: Double { target(70) }
+    var panelPadding: Double { size(14) }
+    var corner: Double { size(22) }
+    var headerFont: Double { size(17) }
+    var titleFont: Double { size(15) }
+    var textFont: Double { size(14) }
+    var chipFont: Double { size(13) }
+    var noteFont: Double { size(12) }
+    var iconFont: Double { size(14) }
+    var tileIconFont: Double { size(22) }
+}
+
+// A control's label for the shorter side of the control in points: a third of it, between 11 and 26 points; on a
+// stick's knob, smaller.
+func controlLabelSize(shortSide: Double, stick: Bool) -> Double {
+    let size = min(max(shortSide * 0.34, 11), 26)
+    return stick ? size * 0.62 : size
 }
