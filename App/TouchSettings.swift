@@ -1,4 +1,8 @@
+import CoreHaptics
 import Foundation
+
+// A device without a Taptic Engine, as most iPads, has no taps to give: its Taps row is left out, the setting kept.
+private let tapsAvailable = CHHapticEngine.capabilitiesForHardware().supportsHaptics
 
 // The on-screen controls' rows: their switch and, over a game, their editor in Quick settings; in Settings, how they
 // feel and the layouts kept.
@@ -24,11 +28,13 @@ func touchEditItem() -> SettingItem {
 func touchSettingItems(state: HomeState) -> [SettingItem] {
     let touch = TouchControls.shared
     let own = touch.layouts.ownLayouts
-    var items = [
-        touchModeItem(),
-        SettingItem(id: "touchHaptics", symbol: "waveform.path", title: "Taps",
-                    note: "A light tap of the Taptic Engine as a control is pressed",
-                    value: .toggle(touch.haptics) { touch.haptics = $0 }),
+    var items = [touchModeItem()]
+    if tapsAvailable {
+        items.append(SettingItem(id: "touchHaptics", symbol: "waveform.path", title: "Taps",
+                                 note: "A light tap of the Taptic Engine as a control is pressed",
+                                 value: .toggle(touch.haptics) { touch.haptics = $0 }))
+    }
+    items += [
         SettingItem(id: "touchControllerGames", symbol: "gamecontroller.fill", title: TouchFamily.controller.title,
                     note: "The layout for games Steam lists with controller support",
                     value: .action("Edit") { touch.edit(.controller) }),
