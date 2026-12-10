@@ -14,7 +14,7 @@ struct PageLayout {
     // A question screen gives the unit its block fits with.
     init(size: CGSize, insets: EdgeInsets, unit: CGFloat? = nil) {
         self.size = size
-        self.unit = unit ?? CGFloat(pageUnit(height: Double(size.height)))
+        self.unit = unit ?? CGFloat(pageUnit(width: Double(size.width), height: Double(size.height)))
         let unit = self.unit
         left = max(103 * unit, insets.leading + 6)
         right = min(size.width - 103 * unit, size.width - insets.trailing - 6)
@@ -194,7 +194,7 @@ struct GamePage: View {
 
     // The hero, the game's logo and state, Play and the facts, the tools, and the tabs.
     private func top(_ p: PageLayout) -> some View {
-        let heroHeight = CGFloat(pageHeroHeight(height: Double(p.size.height)))
+        let heroHeight = CGFloat(pageHeroHeight(width: Double(p.size.width), height: Double(p.size.height)))
         return ZStack(alignment: .topLeading) {
             hero(p, height: heroHeight)
             title(p)

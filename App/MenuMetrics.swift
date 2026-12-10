@@ -1,7 +1,7 @@
 import Foundation
 
 // Where the PS menu and quick settings stand on any screen, in points. Their sizes are the 2991 by 1376 mockups' on the
-// iPhone 16 Pro and follow the screen's height as every screen does (screenScale). A window too small for them at 0.9
+// iPhone 16 Pro and follow the screen as every screen does (screenScale). A window too small for them at 0.9
 // shrinks them, and a taller screen shows more under the side menu's rows.
 struct MenuMetrics: Equatable {
     // In the mockups' units. The side menu's rows start `contentX` from its mockup's left edge, its header and account
@@ -53,7 +53,7 @@ struct MenuMetrics: Equatable {
         bottomInset = bottom
         // The side menu stacks to the mockup's height, and quick settings take its rows' width beside a sensor housing.
         let widest = Self.quickLeading + Self.quickRowWidth + 83
-        unit = min(mockupUnit(height: height, designHeight: 1376), height / 1376,
+        unit = min(mockupUnit(width: width, height: height, designHeight: 1376), height / 1376,
                    max(width - max(leading, trailing), 1) / widest)
         let homeUnit = unit * 1376 / 1125
         margin = menuMargin(room: leading, homeUnit: homeUnit)

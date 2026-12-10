@@ -1,8 +1,8 @@
 import Foundation
 
 // The home's mockup is 1125 units high on the iPhone 16 Pro, the game page's and the questions' 920.
-func homeUnit(height: Double) -> Double { mockupUnit(height: height, designHeight: 1125) }
-func pageUnit(height: Double) -> Double { mockupUnit(height: height, designHeight: 920) }
+func homeUnit(width: Double, height: Double) -> Double { mockupUnit(width: width, height: height, designHeight: 1125) }
+func pageUnit(width: Double, height: Double) -> Double { mockupUnit(width: width, height: height, designHeight: 920) }
 
 // Apple's smallest comfortable tap is 44 points across: a target drawn smaller reaches past its drawing on each side,
 // at least `reach` points.
@@ -33,7 +33,7 @@ enum QuestionMeasures {
 func questionFit(width: Double, height: Double, leading: Double, trailing: Double, top: Double,
                  contentBottom: Double = QuestionMeasures.coverBottom) -> QuestionFit {
     typealias M = QuestionMeasures
-    let base = pageUnit(height: height)
+    let base = pageUnit(width: width, height: height)
     let margin = 16.0
     // The block's height with the room it keeps above the hints and under the screen's top.
     let tall = contentBottom - M.top + M.hintRise + M.gap
@@ -43,7 +43,7 @@ func questionFit(width: Double, height: Double, leading: Double, trailing: Doubl
     let w = width / unit, h = height / unit
     let leadingUnits = (leading + margin) / unit, trailingUnits = (trailing + margin) / unit
     // The iPhone 16 Pro's screen is 2000.2 of these units wide, and the mockup's frame starts at its left edge.
-    var dx = (w - 874 / pageUnit(height: 402)) / 2
+    var dx = (w - 874 / pageUnit(width: 874, height: 402)) / 2
     dx = max(dx, leadingUnits - M.left)
     dx = min(dx, w - trailingUnits - M.right)
     let hintTop = h - M.hintRise
@@ -64,7 +64,7 @@ func pageToolsRaised(left: Double, right: Double, tools: Int) -> Bool {
 // The game page's picture is as high as Steam's 3.1 to 1 art across the iPhone 16 Pro, times the screen's scale, so
 // the title, Play and the tabs stand where its shade is the mockup's on every screen; elsewhere the art fills it and
 // loses a little at its edges.
-func pageHeroHeight(height: Double) -> Double { 874 / 3.1 * screenScale(height: height) }
+func pageHeroHeight(width: Double, height: Double) -> Double { 874 / 3.1 * screenScale(width: width, height: height) }
 
 // Game Info's screenshots stand two to a row beside the text, one when two would leave the text under 600 units.
 func infoShotColumns(width: Double) -> Int { width - 2 * 422 - 30 - 48 >= 600 ? 2 : 1 }
@@ -86,12 +86,12 @@ struct CurtainFrames: Equatable {
 }
 
 func curtainFrames(width: Double, height: Double) -> CurtainFrames {
-    let scale = screenScale(height: height)
+    let scale = screenScale(width: width, height: height)
     func centred(_ w: Double, _ h: Double) -> (x: Double, y: Double, width: Double, height: Double) {
         let fw = min(w * scale, width), fh = h * scale
         return (width / 2 - fw / 2, height * 0.4 - fh / 2, fw, fh)
     }
     // The iPhone 16 Pro's, 874 by 402 points: 42 and 60 hundredths of its width, 26 of its height.
-    return CurtainFrames(unit: homeUnit(height: height), logo: centred(0.42 * 874, 0.26 * 402),
+    return CurtainFrames(unit: homeUnit(width: width, height: height), logo: centred(0.42 * 874, 0.26 * 402),
                          name: centred(0.6 * 874, 0.26 * 402))
 }

@@ -1112,12 +1112,21 @@ func barMargins(leading: Double, trailing: Double, unit: Double) -> (leading: Do
     return (barMargin(column: column, offset: 112.5 * unit), barMargin(column: column, offset: 115 * unit))
 }
 
-// Every screen's sizes are the mockups' on the iPhone 16 Pro, 402 points high in landscape. Another screen follows its
-// height within limits, so an iPad grows them a quarter; its width changes how much fits, never how large things are.
-func screenScale(height: Double) -> Double { min(max(height / 402, 0.9), 1.25) }
+// The mockups need at least this many points across at the iPhone 16 Pro's size, a little under an iPhone SE's 16:9 at
+// that height, so every iPhone keeps the size its height gives it.
+let narrowestScreen = 713.0
+
+// Every screen's sizes are the mockups' on the iPhone 16 Pro, 874 by 402 points in landscape. Another screen follows
+// its height within limits, so an iPad grows them a quarter; its width changes how much fits, never how large things
+// are. Only a window narrower than the mockups need, an iPad's in Stage Manager, takes its size from its width.
+func screenScale(width: Double, height: Double) -> Double {
+    min(max(min(height / 402, width / narrowestScreen), 0.9), 1.25)
+}
 
 // Points per mockup unit, for a mockup drawn `designHeight` units high for the iPhone 16 Pro.
-func mockupUnit(height: Double, designHeight: Double) -> Double { 402 / designHeight * screenScale(height: height) }
+func mockupUnit(width: Double, height: Double, designHeight: Double) -> Double {
+    402 / designHeight * screenScale(width: width, height: height)
+}
 
 // The battery's colour in the top bar: yellow under half, orange under 30 %, red under 20 %, green while charging.
 enum BatteryLevel: Equatable { case normal, low, lower, critical, charging }

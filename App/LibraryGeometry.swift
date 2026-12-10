@@ -1,7 +1,7 @@
 import Foundation
 
 // The Library's measures, in the pixels of its 2991 by 1376 mockup, drawn for an iPhone 16 Pro. Its sizes follow the
-// screen's height as every screen's do; a wider screen shows more covers, never larger ones.
+// screen as every screen's do (screenScale); a wider screen shows more covers, never larger ones.
 struct LibraryLayout {
     static let cover = CGSize(width: 332, height: 482)
     static let coverCorner: CGFloat = 20
@@ -16,9 +16,6 @@ struct LibraryLayout {
     // The Library's six places end 1150 pixels down and its foot takes the last 188. A window too short for them even
     // at the smallest size shrinks everything until they fit.
     static let columnHeight: CGFloat = 1358
-    // Every screen is drawn at least this many pixels across, an iPhone SE's 16:9 at its height. A narrower window, an
-    // iPad's in Stage Manager, takes its size from its width, down to nine tenths of the iPhone 16 Pro's.
-    static let narrowest: CGFloat = 2440
     // What the mockup leaves right of its last cover. Wider, the rest goes between the covers.
     static let shelfMargin: CGFloat = 300
     // The controls beside the title need this much room to keep the mockup's single row: every iPhone with a housing
@@ -41,11 +38,10 @@ struct LibraryLayout {
     init(size: CGSize, leading: CGFloat, trailing: CGFloat, top: CGFloat, inset: CGFloat = 0) {
         self.size = size
         self.inset = inset
-        let unit = CGFloat(mockupUnit(height: Double(size.height), designHeight: 1376))
-        let smallest = CGFloat(mockupUnit(height: 0, designHeight: 1376))
+        let unit = CGFloat(mockupUnit(width: Double(size.width), height: Double(size.height), designHeight: 1376))
         // The top inset pushes the column down by all but 36.7 of its pixels (top, below).
         let column = min(size.height / Self.columnHeight, (size.height - top) / (Self.columnHeight - 36.7))
-        scale = min(unit, max(size.width / Self.narrowest, smallest), max(column, 0.01))
+        scale = min(unit, max(column, 0.01))
         shift = max(0, leading - 8 - (85 + inset) * scale)
         // The home's bar gives 30 of its units of top margin to the top inset: 36.7 of the Library's pixels.
         self.top = max(top - 36.7 * scale, 0)

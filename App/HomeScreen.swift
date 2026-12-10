@@ -664,7 +664,7 @@ struct HomeScreen: View {
                     .zIndex(1)
             }
             if showsHints && pad.connected {
-                let unit = CGFloat(pageUnit(height: Double(size.height)))
+                let unit = CGFloat(pageUnit(width: Double(size.width), height: Double(size.height)))
                 HintPill(glyphs: pad.glyphs, hints: hints, unit: unit)
                     .padding(.trailing, max(edgeRowMargin(insets.trailing), unit * 28))
                     .padding(.bottom, max(insets.bottom, unit * 28))

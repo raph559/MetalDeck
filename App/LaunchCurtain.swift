@@ -383,7 +383,8 @@ private struct LaunchStage: UIViewRepresentable {
 
         // 62 hundredths of the iPhone 16 Pro's height, times the screen's scale.
         private var posterRect: CGRect {
-            let height = 0.62 * 402 * CGFloat(screenScale(height: Double(bounds.height))), width = height * 2 / 3
+            let height = 0.62 * 402 * CGFloat(screenScale(width: Double(bounds.width), height: Double(bounds.height)))
+            let width = height * 2 / 3
             return CGRect(x: (bounds.width - width) / 2, y: bounds.height * 0.42 - height / 2, width: width,
                           height: height)
         }

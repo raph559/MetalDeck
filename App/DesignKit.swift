@@ -17,7 +17,7 @@ struct HomeLayout {
 
     init(size: CGSize, insets: EdgeInsets) {
         self.size = size
-        unit = homeUnit(height: size.height)
+        unit = homeUnit(width: size.width, height: size.height)
         column = sideMargin(room: insets.leading, unit: unit)
         trailingColumn = sideMargin(room: insets.trailing, unit: unit)
         top = max(insets.top - 30 * unit, 0)
