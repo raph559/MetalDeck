@@ -75,6 +75,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     NSArray<NSLayoutConstraint *> *_betweenSides;
     __weak UIWindow *_geometryWindow;
     NSString *_geometry;  // the X screen's size, as last asked of the engine or the server
+    double _screenScale;  // its renderScale: a running game keeps the one it started with
     BOOL _steamSession;   // the X server is the Steam session's (prepareSteamSession), not a test's
 }
 
@@ -298,6 +299,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     _gameOnScreen = NO;
     if (_screen.generating) [_screen generateFrames:NO screenRate:PinguinShownRate() cycle:NO];
     self.loadingText = nil;
+    [self applyRenderScale];
     [self updateMenu];
 }
 
@@ -416,10 +418,12 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
 }
 
-// Steam's X screen: the display's own pixels in landscape, all of them, or out of full screen the full height between
-// the safe area's sides. Games choose their resolution from it.
+// Steam's X screen: the display's pixels in landscape, all of them, or out of full screen the full height between the
+// safe area's sides, then at renderScale. Games choose their resolution from it. The engine reads "renderScale" only
+// for a screen it sizes itself.
 - (NSString *)steamGeometryForWindow:(UIWindow *)window {
     _geometryWindow = window;
+    _screenScale = self.renderScale;
     _geometry = [self geometryForWindow:window];
     return _geometry;
 }
@@ -430,8 +434,12 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     BOOL landscape = size.width >= size.height;
     CGFloat longSide = MAX(size.width, size.height), shortSide = MIN(size.width, size.height);
     if (!self.fullScreen) longSide -= landscape ? insets.left + insets.right : insets.top + insets.bottom;
-    CGFloat scale = window.windowScene.screen.nativeScale ?: 1;
-    unsigned width = ((unsigned)lround(longSide * scale)) & ~7u, height = ((unsigned)lround(shortSide * scale)) & ~1u;
+    double share = (_screenScale ?: 100) / 100;
+    CGFloat scale = (window.windowScene.screen.nativeScale ?: 1) * share;
+    unsigned width = (unsigned)lround(longSide * scale), height = ((unsigned)lround(shortSide * scale)) & ~1u;
+    // A width in eights: down at native, to stay on the display; below it the nearest one, which keeps the display's
+    // shape when the image is stretched.
+    width = (width + (share < 1 ? 4 : 0)) & ~7u;
     return [NSString stringWithFormat:@"%ux%u", width, height];
 }
 
@@ -577,6 +585,23 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     if (log) log(fullScreen ? @"MetalDeck: full screen on" : @"MetalDeck: full screen off");
     [self fitXScreen];
     [self updateMenu];
+}
+
+- (double)renderScale {
+    double percent = [NSUserDefaults.standardUserDefaults doubleForKey:@"renderScale"];
+    return percent >= 25 && percent <= 100 ? percent : 100;
+}
+
+- (void)setRenderScale:(double)percent {
+    if (percent < 25 || percent > 100) return;
+    [NSUserDefaults.standardUserDefaults setDouble:percent forKey:@"renderScale"];
+    if (!_gameOnScreen) [self applyRenderScale];
+    [self updateMenu];
+}
+
+- (void)applyRenderScale {
+    _screenScale = self.renderScale;
+    [self fitXScreen];
 }
 
 - (NSInteger)upscaler {

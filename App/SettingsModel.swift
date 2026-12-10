@@ -169,12 +169,44 @@ struct SettingsPlace: Equatable {
 // Other, so none is lost; rumble belongs to Controller.
 func performanceSections(_ ids: [String]) -> [(title: String, ids: [String])] {
     let groups: [(title: String, ids: [String])] = [("Frame generation", ["generation", "multiplier"]),
-                                                    ("Display", ["limit", "scale", "fullscreen"]),
+                                                    ("Display", ["limit", "scale", "resolution", "fullscreen"]),
                                                     ("Overlay", ["hud"])]
     let placed = Set(groups.flatMap(\.ids) + ["rumble"])
     var sections = groups.map { group in (title: group.title, ids: ids.filter { group.ids.contains($0) }) }
     sections.append((title: "Other", ids: ids.filter { !placed.contains($0) }))
     return sections.filter { !$0.ids.isEmpty }
+}
+
+// The share of the display's width and height a game renders, in percent: DLSS's presets.
+struct RenderPreset: Equatable {
+    let title: String
+    let percent: Double
+}
+
+// The names are cut to fit quick settings' selector.
+let renderPresets = [RenderPreset(title: "Ultra Quality 77%", percent: 77),
+                     RenderPreset(title: "Quality 67%", percent: 66.7),
+                     RenderPreset(title: "Balanced 58%", percent: 58),
+                     RenderPreset(title: "Performance 50%", percent: 50),
+                     RenderPreset(title: "Ultra Perf 33%", percent: 33.3)]
+
+// The preset nearest a saved percent.
+func renderPresetIndex(_ percent: Double) -> Int {
+    renderPresets.indices.min { abs(renderPresets[$0].percent - percent) < abs(renderPresets[$1].percent - percent) } ?? 0
+}
+
+// By the engine's names. Its own notes give the size an upscaler enlarges to, which reads as the one rendered.
+let upscalerSummaries = ["MetalFX": "Apple's upscaler", "Linear": "Plain stretch, no GPU work",
+                         "Sharp": "Sharpened stretch", "FSR 1.0": "AMD's upscaler"]
+
+// Scaling's choices are Native, at 100%, then the engine's upscalers.
+func scalingChoice(renderScale: Double, upscaler: Int, upscalers: Int) -> Int {
+    renderScale < 100 ? min(max(upscaler, 0), upscalers - 1) + 1 : 0
+}
+
+// What leaving Native renders at: the preset used last, or Quality.
+func renderScaleAfterNative(last: Double) -> Double {
+    last >= 25 && last < 100 ? renderPresets[renderPresetIndex(last)].percent : 66.7
 }
 
 func versionLine(_ version: String) -> String {
