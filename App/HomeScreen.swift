@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 enum HomeCover: String, Identifiable {
-    case signIn, diagnostics, logs
+    case signIn
     var id: String { rawValue }
 }
 
@@ -569,26 +569,8 @@ struct HomeScreen: View {
         }
         .preferredColorScheme(.dark)
         .statusBarHidden()
-        .fullScreenCover(item: $state.cover) { sheet in
-            if sheet == .signIn {
-                SignInSheet(service: service) { state.cover = nil }
-            } else {
-                NavigationStack {
-                    Group {
-                        switch sheet {
-                        case .diagnostics: DiagnosticsView(model: model)
-                        case .logs: LogView(model: model)
-                        case .signIn: EmptyView()
-                        }
-                    }
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") { state.cover = nil }
-                        }
-                    }
-                }
-                .preferredColorScheme(.dark)
-            }
+        .fullScreenCover(item: $state.cover) { _ in
+            SignInSheet(service: service) { state.cover = nil }
         }
         .onAppear { state.reload() }
         .onChange(of: service.storeState) { newState in

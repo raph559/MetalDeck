@@ -320,6 +320,17 @@ pub extern "C" fn md_stores_check_updates(installed_json: *const c_char) -> *mut
 }
 
 #[no_mangle]
+pub extern "C" fn md_stores_cdn_check() -> *mut c_char {
+    let Some(live) = session::current() else {
+        return to_c_json(json!({"ok": false, "error": "not_signed_in"}));
+    };
+    match live.cdn_latency() {
+        Ok((host, ms)) => to_c_json(json!({"ok": true, "host": host, "ms": ms})),
+        Err(err) => to_c_json(json!({"ok": false, "error": err})),
+    }
+}
+
+#[no_mangle]
 #[allow(clippy::too_many_arguments)]
 pub extern "C" fn md_stores_install_app(
     app_id: u32,

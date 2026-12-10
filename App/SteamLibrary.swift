@@ -393,6 +393,12 @@ enum SteamLibrary {
         install(appid: appid, folders: libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot), guestRoot: guestRoot).state
     }
 
+    // The build an installed app's manifest gives, 0 when none does.
+    static func installedBuild(appid: UInt32, steamRoot: URL, guestRoot: URL) -> UInt64 {
+        let folders = libraryFolders(steamRoot: steamRoot, guestRoot: guestRoot)
+        return install(appid: appid, folders: folders, guestRoot: guestRoot).build
+    }
+
     // What a game's manifest says. An installed game whose update is running or stopped reads as a download, with the
     // build and size it has until the update ends, so nothing treats it as one that can start.
     private struct InstallRead {

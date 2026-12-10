@@ -2,14 +2,14 @@ import Foundation
 
 // Settings' column, in the mockup's order.
 enum SettingsCategory: Int, CaseIterable, Equatable {
-    case general, performance, controller, system, about
+    case general, performance, controller, diagnostics, about
 
     var title: String {
         switch self {
         case .general: return "General"
         case .performance: return "Performance"
         case .controller: return "Controller"
-        case .system: return "System"
+        case .diagnostics: return "Diagnostics"
         case .about: return "About"
         }
     }
@@ -19,7 +19,7 @@ enum SettingsCategory: Int, CaseIterable, Equatable {
         case .general: return "slider.horizontal.3"
         case .performance: return "gauge.with.dots.needle.67percent"
         case .controller: return "gamecontroller.fill"
-        case .system: return "wrench.fill"
+        case .diagnostics: return "stethoscope"
         case .about: return "info.circle.fill"
         }
     }
@@ -52,6 +52,10 @@ struct SettingsPlace: Equatable {
     private(set) var onValue = false
     // The value typed with the controller, while it is.
     var wheels: LimitWheels?
+    // The log open in Diagnostics in place of its rows, and the line the controller scrolled it to: none until it
+    // scrolls, which shows its end.
+    private(set) var log: String?
+    private(set) var logLine: Int?
 
     mutating func show(_ next: SettingsCategory) {
         guard next != category else { return }
@@ -59,6 +63,23 @@ struct SettingsPlace: Equatable {
         category = next
         row = 0
         onValue = false
+        closeLog()
+    }
+
+    mutating func openLog(_ name: String) {
+        log = name
+        logLine = nil
+    }
+
+    mutating func closeLog() {
+        log = nil
+        logLine = nil
+    }
+
+    // Up or down the open log by `lines`, within the `count` it has.
+    mutating func scrollLog(by lines: Int, count: Int) {
+        guard log != nil, count > 0 else { return }
+        logLine = min(max((logLine ?? count - 1) + lines, 0), count - 1)
     }
 
     // LB and RB: round the categories, onto the first row.

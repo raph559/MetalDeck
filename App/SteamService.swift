@@ -812,6 +812,14 @@ final class SteamService: ObservableObject {
         return Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in UInt32(key).map { ($0, value) } })
     }
 
+    // The Steam runtime Linux games need: whether it is installed, and its build.
+    var steamRuntime: (installed: Bool, build: UInt64) {
+        let state = SteamLibrary.installState(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
+        guard case .installed = state else { return (false, 0) }
+        let build = SteamLibrary.installedBuild(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
+        return (true, build)
+    }
+
     // The space installing the game takes, with the runtime when it comes too, and the space left for it.
     func installSpace(for game: Game) -> InstallSpace {
         var pending = game

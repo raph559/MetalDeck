@@ -226,6 +226,13 @@ def compile_steamclient():
     return output
 
 
+def pinguin_commit():
+    """The engine's commit, which Settings' Diagnostics and its report show."""
+    result = subprocess.run(["git", "-C", str(PINGUIN), "rev-parse", "HEAD"], stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, text=True)
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
 def write_info(app, version, build, digest):
     with (REPO / "App/Info.plist").open("rb") as source:
         info = plistlib.load(source)
@@ -233,6 +240,9 @@ def write_info(app, version, build, digest):
     info["PinguinIncludesMesa"] = bool(digest)
     if digest:
         info["PinguinMesaSHA256"] = digest
+    commit = pinguin_commit()
+    if commit:
+        info["PinguinCommit"] = commit
     (app / "Info.plist").write_bytes(plistlib.dumps(info))
 
 

@@ -75,6 +75,17 @@ pub fn build_chunk_url(
     ))
 }
 
+/// The root of a server, for a request that only times its answer.
+pub fn probe_url(server: &CContentServerDirectoryServerInfo) -> Result<String, String> {
+    let host = preferred_host(server).ok_or_else(|| "cdn server has no host".to_string())?;
+    Ok(format!(
+        "{}://{}:{}/",
+        if server.use_https() { "https" } else { "http" },
+        host,
+        server.port()
+    ))
+}
+
 /// The per-host key the fetch core caps concurrency on (vhost when present, as the URL uses it).
 pub fn host_key(server: &CContentServerDirectoryServerInfo) -> String {
     preferred_host(server).unwrap_or_default().to_string()
@@ -395,6 +406,23 @@ mod tests {
         assert!(unzip_first_entry(&zip_with_compressed_entry(8, &deflated, 4096), 4096).is_some());
         assert_eq!(unzip_first_entry(&zip_with_compressed_entry(8, &deflated, 4096), 4095), None);
         assert_eq!(unzip_first_entry(&zip_with_compressed_entry(8, &deflated, 16), 4096), None);
+    }
+
+    #[test]
+    fn builds_probe_urls_from_the_host_the_downloads_use() {
+        let server = CContentServerDirectoryServerInfo {
+            host: "edge.steamcontent.com".into(),
+            vhost: "cdn.example".into(),
+            https_support: "mandatory".into(),
+            ..Default::default()
+        };
+        assert_eq!(probe_url(&server).unwrap(), "https://cdn.example:443/");
+        let plain = CContentServerDirectoryServerInfo {
+            host: "cache1.example".into(),
+            ..Default::default()
+        };
+        assert_eq!(probe_url(&plain).unwrap(), "http://cache1.example:80/");
+        assert!(probe_url(&CContentServerDirectoryServerInfo::default()).is_err());
     }
 
     #[test]

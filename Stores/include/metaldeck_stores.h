@@ -31,6 +31,9 @@ char *md_stores_load_collections(void);
 // One batched ask for the installed games' public builds: installed_json is [[app id, build in its manifest], ...];
 // answers {"ok", "answered", "updates": [{"appId", "installed", "public"}]}, the games whose public build differs.
 char *md_stores_check_updates(const char *installed_json);
+// One of the download servers Steam gives the account, and how long it took to answer one request, its connection's
+// handshakes included: {"ok", "host", "ms"}.
+char *md_stores_cdn_check(void);
 
 // free_bytes: the space the install may take; a negative value skips the check.
 char *md_stores_install_app(uint32_t app_id,

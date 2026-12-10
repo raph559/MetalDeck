@@ -1,7 +1,7 @@
 import SwiftUI
 
 // What the controller does on Settings: it moves over the column and the rows, steps and changes settings, rolls the
-// speed limit's value, and goes round the categories with LB and RB.
+// speed limit's value, scrolls a log open in Diagnostics, and goes round the categories with LB and RB.
 extension InputRouter {
     private var settingsRows: [SettingItem] {
         settingsSections(state.settingsPlace.category, state: state, service: service).flatMap(\.items)
@@ -10,6 +10,10 @@ extension InputRouter {
     func moveSettings(_ direction: Direction) {
         if state.settingsPlace.wheels != nil {
             rollLimit(&state.settingsPlace.wheels, direction)
+            return
+        }
+        if state.settingsPlace.log != nil {
+            moveInLog(direction)
             return
         }
         let rows = settingsRows
@@ -29,6 +33,19 @@ extension InputRouter {
         if state.settingsPlace.wheels != nil {
             pressLimitWheels(&state.settingsPlace.wheels, button)
             return
+        }
+        // In an open log B goes back to the rows, LB and RB and the menu do as anywhere, and A has nothing to do.
+        if state.settingsPlace.log != nil {
+            switch button {
+            case .b:
+                Feedback.play(.back)
+                state.settingsPlace.closeLog()
+                return
+            case .a, .x, .y, .guide:
+                return
+            case .leftShoulder, .rightShoulder, .menu:
+                break
+            }
         }
         switch button {
         case .a:
@@ -57,6 +74,21 @@ extension InputRouter {
         case .menu:
             openMenu()
         case .x, .y, .guide:
+            break
+        }
+    }
+
+    // Up and down a dozen lines at a time; left goes back to the rows.
+    private func moveInLog(_ direction: Direction) {
+        let before = state.settingsPlace.logLine
+        switch direction {
+        case .up, .down:
+            state.settingsPlace.scrollLog(by: direction == .up ? -12 : 12, count: Diagnostics.shared.shownLog.count)
+            if state.settingsPlace.logLine != before { Feedback.play(.move) }
+        case .left:
+            Feedback.play(.back)
+            state.settingsPlace.closeLog()
+        case .right:
             break
         }
     }

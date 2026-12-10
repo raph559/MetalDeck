@@ -89,16 +89,8 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
             ]),
             SettingsSection(title: "Vibration", items: settings.gameItems.filter { $0.id == "rumble" }),
         ].filter { !$0.items.isEmpty }
-    case .system:
-        return [
-            SettingsSection(title: "Diagnostics", items: [
-                SettingItem(id: "diagnostics", symbol: "stethoscope", title: "Diagnostics",
-                            note: "Checks, test sessions and the guest's state for the log",
-                            value: .action(nil) { state.cover = .diagnostics }),
-                SettingItem(id: "logs", symbol: "text.alignleft", title: "Logs",
-                            note: "This launch and the engine's log files", value: .action(nil) { state.cover = .logs }),
-            ]),
-        ]
+    case .diagnostics:
+        return diagnosticsSections(state: state)
     case .about:
         return [
             SettingsSection(title: "MetalDeck", items: [
@@ -192,6 +184,7 @@ struct SettingsScreen: View {
     @State private var entered = false
     // The keyboard is up for the speed limit's value.
     @State private var limitTyping = false
+    @ObservedObject private var diagnostics = Diagnostics.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var rowLight
 
@@ -235,7 +228,17 @@ struct SettingsScreen: View {
                 state.leaveSettings()
             }
         })
-        .onDisappear { state.settingsPlace.wheels = nil }
+        .onDisappear {
+            state.settingsPlace.wheels = nil
+            state.settingsPlace.closeLog()
+        }
+        // Diagnostics' facts and the open log, read again every two seconds while they show.
+        .task(id: state.settingsPlace.category == .diagnostics) {
+            while state.settingsPlace.category == .diagnostics && !Task.isCancelled {
+                await diagnostics.refresh(housing: state.housing, openLog: state.settingsPlace.log)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
     }
 
     private func column(_ s: SettingsLayout, place: SettingsPlace) -> some View {
@@ -265,17 +268,44 @@ struct SettingsScreen: View {
     }
 
     // The chosen category's settings. Another category comes in from the side of the column it lies on.
+    // A log open in Diagnostics comes in from the right in place of its rows.
     private func rows(_ s: SettingsLayout, place: SettingsPlace) -> some View {
         let list = s.listFrame
         return ZStack(alignment: .topLeading) {
-            categoryRows(s, place: place, width: list.width)
-                .frame(width: list.width, height: list.height, alignment: .topLeading)
-                .id(place.category)
-                .transition(categoryTransition(s, move: place.move))
+            if let log = place.log {
+                LogPanel(name: log, layout: s, line: place.logLine, close: closeLog, diagnostics: diagnostics)
+                    .padding(.leading, s.listLeading)
+                    .padding(.trailing, s.listTrailing)
+                    .padding(.top, s(Self.firstHeader))
+                    .padding(.bottom, s(110) + insets.bottom)
+                    .frame(width: list.width, height: list.height, alignment: .topLeading)
+                    .transition(reduceMotion ? .opacity : .offset(x: s(80)).combined(with: .opacity))
+            } else {
+                categoryRows(s, place: place, width: list.width)
+                    .frame(width: list.width, height: list.height, alignment: .topLeading)
+                    .id(place.category)
+                    .transition(categoryTransition(s, move: place.move))
+            }
         }
         .place(list, alignment: .topLeading)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.9),
                    value: place.category)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.9),
+                   value: place.log)
+    }
+
+    private func closeLog() {
+        Feedback.play(.back)
+        state.settingsPlace.closeLog()
+    }
+
+    // A check's pill in place of its row's plain value.
+    private func checkControl(_ item: SettingItem, _ s: SettingsLayout) -> AnyView? {
+        if item.id == runAllChecksID {
+            return AnyView(CheckPill(state: diagnostics.runningAll ? .running : .notRun, layout: s))
+        }
+        guard let check = DiagnosticCheck.allCases.first(where: { checkItemID($0) == item.id }) else { return nil }
+        return AnyView(CheckPill(state: diagnostics.state(check), layout: s))
     }
 
     private func categoryTransition(_ s: SettingsLayout, move: ShelfMove) -> AnyTransition {
@@ -295,7 +325,8 @@ struct SettingsScreen: View {
                 VStack(alignment: .leading, spacing: s(48.3)) {
                     ForEach(sections) { section in
                         SettingsCard(section: section, layout: s, focused: focusedID, light: rowLight,
-                                     control: { limitControl($0, s, place: place, focusedID: focusedID) }) { item in
+                                     control: { limitControl($0, s, place: place, focusedID: focusedID)
+                                                    ?? checkControl($0, s) }) { item in
                             tap(item, in: items)
                         }
                         .id("section \(section.title)")
@@ -339,6 +370,10 @@ struct SettingsScreen: View {
     // What A does on the row the controller is on, and the buttons that work everywhere on Settings.
     private func hints(_ place: SettingsPlace) -> [PadHint] {
         if place.wheels != nil { return limitWheelHints }
+        if place.log != nil {
+            return [PadHint(buttons: [.b], label: "Back"),
+                    PadHint(buttons: [.leftShoulder, .rightShoulder], label: "Category")]
+        }
         var hints: [PadHint] = []
         if place.inColumn {
             hints.append(PadHint(buttons: [.a], label: "Select"))
@@ -348,7 +383,7 @@ struct SettingsScreen: View {
                 switch settingsRowKind(items[place.row]) {
                 case .toggle: hints.append(PadHint(buttons: [.a], label: "Switch"))
                 case .choice: hints.append(PadHint(buttons: [.a], label: "Change"))
-                case .action: hints.append(PadHint(buttons: [.a], label: "Open"))
+                case .action: hints.append(PadHint(buttons: [.a], label: diagnosticsHint(items[place.row]) ?? "Open"))
                 case .info: break
                 case .pair:
                     let label = place.onValue && service.limitOn ? "Change" : service.limitOn ? "Turn off" : "Turn on"

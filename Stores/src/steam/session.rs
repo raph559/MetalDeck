@@ -568,6 +568,25 @@ impl Session {
         Some(servers)
     }
 
+    /// The first usable download server Steam gives the account, and the milliseconds it took to answer one request,
+    /// its connection's handshakes included: any HTTP status is an answer.
+    pub fn cdn_latency(&self) -> Result<(String, u64), String> {
+        let servers = self
+            .cdn_servers()
+            .ok_or_else(|| "Steam gave no download servers".to_string())?;
+        let server = crate::steam::cdn::usable_servers(&servers)
+            .into_iter()
+            .next()
+            .ok_or_else(|| "no usable download server".to_string())?;
+        let url = crate::steam::cdn::probe_url(&server)?;
+        let started = Instant::now();
+        crate::steam::http::get(&url, Duration::from_secs(10), &self.ca_bundle_path)?;
+        let ms = started.elapsed().as_millis() as u64;
+        let host = crate::steam::cdn::host_key(&server);
+        crate::steam::log(&format!("cdn check: {host} answered in {ms} ms"));
+        Ok((host, ms))
+    }
+
     pub fn depot_key(&self, app_id: u32, depot_id: u32, cancel: &AtomicBool) -> KeyResolution {
         for attempt in 0..MAX_RESOLVE_ATTEMPTS {
             if cancel.load(Ordering::Relaxed) {
