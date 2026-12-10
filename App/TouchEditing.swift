@@ -224,6 +224,29 @@ func newControl(_ kind: TouchControlKind, id: Int, family: TouchFamily, center: 
     return movingControl(control, to: center, screen: screen)
 }
 
+// What the editor's palette adds: a control of each kind, and a button that opens and closes the keyboard.
+enum TouchAddition: CaseIterable {
+    case button, trigger, stick, dpad, keyboard
+
+    var kind: TouchControlKind {
+        switch self {
+        case .button, .keyboard: return .button
+        case .trigger: return .trigger
+        case .stick: return .stick
+        case .dpad: return .dpad
+        }
+    }
+
+    var title: String { self == .keyboard ? "Keyboard" : kind.title }
+}
+
+func addedControl(_ addition: TouchAddition, id: Int, family: TouchFamily, center: CGPoint,
+                  screen: TouchScreen) -> TouchControl {
+    var control = newControl(addition.kind, id: id, family: family, center: center, screen: screen)
+    if addition == .keyboard { control.outputs = [.keyboard] }
+    return control
+}
+
 // The editor's bar: always at the bottom of the safe area, in its middle and 10 points up, over any control there. Its
 // width is what it measures in the room the safe area leaves it.
 func editorBarFrame(size: CGSize, area: CGRect) -> CGRect {

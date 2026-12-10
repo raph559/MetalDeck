@@ -106,6 +106,7 @@ final class TouchControlView: UIView {
             return (control.label, TouchLook.glyph.withAlphaComponent(0.7), nil)
         case .button, .trigger:
             if control.outputs == [.pad(.guide)] { return (GamepadInput.guide.label, TouchLook.glyph, "xbox.logo") }
+            if control.outputs == [.keyboard] { return (TouchOutput.keyboard.label, TouchLook.glyph, "keyboard") }
             if control.outputs.count == 1, case .pad(let input) = control.outputs[0] {
                 return (input.label, TouchLook.letter(input), nil)
             }

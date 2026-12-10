@@ -149,13 +149,14 @@ struct DoubleTap {
     }
 }
 
-// Everything the controls hold at one moment: the controller, its Home with it, keys, mouse buttons, and the mouse's
-// motion.
+// Everything the controls hold at one moment: the controller, its Home with it, keys, mouse buttons, the mouse's
+// motion, and the keyboard's control.
 struct TouchFrame: Equatable {
     private var base = PadSnapshot()
     private var dpad = Arms()
     private(set) var keys: Set<UInt32> = []
     private(set) var mouse: Set<MouseButton> = []
+    private(set) var keyboard = false
     // Pixels a second.
     private(set) var motionX = 0.0
     private(set) var motionY = 0.0
@@ -174,6 +175,7 @@ struct TouchFrame: Equatable {
         case .pad(let input): press(input)
         case .key(let keysym): keys.insert(keysym)
         case .mouse(let button): mouse.insert(button)
+        case .keyboard: keyboard = true
         }
     }
 
@@ -234,11 +236,13 @@ struct TouchFrame: Equatable {
 }
 
 // What goes to the guest as the controls go from one frame to the next: what was let go first, then the controller,
-// then what is pressed. A key two controls hold stays down until both let go of it.
+// then what is pressed. A key two controls hold stays down until both let go of it. The keyboard is MetalDeck's: it
+// opens or closes as its control is pressed, and nothing comes of letting go.
 enum TouchEvent: Equatable {
     case pad(PadSnapshot)
     case key(UInt32, down: Bool)
     case mouse(MouseButton, down: Bool)
+    case keyboard
 }
 
 func touchEvents(from old: TouchFrame, to new: TouchFrame) -> [TouchEvent] {
@@ -253,6 +257,7 @@ func touchEvents(from old: TouchFrame, to new: TouchFrame) -> [TouchEvent] {
     for button in order where new.mouse.contains(button) && !old.mouse.contains(button) {
         events.append(.mouse(button, down: true))
     }
+    if new.keyboard && !old.keyboard { events.append(.keyboard) }
     return events
 }
 

@@ -151,12 +151,14 @@ func guestKey(_ keysym: UInt32) -> GuestKey? {
     return nil
 }
 
-// One thing a control presses: a controller input, a key or a mouse button. Kept as a short code, "pad:a",
-// "key:65307" or "mouse:left", so a layout file stays readable.
+// One thing a control presses: a controller input, a key or a mouse button, or the keyboard, which MetalDeck opens or
+// closes over the game as Quick settings' Keyboard does. Kept as a short code, "pad:a", "key:65307", "mouse:left" or
+// "app:keyboard", so a layout file stays readable.
 enum TouchOutput: Hashable {
     case pad(GamepadInput)
     case key(UInt32)
     case mouse(MouseButton)
+    case keyboard
 
     init?(code: String) {
         let parts = code.split(separator: ":", maxSplits: 1).map(String.init)
@@ -171,6 +173,9 @@ enum TouchOutput: Hashable {
         case "mouse":
             guard let button = MouseButton(rawValue: parts[1]) else { return nil }
             self = .mouse(button)
+        case "app":
+            guard parts[1] == "keyboard" else { return nil }
+            self = .keyboard
         default:
             return nil
         }
@@ -181,6 +186,7 @@ enum TouchOutput: Hashable {
         case .pad(let input): return "pad:\(input.rawValue)"
         case .key(let keysym): return "key:\(keysym)"
         case .mouse(let button): return "mouse:\(button.rawValue)"
+        case .keyboard: return "app:keyboard"
         }
     }
 
@@ -189,6 +195,7 @@ enum TouchOutput: Hashable {
         case .pad(let input): return input.label
         case .key(let keysym): return guestKey(keysym)?.label ?? String(format: "0x%X", keysym)
         case .mouse(let button): return button.label
+        case .keyboard: return "Keyboard"
         }
     }
 
@@ -197,6 +204,7 @@ enum TouchOutput: Hashable {
         case .pad(let input): return input.title
         case .key(let keysym): return guestKey(keysym).map { "\($0.title) key" } ?? String(format: "Key 0x%X", keysym)
         case .mouse(let button): return button.title
+        case .keyboard: return "Keyboard"
         }
     }
 }

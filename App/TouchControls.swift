@@ -76,6 +76,10 @@ final class TouchControls: ObservableObject {
         overlay.frame = session.view.bounds
         session.addControlsView(overlay)
         overlay.screenChanged = { [weak self] in self?.update() }
+        overlay.keyboardToggled = { [weak self, weak session] in
+            session?.toggleKeyboard()
+            self?.log?("MetalDeck: on-screen controls opened or closed the keyboard")
+        }
         pad.$connected
             .sink { [weak self] connected in
                 guard let self, connected != self.controllerConnected else { return }

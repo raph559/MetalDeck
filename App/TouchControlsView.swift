@@ -6,6 +6,8 @@ final class TouchControlsView: UIView {
     var haptics = true
     // The screen's size or safe area changed (a turn, a window resized): MetalDeck's own layouts follow it.
     var screenChanged: (() -> Void)?
+    // A control on the keyboard was pressed: it opens or closes.
+    var keyboardToggled: (() -> Void)?
     private(set) var layout = TouchLayout(controls: [])
     // The view's bounds and safe area, and the scale the controls take on them.
     private(set) var screen = TouchScreen(bounds: .zero)
@@ -163,11 +165,12 @@ final class TouchControlsView: UIView {
         for view in views.values { view.reset() }
     }
 
-    // After the engine let the on-screen controller go: what the controls still hold goes again, the wheel's steps aside.
+    // After the engine let the on-screen controller go: what the controls still hold goes again, the wheel's steps and
+    // the keyboard aside.
     func resend() {
         let events = touchEvents(from: TouchFrame(), to: sent).filter { event in
             if case .mouse(let button, _) = event { return !button.isWheel }
-            return true
+            return event != .keyboard
         }
         send(events)
     }
@@ -275,6 +278,8 @@ final class TouchControlsView: UIView {
                 MDTouchKey(keysym, down)
             case .mouse(let button, let down):
                 MDTouchMouseButton(button.number, down)
+            case .keyboard:
+                keyboardToggled?()
             }
         }
     }

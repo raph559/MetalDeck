@@ -84,14 +84,14 @@ final class TouchEditorModel: ObservableObject {
         Feedback.play(.select)
     }
 
-    func add(_ kind: TouchControlKind) {
+    func add(_ addition: TouchAddition) {
         let center = CGPoint(x: screen.bounds.midX, y: screen.bounds.midY)
-        let control = newControl(kind, id: layout.nextID, family: family, center: center, screen: screen)
+        let control = addedControl(addition, id: layout.nextID, family: family, center: center, screen: screen)
         layout.controls.append(control)
         adding = false
         selected = control.id
         Feedback.play(.select)
-        note?("added a \(kind.title.lowercased()) (control \(control.id))")
+        note?("added a \(addition.title.lowercased()) (control \(control.id))")
     }
 
     func removeSelected() {
@@ -521,7 +521,7 @@ final class TouchEditorController: UIViewController {
         let metrics = EditorMetrics(scale: screen.scale)
         if metrics != self.metrics {
             self.metrics = metrics
-            palette.rootView = AddPalette(metrics: metrics) { [weak self] kind in self?.model.add(kind) }
+            palette.rootView = AddPalette(metrics: metrics) { [weak self] addition in self?.model.add(addition) }
             panel.rootView = PanelRoot(model: model, metrics: metrics)
         }
         refresh(animated: false)

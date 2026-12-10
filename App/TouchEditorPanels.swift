@@ -188,16 +188,16 @@ private struct Chips: View {
 // A control to add, put in the middle and picked at once.
 struct AddPalette: View {
     let metrics: EditorMetrics
-    let add: (TouchControlKind) -> Void
+    let add: (TouchAddition) -> Void
 
     var body: some View {
         let m = metrics
         HStack(spacing: m.size(8)) {
-            ForEach(TouchControlKind.allCases, id: \.self) { kind in
-                Button { add(kind) } label: {
+            ForEach(TouchAddition.allCases, id: \.self) { addition in
+                Button { add(addition) } label: {
                     VStack(spacing: m.size(6)) {
-                        Image(systemName: symbol(kind)).font(.system(size: m.tileIconFont, weight: .semibold))
-                        Text(kind.title).font(.system(size: m.noteFont, weight: .semibold))
+                        Image(systemName: symbol(addition)).font(.system(size: m.tileIconFont, weight: .semibold))
+                        Text(addition.title).font(.system(size: m.noteFont, weight: .semibold))
                     }
                     .frame(width: m.tileWidth, height: m.tileHeight)
                     .background(RoundedRectangle(cornerRadius: m.size(14), style: .continuous)
@@ -214,12 +214,13 @@ struct AddPalette: View {
         .foregroundStyle(.white)
     }
 
-    private func symbol(_ kind: TouchControlKind) -> String {
-        switch kind {
+    private func symbol(_ addition: TouchAddition) -> String {
+        switch addition {
         case .button: return "a.circle.fill"
         case .trigger: return "lt.rectangle.roundedtop.fill"
         case .stick: return "l.joystick.fill"
         case .dpad: return "dpad.fill"
+        case .keyboard: return "keyboard"
         }
     }
 }
@@ -518,6 +519,7 @@ private struct OutputList: View {
             if !model.keysOnly {
                 section("Controller", GamepadInput.allCases.map { TouchOutput.pad($0) }, chosen)
                 section("Mouse", MouseButton.allCases.map { TouchOutput.mouse($0) }, chosen)
+                section("MetalDeck", [.keyboard], chosen)
             }
             ForEach(guestKeyGroups.indices, id: \.self) { index in
                 section(guestKeyGroups[index].title, guestKeyGroups[index].keys.map { TouchOutput.key($0.keysym) }, chosen)
