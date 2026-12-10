@@ -223,11 +223,10 @@ func memoryTitle(bytes: UInt64) -> String {
     bytes > 0 ? "\(Int((Double(bytes) / 1e9).rounded())) GB" : "Unknown"
 }
 
-// The screen in landscape, in points, its scale and its fastest refresh.
-func screenTitle(width: Double, height: Double, scale: Double, fps: Int) -> String {
+// The screen's pixels in landscape and its fastest refresh.
+func screenTitle(width: Double, height: Double, fps: Int) -> String {
     guard width > 0, height > 0 else { return "Unknown" }
-    let shown = scale == scale.rounded() ? "\(Int(scale))" : String(format: "%.2f", scale)
-    let size = "\(Int(max(width, height).rounded())) × \(Int(min(width, height).rounded())) pt, @\(shown)x"
+    let size = "\(Int(max(width, height).rounded())) × \(Int(min(width, height).rounded()))"
     return fps > 0 ? "\(size), \(fps) Hz" : size
 }
 

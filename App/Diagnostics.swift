@@ -222,8 +222,7 @@ final class Diagnostics: ObservableObject {
         let device = UIDevice.current
         device.isBatteryMonitoringEnabled = true
         let screen = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen }.first
-        let size = screen?.bounds.size ?? .zero
-        let scale = Double(screen?.scale ?? 0)
+        let size = screen?.nativeBounds.size ?? .zero
         let build = sysctlText("kern.osversion")
         return [
             DiagnosticFact(id: "model", symbol: "iphone", title: "Model", value: machine() ?? "Unknown"),
@@ -240,7 +239,7 @@ final class Diagnostics: ObservableObject {
                            value: batteryTitle(level: device.batteryLevel, state: device.batteryState.rawValue),
                            note: lowPowerNote(process.isLowPowerModeEnabled)),
             DiagnosticFact(id: "screen", symbol: "display", title: "Screen",
-                           value: screenTitle(width: size.width, height: size.height, scale: scale,
+                           value: screenTitle(width: size.width, height: size.height,
                                               fps: screen?.maximumFramesPerSecond ?? 0),
                            note: housingNote(housing)),
         ]
