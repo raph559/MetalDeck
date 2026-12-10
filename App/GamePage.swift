@@ -194,7 +194,7 @@ struct GamePage: View {
 
     // The hero, the game's logo and state, Play and the facts, the tools, and the tabs.
     private func top(_ p: PageLayout) -> some View {
-        let heroHeight = p.size.width / 3.1
+        let heroHeight = CGFloat(pageHeroHeight(height: Double(p.size.height)))
         return ZStack(alignment: .topLeading) {
             hero(p, height: heroHeight)
             title(p)

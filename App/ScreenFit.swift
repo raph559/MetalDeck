@@ -61,6 +61,11 @@ func pageToolsRaised(left: Double, right: Double, tools: Int) -> Bool {
     return left + 400 + 760 + 40 > right - toolsWidth
 }
 
+// The game page's picture is as high as Steam's 3.1 to 1 art across the iPhone 16 Pro, times the screen's scale, so
+// the title, Play and the tabs stand where its shade is the mockup's on every screen; elsewhere the art fills it and
+// loses a little at its edges.
+func pageHeroHeight(height: Double) -> Double { 874 / 3.1 * screenScale(height: height) }
+
 // Game Info's screenshots stand two to a row beside the text, one when two would leave the text under 600 units.
 func infoShotColumns(width: Double) -> Int { width - 2 * 422 - 30 - 48 >= 600 ? 2 : 1 }
 
