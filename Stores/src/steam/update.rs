@@ -1,9 +1,9 @@
 //! Game updates: which installed games Steam has a newer public build for, and what an update does to the files a
-//! new build no longer lists. The install itself is `install::run` on the existing folder: the depot writer checks
-//! each chunk on disk and fetches only what differs.
+//! new build no longer lists. The install itself is `install::run` on the existing folder: the depot writer takes the
+//! chunks the installed build has at the same place as written, checks the others on disk and fetches what differs.
 
 use crate::steam::content_manifest::ContentManifest;
-use crate::steam::depot_downloader::{prepare_depot, PreparedDepot};
+use crate::steam::depot_downloader::{prepare_depot, DepotError, PreparedDepot};
 use crate::steam::depot_config::DepotConfigStore;
 use crate::steam::depot_writer::path_is_safe;
 use crate::steam::kv;
@@ -14,6 +14,7 @@ use crate::steam::register::LibraryRoot;
 use crate::steam::session::Session;
 use crate::steam::vdf;
 use serde_json::{json, Value};
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
@@ -144,13 +145,26 @@ pub fn installed_manifests(library: &LibraryRoot, app_id: u32) -> Vec<(u32, u64)
 }
 
 /// The depots an update leaves as they are: the manifest the build now lists is the one the game has installed, so
-/// nothing in them changed and they are neither read nor fetched again, as the client does. Only when the install was
-/// finished as the update began: an update stopped part way has already written over some of those files.
-pub fn unchanged_depots(before: &[(u32, u64)], now: &[(u32, u64)], finished_at_start: bool) -> Vec<(u32, u64)> {
-    if !finished_at_start {
+/// nothing in them changed and they are neither read nor fetched again, as the client does. Only when the files hold
+/// the installed build (`installed_on_disk`).
+pub fn unchanged_depots(before: &[(u32, u64)], now: &[(u32, u64)], installed_on_disk: bool) -> Vec<(u32, u64)> {
+    if !installed_on_disk {
         return Vec::new();
     }
     now.iter().copied().filter(|pair| before.contains(pair)).collect()
+}
+
+/// The files on disk hold the installed build `before` lists wherever this update leaves it as it is: the install was
+/// finished as the update began, or the run that began this same update found it finished and recorded these same
+/// manifests in the journal (`DepotConfigStore::set_update_from`) before it wrote anything. Runs of one update write
+/// only the chunks it changes. Without that record (a stop part way through an update toward another build, a journal
+/// iOS purged) any file may hold other bytes, so everything is read.
+pub fn installed_on_disk(finished_at_start: bool, recorded: Option<&BTreeMap<u32, u64>>, before: &[(u32, u64)]) -> bool {
+    if finished_at_start {
+        return true;
+    }
+    let before: BTreeMap<u32, u64> = before.iter().copied().collect();
+    !before.is_empty() && recorded == Some(&before)
 }
 
 /// The app's manifest reads as a finished install, as the update begins.
@@ -159,7 +173,8 @@ pub fn finished_install(library: &LibraryRoot, app_id: u32) -> bool {
         .is_some_and(|acf| crate::steam::register::state_is_finished(kv::get_u64(&acf, "StateFlags")))
 }
 
-fn same_name(name: &str) -> String {
+/// A path as the phone's volume tells paths apart: without case, either slash.
+pub fn same_name(name: &str) -> String {
     name.replace('\\', "/").to_lowercase()
 }
 
@@ -213,43 +228,72 @@ pub fn remove_files(root: &Path, names: &[String]) -> usize {
     removed
 }
 
-/// After an update's files are written: the files the old build had and the new one dropped come off the disk. The
-/// old manifests are fetched like the new ones, for the depots whose manifest changed; a depot whose old manifest
-/// can't be had keeps its files, and the update goes on.
+/// The installed build's manifests of the depots whose manifest the update changes (`now`), fetched like the new
+/// ones before anything is written: what they share with the new ones at the same place is not read again, and what
+/// they list and the new ones don't comes off the disk at the end. A depot whose manifest can't be had is left out, and
+/// the update goes on: its files are all read and none of them is removed. The journal keeps them, so a resumed run
+/// does not fetch them again.
 #[allow(clippy::too_many_arguments)]
-pub fn remove_dropped(
+pub fn fetch_installed(
     session: &Session,
     servers: &[CContentServerDirectoryServerInfo],
     journal: &DepotConfigStore,
     ca_bundle_path: &str,
     app_id: u32,
     before: &[(u32, u64)],
-    now: &[(PreparedDepot, u32)],
-    game_dir: &Path,
+    now: &[(u32, u64)],
     cancel: &AtomicBool,
     log: &dyn Fn(&str),
-) -> usize {
-    let mut old: Vec<PreparedDepot> = Vec::new();
-    for (depot, _) in now {
-        let Some(&(_, manifest_id)) = before.iter().find(|(id, _)| *id == depot.depot_id) else {
+) -> Result<Vec<PreparedDepot>, DepotError> {
+    let mut old = Vec::new();
+    for &(depot_id, manifest_id) in now {
+        let Some(&(_, installed)) = before.iter().find(|(id, _)| *id == depot_id) else {
             continue;
         };
-        if manifest_id == depot.manifest_id {
+        if installed == manifest_id {
             continue;
         }
-        match prepare_depot(session, servers, Some(journal), ca_bundle_path, app_id, depot.depot_id, manifest_id, cancel) {
+        match prepare_depot(session, servers, Some(journal), ca_bundle_path, app_id, depot_id, installed, cancel) {
             Ok(prepared) => old.push(prepared),
+            Err(DepotError::Cancelled) => return Err(DepotError::Cancelled),
             Err(err) => log(&format!(
-                "update: the files depot {} had before are not known ({}), so none of its dropped files are removed",
-                depot.depot_id,
+                "update: the files depot {depot_id} had before are not known ({}), so all of them are read and none \
+is removed",
                 err.message()
             )),
         }
     }
+    Ok(old)
+}
+
+/// Paths, as `same_name` gives them, that more than one depot lists, in the manifest it has now or the one it had
+/// (`manifests` holds both, by depot id): the file on disk may be either depot's, so neither is taken as written.
+pub fn contested_paths(manifests: &[(u32, &ContentManifest)]) -> HashSet<String> {
+    let mut owner: HashMap<String, u32> = HashMap::new();
+    let mut contested = HashSet::new();
+    for &(depot, manifest) in manifests {
+        for file in &manifest.files {
+            let name = same_name(&file.filename);
+            match owner.entry(name) {
+                Entry::Vacant(slot) => {
+                    slot.insert(depot);
+                }
+                Entry::Occupied(slot) if *slot.get() != depot => {
+                    contested.insert(slot.key().clone());
+                }
+                Entry::Occupied(_) => {}
+            }
+        }
+    }
+    contested
+}
+
+/// After an update's files are written: the files the old build had (`old`, from `fetch_installed`) and the new one
+/// dropped come off the disk.
+pub fn remove_dropped(old: &[PreparedDepot], now: &[(PreparedDepot, u32)], game_dir: &Path) -> usize {
     let old_manifests: Vec<&ContentManifest> = old.iter().map(|p| &p.manifest).collect();
     let new_manifests: Vec<&ContentManifest> = now.iter().map(|(p, _)| &p.manifest).collect();
-    let names = dropped_files(&old_manifests, &new_manifests);
-    remove_files(game_dir, &names)
+    remove_files(game_dir, &dropped_files(&old_manifests, &new_manifests))
 }
 
 #[cfg(test)]
@@ -342,6 +386,31 @@ mod tests {
     fn an_update_stopped_part_way_checks_every_depot_again() {
         let before = [(10, 100), (11, 110)];
         assert!(unchanged_depots(&before, &before, false).is_empty());
+    }
+
+    #[test]
+    fn the_files_hold_the_installed_build_only_when_the_update_began_on_a_finished_install() {
+        let before = [(10, 100), (11, 110)];
+        let recorded: BTreeMap<u32, u64> = before.iter().copied().collect();
+        assert!(installed_on_disk(true, None, &before), "first run of an update on a finished install");
+        assert!(installed_on_disk(false, Some(&recorded), &before), "the same update resumed");
+        let other: BTreeMap<u32, u64> = [(10, 100), (11, 111)].into_iter().collect();
+        assert!(!installed_on_disk(false, Some(&other), &before), "an update that began from another build");
+        assert!(!installed_on_disk(false, None, &before), "no record: a journal iOS purged, or an update stopped under an earlier MetalDeck");
+        assert!(!installed_on_disk(false, Some(&BTreeMap::new()), &[]));
+    }
+
+    #[test]
+    fn a_path_two_depots_list_before_or_now_is_contested() {
+        let base_now = manifest(&["bin/game", "data/lang.pak", "data/base.pak"]);
+        let base_before = manifest(&["bin/game", "data/base.pak", "data/old.pak"]);
+        let french_now = manifest(&["data/french.pak"]);
+        let french_before = manifest(&["Data/Lang.pak", "data/french.pak"]);
+        let dlc_now = manifest(&["dlc/maps.pak", "data/old.pak"]);
+        let all = [(10, &base_now), (11, &french_now), (12, &dlc_now), (10, &base_before), (11, &french_before)];
+        let mut contested: Vec<String> = contested_paths(&all).into_iter().collect();
+        contested.sort();
+        assert_eq!(contested, vec!["data/lang.pak".to_string(), "data/old.pak".to_string()]);
     }
 
     #[test]

@@ -6,15 +6,17 @@
 //! request window, host rotation and retries; this module is the sink (decrypt, decompress,
 //! Adler-32 check, positioned write). A chunk that appears several times in the manifest is
 //! fetched once and written to every place it belongs. On resume, chunks already on disk are
-//! read back and checked before anything is fetched.
+//! read back and checked before anything is fetched. An update takes the chunks the installed
+//! build already has at the same place as written, as the Steam client does, and reads the rest.
 
 use crate::fetch_core::{run_fetch, FetchItem, FetchOptions, FetchSink, SinkError};
 use crate::steam::cdn;
-use crate::steam::content_manifest::{ChunkData, ContentManifest};
+use crate::steam::content_manifest::{ChunkData, ContentManifest, FileMapping};
 use crate::steam::depot_chunk::{process_depot_chunk, steam_adler_hash};
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
+use crate::steam::update::same_name;
 use sha1::{Digest, Sha1};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -45,6 +47,21 @@ pub struct DepotWriteRequest<'a> {
     pub free_bytes: Option<u64>,
     /// Where the bytes read and written count: the game's downloads.
     pub traffic: &'static crate::traffic::Traffic,
+    /// For an update, the build on disk; None reads back every chunk a file on disk should have.
+    pub installed: Option<Installed<'a>>,
+}
+
+/// What an update knows of the build on disk for one depot.
+#[derive(Clone, Copy, Debug)]
+pub struct Installed<'a> {
+    /// The installed build's manifest of this depot, filenames decrypted.
+    pub manifest: &'a ContentManifest,
+    /// Paths, as `same_name` gives them, that another depot of the game lists too, before or now: which depot's
+    /// bytes are on disk is not known, so they are read.
+    pub contested: &'a HashSet<String>,
+    /// An earlier run of this update stopped part way. It wrote only chunks the update changes, so a file with one is
+    /// read whole and a file without one is left as it is.
+    pub resumed: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -92,6 +109,72 @@ pub fn depot_total_bytes(manifest: &ContentManifest) -> u64 {
 
 fn is_regular(flags: u32, linktarget: &str) -> bool {
     linktarget.is_empty() && (flags & DEPOT_FILE_FLAG_DIRECTORY) == 0
+}
+
+/// Per file and chunk of `new`: `old` has the file under the same name and with the same size, and the same chunk
+/// (SHA-1 and length) at the same offset. A name either manifest lists twice, case aside, is never matched.
+pub fn unchanged_chunks(old: &ContentManifest, new: &ContentManifest) -> Vec<Vec<bool>> {
+    fn once(manifest: &ContentManifest) -> HashMap<String, usize> {
+        let mut count = HashMap::new();
+        for file in &manifest.files {
+            *count.entry(same_name(&file.filename)).or_insert(0) += 1;
+        }
+        count
+    }
+    let (old_count, new_count) = (once(old), once(new));
+    let before: HashMap<&str, &FileMapping> = old
+        .files
+        .iter()
+        .filter(|f| old_count.get(&same_name(&f.filename)) == Some(&1))
+        .map(|f| (f.filename.as_str(), f))
+        .collect();
+    new.files
+        .iter()
+        .map(|file| {
+            let unmatched = vec![false; file.chunks.len()];
+            if new_count.get(&same_name(&file.filename)) != Some(&1) || !is_regular(file.flags, &file.linktarget) {
+                return unmatched;
+            }
+            let Some(old_file) = before.get(file.filename.as_str()) else {
+                return unmatched;
+            };
+            if old_file.size != file.size || !is_regular(old_file.flags, &old_file.linktarget) {
+                return unmatched;
+            }
+            let at: HashMap<u64, &ChunkData> = old_file.chunks.iter().map(|c| (c.offset, c)).collect();
+            file.chunks
+                .iter()
+                .map(|chunk| {
+                    chunk.cb_original > 0
+                        && at
+                            .get(&chunk.offset)
+                            .is_some_and(|was| was.sha == chunk.sha && was.cb_original == chunk.cb_original)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The chunks taken as on disk without reading them: unchanged since the installed build, in a file whose length on
+/// disk is its size and that no other depot lists. After a stop part way, a file with any changed chunk is read whole.
+fn trusted_chunks(manifest: &ContentManifest, installed: &Installed<'_>, on_disk: &[u64]) -> Vec<Vec<bool>> {
+    manifest
+        .files
+        .iter()
+        .zip(unchanged_chunks(installed.manifest, manifest))
+        .zip(on_disk)
+        .map(|((file, unchanged), &len)| {
+            let whole = unchanged.iter().all(|&same| same);
+            if len != file.size
+                || installed.contested.contains(&same_name(&file.filename))
+                || (installed.resumed && !whole)
+            {
+                vec![false; unchanged.len()]
+            } else {
+                unchanged
+            }
+        })
+        .collect()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -242,6 +325,8 @@ struct Prepared {
     files: DepotFiles,
     chunks: Vec<UniqueChunk>,
     bytes_verified: u64,
+    /// Of those, bytes an update took as on disk without reading them.
+    bytes_trusted: u64,
     total: u64,
 }
 
@@ -340,10 +425,15 @@ fn prepare(
         }
     }
 
+    let trusted = match &request.installed {
+        Some(installed) => trusted_chunks(manifest, installed, &existing),
+        None => manifest.files.iter().map(|f| vec![false; f.chunks.len()]).collect(),
+    };
     let verified = verify_existing(
         manifest,
         &slots,
         &existing,
+        &trusted,
         &root,
         request.process_workers,
         cancel,
@@ -355,6 +445,7 @@ fn prepare(
         });
     }
     let mut bytes_verified = 0u64;
+    let mut bytes_trusted = 0u64;
     let mut chunks: Vec<UniqueChunk> = Vec::new();
     let mut by_sha: HashMap<Vec<u8>, usize> = HashMap::new();
     for (file_idx, file) in manifest.files.iter().enumerate() {
@@ -365,6 +456,9 @@ fn prepare(
         for (chunk_idx, chunk) in file.chunks.iter().enumerate() {
             if verified[file_idx].get(chunk_idx).copied().unwrap_or(false) {
                 bytes_verified += chunk.cb_original as u64;
+                if trusted[file_idx][chunk_idx] {
+                    bytes_trusted += chunk.cb_original as u64;
+                }
                 continue;
             }
             remaining += 1;
@@ -410,6 +504,7 @@ fn prepare(
         files,
         chunks,
         bytes_verified,
+        bytes_trusted,
         total,
     })
 }
@@ -428,6 +523,7 @@ pub fn write_depot(
         files,
         chunks,
         bytes_verified,
+        bytes_trusted,
         total,
     } = match prepare(request, cancel) {
         Ok(prepared) => prepared,
@@ -438,7 +534,8 @@ pub fn write_depot(
     }
     progress(bytes_verified);
     log(&format!(
-        "depot={} files={} unique_chunks={} verified_bytes={bytes_verified} total_bytes={total}",
+        "depot={} files={} unique_chunks={} verified_bytes={bytes_verified} trusted_bytes={bytes_trusted} \
+total_bytes={total}",
         manifest.metadata.depot_id,
         manifest.files.len(),
         chunks.len()
@@ -530,23 +627,21 @@ pub fn write_depot(
     }
 }
 
-/// Per file, per chunk: is the chunk already correct on disk? Only files that already have bytes
-/// are read; a fresh install skips this entirely.
+/// Per file, per chunk: is the chunk already correct on disk? A `trusted` chunk is taken as it is;
+/// only files that already have bytes and a chunk left to check are read, so a fresh install skips
+/// this entirely.
 fn verify_existing(
     manifest: &ContentManifest,
     slots: &[FileSlot],
     existing: &[u64],
+    trusted: &[Vec<bool>],
     root: &Path,
     workers: usize,
     cancel: &AtomicBool,
 ) -> Vec<Vec<bool>> {
-    let mut out: Vec<Vec<bool>> = manifest
-        .files
-        .iter()
-        .map(|f| vec![false; f.chunks.len()])
-        .collect();
+    let mut out: Vec<Vec<bool>> = trusted.to_vec();
     let todo: Vec<usize> = (0..manifest.files.len())
-        .filter(|&i| existing[i] > 0 && !manifest.files[i].chunks.is_empty())
+        .filter(|&i| existing[i] > 0 && trusted[i].iter().any(|&taken| !taken))
         .collect();
     if todo.is_empty() {
         return out;
@@ -572,8 +667,11 @@ fn verify_existing(
                         continue;
                     };
                     let chunks = &manifest.files[idx].chunks;
-                    let mut flags = vec![false; chunks.len()];
+                    let mut flags = trusted[idx].clone();
                     for (flag, chunk) in flags.iter_mut().zip(chunks) {
+                        if *flag {
+                            continue;
+                        }
                         if cancel.load(Ordering::Relaxed) {
                             break;
                         }
@@ -777,9 +875,10 @@ mod tests {
             mode: 0o644,
         }];
         let root = fs::canonicalize(&dir).unwrap();
-        let flags = verify_existing(&manifest, &slots, &[10], &root, 2, &AtomicBool::new(false));
+        let none = [vec![false, false]];
+        let flags = verify_existing(&manifest, &slots, &[10], &none, &root, 2, &AtomicBool::new(false));
         assert_eq!(flags, vec![vec![true, false]]);
-        let cancelled = verify_existing(&manifest, &slots, &[10], &root, 2, &AtomicBool::new(true));
+        let cancelled = verify_existing(&manifest, &slots, &[10], &none, &root, 2, &AtomicBool::new(true));
         assert_eq!(cancelled, vec![vec![false, false]]);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -820,6 +919,7 @@ mod tests {
             process_workers: 1,
             free_bytes: Some(1 << 51),
             traffic: &crate::traffic::DOWNLOADS,
+            installed: None,
         };
         let refused = prepare(&request, &AtomicBool::new(false)).err().and_then(|o| o.error);
         let _ = fs::remove_dir_all(&dir);
@@ -840,6 +940,7 @@ mod tests {
             process_workers: 1,
             free_bytes: Some(100 << 20),
             traffic: &crate::traffic::DOWNLOADS,
+            installed: None,
         };
         let refused = prepare(&request, &AtomicBool::new(false)).err().and_then(|o| o.error);
         let _ = fs::remove_dir_all(&dir);
@@ -929,6 +1030,7 @@ mod tests {
             process_workers: 2,
             free_bytes: None,
             traffic: &crate::traffic::DOWNLOADS,
+            installed: None,
         };
         let cancel = AtomicBool::new(false);
         let prepared = prepare(&request, &cancel).unwrap();
@@ -1002,6 +1104,140 @@ mod tests {
                 offset: 5
             }]
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn file(name: &str, size: u64, chunks: Vec<ChunkData>) -> FileMapping {
+        FileMapping {
+            filename: name.into(),
+            size,
+            chunks,
+            ..Default::default()
+        }
+    }
+
+    fn files(list: Vec<FileMapping>) -> ContentManifest {
+        ContentManifest {
+            files: list,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_chunk_is_unchanged_only_at_the_same_place_in_a_file_of_the_same_size() {
+        let old = files(vec![
+            file("bin/game", 10, vec![chunk(b"hello", 0), chunk(b"world", 5)]),
+            file("data/grown.pak", 5, vec![chunk(b"aaaaa", 0)]),
+            file("data/moved.pak", 10, vec![chunk(b"aaaaa", 0), chunk(b"bbbbb", 5)]),
+            file("Twice.txt", 5, vec![chunk(b"twice", 0)]),
+            file("twice.txt", 5, vec![chunk(b"twice", 0)]),
+            file("dup.txt", 5, vec![chunk(b"dupes", 0)]),
+        ]);
+        let new = files(vec![
+            file("bin/game", 10, vec![chunk(b"hello", 0), chunk(b"WORLD", 5)]),
+            file("data/grown.pak", 10, vec![chunk(b"aaaaa", 0), chunk(b"ccccc", 5)]),
+            file("data/moved.pak", 10, vec![chunk(b"bbbbb", 0), chunk(b"aaaaa", 5)]),
+            file("data/new.pak", 5, vec![chunk(b"hello", 0)]),
+            file("Twice.txt", 5, vec![chunk(b"twice", 0)]),
+            file("dup.txt", 5, vec![chunk(b"dupes", 0)]),
+            file("DUP.TXT", 5, vec![chunk(b"dupes", 0)]),
+            FileMapping {
+                filename: "bin".into(),
+                flags: DEPOT_FILE_FLAG_DIRECTORY,
+                ..Default::default()
+            },
+        ]);
+        assert_eq!(
+            unchanged_chunks(&old, &new),
+            vec![
+                vec![true, false],
+                vec![false, false],
+                vec![false, false],
+                vec![false],
+                vec![false],
+                vec![false],
+                vec![false],
+                vec![],
+            ]
+        );
+    }
+
+    #[test]
+    fn an_update_takes_unchanged_chunks_as_written_and_reads_the_rest() {
+        let dir = space_dir("trust");
+        fs::create_dir_all(&dir).unwrap();
+        let installed = files(vec![
+            file("keep.bin", 10, vec![chunk(b"hello", 0), chunk(b"world", 5)]),
+            file("patch.bin", 10, vec![chunk(b"aaaaa", 0), chunk(b"bbbbb", 5)]),
+            file("missing.bin", 5, vec![chunk(b"mmmmm", 0)]),
+            file("other.bin", 5, vec![chunk(b"ooooo", 0)]),
+        ]);
+        let manifest = files(vec![
+            file("keep.bin", 10, vec![chunk(b"hello", 0), chunk(b"world", 5)]),
+            file("patch.bin", 10, vec![chunk(b"aaaaa", 0), chunk(b"ccccc", 5)]),
+            file("missing.bin", 5, vec![chunk(b"mmmmm", 0)]),
+            file("other.bin", 5, vec![chunk(b"ooooo", 0)]),
+        ]);
+        // Wrong bytes where the build on disk should have them show which chunks are read: a chunk taken as written
+        // is neither read nor fetched again.
+        fs::write(dir.join("keep.bin"), b"HELLOworld").unwrap();
+        fs::write(dir.join("patch.bin"), b"AAAAAbbbbb").unwrap();
+        fs::write(dir.join("other.bin"), b"OOOOO").unwrap();
+        let contested: HashSet<String> = [same_name("Other.bin")].into_iter().collect();
+        let request = |resumed: Option<bool>| DepotWriteRequest {
+            manifest: &manifest,
+            depot_key: &[3u8; 32],
+            servers: &[],
+            target_dir: &dir,
+            ca_bundle_path: "",
+            max_workers: 1,
+            process_workers: 2,
+            free_bytes: None,
+            traffic: &crate::traffic::DOWNLOADS,
+            installed: resumed.map(|resumed| Installed {
+                manifest: &installed,
+                contested: &contested,
+                resumed,
+            }),
+        };
+        let fetched = |prepared: &Prepared| -> Vec<(String, u64)> {
+            let mut list: Vec<(String, u64)> = prepared
+                .chunks
+                .iter()
+                .flat_map(|c| c.targets.iter())
+                .map(|t| (manifest.files[t.file_idx as usize].filename.clone(), t.offset))
+                .collect();
+            list.sort();
+            list
+        };
+        let cancel = AtomicBool::new(false);
+
+        let update = prepare(&request(Some(false)), &cancel).unwrap();
+        assert_eq!((update.bytes_trusted, update.bytes_verified), (15, 15));
+        assert_eq!(
+            fetched(&update),
+            vec![("missing.bin".into(), 0), ("other.bin".into(), 0), ("patch.bin".into(), 5)]
+        );
+        assert_eq!(fs::read(dir.join("keep.bin")).unwrap(), b"HELLOworld", "a file taken as written is left as it is");
+        drop(update);
+
+        // After a stop part way, a file the update changes may have been written anywhere it changes: read whole.
+        let resumed = prepare(&request(Some(true)), &cancel).unwrap();
+        assert_eq!((resumed.bytes_trusted, resumed.bytes_verified), (10, 10));
+        assert_eq!(
+            fetched(&resumed),
+            vec![
+                ("missing.bin".into(), 0),
+                ("other.bin".into(), 0),
+                ("patch.bin".into(), 0),
+                ("patch.bin".into(), 5)
+            ]
+        );
+        drop(resumed);
+
+        let checked = prepare(&request(None), &cancel).unwrap();
+        assert_eq!((checked.bytes_trusted, checked.bytes_verified), (0, 5));
+        assert_eq!(fetched(&checked).len(), 5);
         let _ = fs::remove_dir_all(&dir);
     }
 

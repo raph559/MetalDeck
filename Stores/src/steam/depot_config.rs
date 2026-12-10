@@ -1,9 +1,10 @@
 //! Resume journal for one app's download, kept in a caller-given app-private directory (never in
 //! the game folder, which must end up exactly like one the Steam client made).
 //!
-//! Layout of `<journal_root>/<appid>/`: `depot.config` (JSON: the build the journal belongs to and
-//! the finished manifest per depot, or the in-progress sentinel while a depot is being written)
-//! and `<depot>_<manifest>.manifest` (the raw CDN manifest, so a resumed run does not refetch it).
+//! Layout of `<journal_root>/<appid>/`: `depot.config` (JSON: the build the journal belongs to,
+//! the finished manifest per depot, or the in-progress sentinel while a depot is being written,
+//! and for an update the manifests it started from) and `<depot>_<manifest>.manifest` (the raw CDN
+//! manifest, so a resumed run does not refetch it).
 
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -22,6 +23,7 @@ pub struct DepotConfigStore {
     dir: PathBuf,
     build_id: u64,
     installed: BTreeMap<u32, u64>,
+    update_from: Option<BTreeMap<u32, u64>>,
 }
 
 impl DepotConfigStore {
@@ -33,6 +35,7 @@ impl DepotConfigStore {
             dir,
             build_id,
             installed: BTreeMap::new(),
+            update_from: None,
         };
         let Ok(text) = fs::read_to_string(store.config_path()) else {
             return store;
@@ -52,6 +55,11 @@ impl DepotConfigStore {
                 }
             }
         }
+        store.update_from = value.get("updateFrom").and_then(Value::as_object).map(|obj| {
+            obj.iter()
+                .filter_map(|(key, value)| Some((key.parse::<u32>().ok()?, value.as_u64()?)))
+                .collect()
+        });
         store
     }
 
@@ -79,6 +87,19 @@ impl DepotConfigStore {
         self.save()
     }
 
+    /// The depot → manifest pairs this update started from, as recorded by `set_update_from`.
+    pub fn update_from(&self) -> Option<&BTreeMap<u32, u64>> {
+        self.update_from.as_ref()
+    }
+
+    /// Records the installed build an update starts from, before its first write, by a run that found the install
+    /// finished: a later run of the same update that finds the same pairs knows the files hold that build wherever
+    /// the update leaves them as they are.
+    pub fn set_update_from(&mut self, pairs: &[(u32, u64)]) -> bool {
+        self.update_from = Some(pairs.iter().copied().collect());
+        self.save()
+    }
+
     pub fn read_cached_manifest(&self, depot_id: u32, manifest_id: u64) -> Option<Vec<u8>> {
         let bytes = fs::read(self.manifest_cache_path(depot_id, manifest_id)).ok()?;
         (!bytes.is_empty()).then_some(bytes)
@@ -96,6 +117,7 @@ impl DepotConfigStore {
     /// Removes the whole journal directory (after a successful install, or when it is stale).
     pub fn discard(&mut self) {
         self.installed.clear();
+        self.update_from = None;
         let _ = fs::remove_dir_all(&self.dir);
     }
 
@@ -109,10 +131,16 @@ impl DepotConfigStore {
             .iter()
             .map(|(depot, manifest)| (depot.to_string(), json!(manifest)))
             .collect();
-        let Ok(bytes) = serde_json::to_string_pretty(&json!({
+        let mut config = json!({
             "buildId": self.build_id,
             "installedManifestIDs": ids,
-        })) else {
+        });
+        if let Some(from) = &self.update_from {
+            let from: serde_json::Map<String, Value> =
+                from.iter().map(|(depot, manifest)| (depot.to_string(), json!(manifest))).collect();
+            config["updateFrom"] = Value::Object(from);
+        }
+        let Ok(bytes) = serde_json::to_string_pretty(&config) else {
             return false;
         };
         atomic_write_synced(&self.config_path(), bytes.as_bytes())
@@ -176,6 +204,22 @@ mod tests {
         let other_build = DepotConfigStore::load(&dir, 1);
         assert!(!other_build.is_installed(291551, 4224536525702420323));
         assert!(!dir.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_build_an_update_started_from_stays_with_its_journal_only() {
+        let root = temp_dir("update_from");
+        let dir = app_journal_dir(&root, 394360);
+        let mut store = DepotConfigStore::load(&dir, 27269202);
+        assert_eq!(store.update_from(), None);
+        assert!(store.set_update_from(&[(394361, 11), (394363, 33)]));
+        assert!(store.begin_depot(394361));
+        let loaded = DepotConfigStore::load(&dir, 27269202);
+        let expected: BTreeMap<u32, u64> = [(394361, 11), (394363, 33)].into_iter().collect();
+        assert_eq!(loaded.update_from(), Some(&expected));
+        assert_eq!(DepotConfigStore::load(&dir, 27269203).update_from(), None, "another build is another update");
+        assert_eq!(DepotConfigStore::load(&dir, 27269202).update_from(), None, "and its journal went with it");
         let _ = fs::remove_dir_all(&root);
     }
 

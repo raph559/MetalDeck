@@ -3,8 +3,10 @@
 //! register everything the way the Steam client does. The resume journal lives in the
 //! caller-given journal directory and is removed once the game is registered.
 
+use crate::steam::content_manifest::ContentManifest;
 use crate::steam::depot_config::{app_journal_dir, DepotConfigStore};
 use crate::steam::depot_downloader::{download_prepared, prepare_depot, DepotError, PreparedDepot};
+use crate::steam::depot_writer::Installed;
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
 use crate::steam::plan::{AppPlan, TargetOs};
 use crate::steam::register::{self, InstalledDepot, LibraryRoot, SharedInstall, Takeover};
@@ -368,6 +370,18 @@ pub fn run(
             Err(err) => return fail(err.message()),
         }
     }
+    let now: Vec<(u32, u64)> = game_depots.iter().map(|(p, _)| (p.depot_id, p.manifest_id)).collect();
+    let installed_before = if updating {
+        let fetched = update::fetch_installed(
+            session, &game_servers, &journal, &req.ca_bundle_path, req.app_id, &before, &now, cancel, &log,
+        );
+        match fetched {
+            Ok(old) => old,
+            Err(err) => return fail(err.message()),
+        }
+    } else {
+        Vec::new()
+    };
 
     let mut shared_jobs: Vec<(PreparedDepot, SharedInstall)> = Vec::new();
     let mut shared_present: Vec<(u32, u32)> = Vec::new();
@@ -451,12 +465,32 @@ pub fn run(
     progress.save = Some(Box::new(move |done| {
         let _ = register::record_downloaded(&library, app_id, share(done, total, to_download));
     }));
-    // A depot the update leaves as it was counts as done, as one a stopped run finished does.
+    let holds_installed = updating && update::installed_on_disk(finished_at_start, journal.update_from(), &before);
+    if updating && finished_at_start && !journal.set_update_from(&before) {
+        log("update: the build it starts from is not recorded, so a stopped run reads every file again");
+    }
+    let contested = if holds_installed {
+        let lists: Vec<(u32, &ContentManifest)> = game_depots
+            .iter()
+            .map(|(p, _)| p)
+            .chain(&installed_before)
+            .map(|p| (p.depot_id, &p.manifest))
+            .collect();
+        update::contested_paths(&lists)
+    } else {
+        Default::default()
+    };
     if updating {
-        let now: Vec<(u32, u64)> = game_depots.iter().map(|(p, _)| (p.depot_id, p.manifest_id)).collect();
-        for (depot, manifest) in update::unchanged_depots(&before, &now, finished_at_start) {
-            journal.finish_depot(depot, manifest);
-        }
+        log(&format!(
+            "update: installed build on disk={holds_installed} finished_at_start={finished_at_start} \
+installed_manifests={} contested_paths={}",
+            installed_before.len(),
+            contested.len()
+        ));
+    }
+    // A depot the update leaves as it was counts as done, as one a stopped run finished does.
+    for (depot, manifest) in update::unchanged_depots(&before, &now, holds_installed) {
+        journal.finish_depot(depot, manifest);
     }
     for (prepared, _) in &game_depots {
         if journal.is_installed(prepared.depot_id, prepared.manifest_id) {
@@ -475,6 +509,14 @@ pub fn run(
         }
         journal.begin_depot(prepared.depot_id);
         let report = depot_reporter(&progress);
+        let installed = installed_before
+            .iter()
+            .find(|old| holds_installed && old.depot_id == prepared.depot_id)
+            .map(|old| Installed {
+                manifest: &old.manifest,
+                contested: &contested,
+                resumed: !finished_at_start,
+            });
         let outcome = download_prepared(
             prepared,
             &game_servers,
@@ -484,6 +526,7 @@ pub fn run(
             process_workers,
             req.free_bytes,
             crate::traffic::game(req.app_id),
+            installed,
             cancel,
             &report,
             &log,
@@ -535,6 +578,7 @@ pub fn run(
             process_workers,
             req.free_bytes,
             crate::traffic::game(req.app_id),
+            None,
             cancel,
             &report,
             &log,
@@ -552,9 +596,7 @@ pub fn run(
 
     progress.phase(PHASE_REGISTERING);
     if updating {
-        let removed = update::remove_dropped(
-            session, &game_servers, &journal, ca, req.app_id, &before, &game_depots, &game_dir, cancel, &log,
-        );
+        let removed = update::remove_dropped(&installed_before, &game_depots, &game_dir);
         log(&format!("update: {removed} file(s) the new build dropped removed"));
         if cancelled() {
             progress.stopped();

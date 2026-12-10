@@ -4,7 +4,7 @@
 use crate::steam::cdn;
 use crate::steam::content_manifest::ContentManifest;
 use crate::steam::depot_config::DepotConfigStore;
-use crate::steam::depot_writer::{write_depot, DepotWriteOutcome, DepotWriteRequest};
+use crate::steam::depot_writer::{write_depot, DepotWriteOutcome, DepotWriteRequest, Installed};
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
 use crate::steam::session::{CodeResolution, KeyResolution, Session};
 use std::path::Path;
@@ -150,6 +150,7 @@ pub fn download_prepared(
     process_workers: usize,
     free_bytes: Option<u64>,
     traffic: &'static crate::traffic::Traffic,
+    installed: Option<Installed<'_>>,
     cancel: &AtomicBool,
     progress: &(dyn Fn(u64) + Sync),
     log: &(dyn Fn(&str) + Sync),
@@ -164,6 +165,7 @@ pub fn download_prepared(
         process_workers,
         free_bytes,
         traffic,
+        installed,
     };
     write_depot(&request, cancel, progress, log)
 }
