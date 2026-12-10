@@ -168,6 +168,42 @@ struct MenuGameCardSize: Equatable {
     }
 }
 
+// The recent games' covers the side menu draws under its rows, in order.
+struct MenuCovers: Equatable {
+    var games: [UInt32] = []
+    var columns = 1
+}
+
+// The controller's move in the side menu. Its focus counts the rows from the top, then the covers line by line; over a
+// game there are only rows.
+func menuMove(_ focus: Int, _ direction: Direction, rows: Int, covers: MenuCovers, inGame: Bool) -> Int {
+    let count = inGame ? 0 : covers.games.count
+    let focus = min(max(focus, 0), rows + count - 1)
+    guard focus >= rows else {
+        switch direction {
+        case .up: return max(focus - 1, 0)
+        case .down: return min(focus + 1, rows + count - 1)
+        case .left, .right: return focus
+        }
+    }
+    let columns = max(covers.columns, 1)
+    let cover = focus - rows
+    let column = cover % columns, line = cover / columns
+    switch direction {
+    case .up: return line == 0 ? rows - 1 : focus - columns
+    // A shorter last line takes the focus on its last cover.
+    case .down: return line < (count - 1) / columns ? rows + min(cover + columns, count - 1) : focus
+    case .left: return column > 0 ? focus - 1 : focus
+    case .right: return column < columns - 1 && cover + 1 < count ? focus + 1 : focus
+    }
+}
+
+// The game whose cover the focus is on, if it is on one.
+func menuCover(_ focus: Int, rows: Int, covers: MenuCovers, inGame: Bool) -> UInt32? {
+    let index = focus - rows
+    return !inGame && covers.games.indices.contains(index) ? covers.games[index] : nil
+}
+
 // The update mark takes its host's size, the scale of its cover, but never under 0.9 of its smallest size on the iPhone
 // 16 Pro, the Library's.
 func updateBadgeSide(_ side: Double) -> Double { max(side, 0.9 * 49 * 402 / 1376) }

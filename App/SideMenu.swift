@@ -47,6 +47,38 @@ extension PowerItem {
     }
 }
 
+// The recent covers the side menu draws now, for the controller to move over.
+@MainActor
+private final class ShownCovers {
+    static let shared = ShownCovers()
+    var covers = MenuCovers()
+}
+
+// The controller in the side menu: its rows, then the recent covers under them.
+extension InputRouter {
+    func moveInMenu(_ direction: Direction, rows: Int, inGame: Bool) {
+        let next = menuMove(state.menuFocus, direction, rows: rows, covers: ShownCovers.shared.covers, inGame: inGame)
+        if next != state.menuFocus { Feedback.play(.move) }
+        state.menuFocus = next
+    }
+
+    func openMenuCover(rows: Int, inGame: Bool) {
+        guard let id = menuCover(state.menuFocus, rows: rows, covers: ShownCovers.shared.covers, inGame: inGame),
+              let game = state.library.games[id] else { return }
+        state.openFromMenu(game, service: service)
+    }
+}
+
+extension HomeState {
+    // A recent game's cover, touched or pressed with the controller: its page.
+    func openFromMenu(_ game: Game, service: SteamService) {
+        Feedback.play(.select)
+        service.log?("MetalDeck: opened \(game.name) from the side menu")
+        menuOpen = false
+        page = game.id
+    }
+}
+
 // The Power panel's choices now: restarting the runtime only with nothing running, starting or checking.
 @MainActor
 func currentPowerItems(state: HomeState, service: SteamService, inGame: Bool) -> [PowerItem] {
@@ -205,7 +237,30 @@ struct SideMenu: View {
         .overlay(alignment: .trailing) {
             Color(hex: 0xb4d6ff, opacity: 0.145).frame(width: u.line(3))
         }
-        .onAppear { shown = true }
+        .onAppear {
+            shown = true
+            publish(shownCovers)
+        }
+        .onChange(of: shownCovers) { publish($0) }
+    }
+
+    // The games under the rows, as many as this screen has room for; none over a game.
+    private var recent: (games: [Game], grid: MenuRecentGrid)? {
+        guard !inGame else { return nil }
+        let games = state.library.recent.filter(\.canRunHere)
+        guard let grid = layout.metrics.recentGrid(games: games.count) else { return nil }
+        return (Array(games.prefix(grid.count)), grid)
+    }
+
+    private var shownCovers: MenuCovers {
+        recent.map { MenuCovers(games: $0.games.map(\.id), columns: $0.grid.columns) } ?? MenuCovers()
+    }
+
+    private func publish(_ covers: MenuCovers) {
+        ShownCovers.shared.covers = covers
+        // Covers that went from under the focus take it back with them.
+        let last = sideMenuItems(inGame: inGame).count + covers.games.count - 1
+        if state.menuFocus > last { state.menuFocus = last }
     }
 
     private func entrance(delay: Double) -> Entrance {
@@ -256,14 +311,12 @@ struct SideMenu: View {
             if let game, let size = u.metrics.gameCard(facts: gameFacts(game).count, hasArt: game.art.hero != nil) {
                 GameCard(game: game, size: size, facts: { gameFacts(game) }, layout: u)
             }
-        } else {
-            let recent = state.library.recent.filter(\.canRunHere)
-            if let grid = u.metrics.recentGrid(games: recent.count) {
-                RecentCovers(games: Array(recent.prefix(grid.count)), grid: grid, service: service, layout: u) { game in
-                    Feedback.play(.select)
-                    state.menuOpen = false
-                    state.page = game.id
-                }
+        } else if let recent {
+            let cover = state.menuFocus - sideMenuItems(inGame: false).count
+            RecentCovers(games: recent.games, grid: recent.grid,
+                         focus: pad.connected && recent.games.indices.contains(cover) ? cover : nil,
+                         service: service, layout: u) { game in
+                state.openFromMenu(game, service: service)
             }
         }
     }
@@ -436,10 +489,12 @@ private struct SectionTitle: View {
     }
 }
 
-// Away from a game, on a screen with room: the games played last, a touch from their page.
+// Away from a game, on a screen with room: the games played last, a touch or a press from their page.
 private struct RecentCovers: View {
     let games: [Game]
     let grid: MenuRecentGrid
+    // The cover the controller is on.
+    let focus: Int?
     @ObservedObject var service: SteamService
     let layout: MenuLayout
     let open: (Game) -> Void
@@ -467,8 +522,27 @@ private struct RecentCovers: View {
             // The covers move to their new places; with Reduce Motion they fade to them.
             .id(calm ? games.map(\.id) : [])
             .transition(.opacity)
+            .background(alignment: .topLeading) { ring }
         }
         .animation(calm ? .easeOut(duration: 0.2) : .spring(response: 0.4, dampingFraction: 0.85), value: games.map(\.id))
+    }
+
+    // The home's ring, which glides to the aimed cover; with Reduce Motion it fades from one to the next.
+    private var ring: some View {
+        let u = layout
+        let size = CGSize(width: u(grid.coverWidth), height: u(grid.coverHeight))
+        return ZStack(alignment: .topLeading) {
+            if let focus {
+                // The home draws it for its focused cover, 487 of its units high.
+                SelectionFrame(cover: size, unit: size.height / 487, corner: u(20))
+                    .frame(width: size.width, height: size.height)
+                    .offset(x: CGFloat(focus % grid.columns) * u(grid.coverWidth + MenuMetrics.coverSpacing),
+                            y: CGFloat(focus / grid.columns) * u(grid.coverHeight + MenuMetrics.coverSpacing))
+                    .id(calm ? focus : 0)
+                    .transition(.opacity)
+            }
+        }
+        .animation(calm ? .easeOut(duration: 0.18) : .spring(response: 0.28, dampingFraction: 0.82), value: focus)
     }
 
     private func cover(_ game: Game) -> some View {

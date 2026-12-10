@@ -236,7 +236,7 @@ final class InputRouter: HomeActions {
         let step = direction == .up || direction == .left ? -1 : 1
         switch inputTarget(context) {
         case .menu:
-            if vertical { moveFocus(&state.menuFocus, by: step, count: menuItems.count) }
+            moveInMenu(direction, rows: menuItems.count, inGame: menuOverGame)
         case .power:
             guard vertical else { break }
             let next = movePowerFocus(state.powerFocus, by: step, in: power)
@@ -333,7 +333,11 @@ final class InputRouter: HomeActions {
             switch button {
             case .a:
                 let items = menuItems
-                if items.indices.contains(state.menuFocus) { choose(items[state.menuFocus]) }
+                if items.indices.contains(state.menuFocus) {
+                    choose(items[state.menuFocus])
+                } else {
+                    openMenuCover(rows: items.count, inGame: menuOverGame)
+                }
             case .b, .menu: closeMenu()
             default: break
             }
