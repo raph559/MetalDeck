@@ -58,15 +58,20 @@ enum TouchValue: CaseIterable {
     }
 
     // The value a typed number sets, held to the range; nothing typed sets nothing.
-    func parse(_ typed: String, scale: Double) -> Double? {
+    // The number shown for `current` sets `current` itself: a size kept in another screen's points isn't rounded to
+    // this one's by being set again as it shows.
+    func parse(_ typed: String, scale: Double, keeping current: Double? = nil) -> Double? {
         guard let number = Int(fieldText(typed)) else { return nil }
+        if let current, number == self.number(current, scale: scale) { return current }
         return clamped(Double(number) / (percent ? 100 : scale))
     }
 
-    // A finger dragged sideways along the field: an on-screen point a point, or a percent every two points.
+    // A finger dragged sideways along the field: an on-screen point a point, or a percent every two points. Until the
+    // number shown changes, the value stays as it was.
     func dragged(from value: Double, by points: Double, scale: Double) -> Double {
-        if percent { return clamped((value * 100 + points / 2).rounded() / 100) }
-        return clamped((value * scale + points).rounded() / scale)
+        let shown = percent ? (value * 100 + points / 2).rounded() : (value * scale + points).rounded()
+        if Int(shown) == number(value, scale: scale) { return value }
+        return clamped(shown / (percent ? 100 : scale))
     }
 
     func value(of control: TouchControl) -> Double {

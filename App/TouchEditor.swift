@@ -347,10 +347,8 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
     }
 
     private func control(at point: CGPoint) -> TouchControl? {
-        model.layout.controls.last { control in
-            guard let view = views[control.id] else { return false }
-            return controlContains(control, frame: view.frame, point: point, margin: 6)
-        }
+        touchedControl(model.layout.controls.compactMap { control in views[control.id].map { (control, $0.frame) } },
+                       at: point, margin: 6)
     }
 
     override func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {

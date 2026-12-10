@@ -92,12 +92,10 @@ final class TouchControlsView: UIView {
                width: view.bounds.width, height: view.bounds.height)
     }
 
-    // The control on top under a point: the last one added is drawn over the others.
+    // The control under a point; the last one added is drawn over the others.
     private func control(at point: CGPoint) -> TouchControl? {
-        layout.controls.last { control in
-            guard let view = views[control.id] else { return false }
-            return controlContains(control, frame: resting(view), point: point, margin: Self.margin)
-        }
+        touchedControl(layout.controls.compactMap { control in views[control.id].map { (control, resting($0)) } },
+                       at: point, margin: Self.margin)
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {

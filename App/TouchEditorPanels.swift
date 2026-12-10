@@ -656,7 +656,7 @@ private struct TouchValueRow: View {
                     let kept = value.fieldText(typed)
                     if kept != typed {
                         text = kept
-                    } else if let number = value.parse(kept, scale: scale) {
+                    } else if let number = value.parse(kept, scale: scale, keeping: before) {
                         set(number)
                     }
                 }
@@ -693,7 +693,7 @@ private struct TouchValueRow: View {
     private func commit() {
         editing = false
         focused = false
-        if let typed = value.parse(text, scale: scale) {
+        if let typed = value.parse(text, scale: scale, keeping: before) {
             set(typed)
             Feedback.play(.confirm)
         } else if let before {

@@ -264,18 +264,35 @@ func touchZone(_ frame: CGRect) -> CGRect {
                   dy: -max(minimumTouch - Double(frame.height), 0) / 2)
 }
 
-// Whether a point is on a control: in its round or rounded shape, grown to the smallest target and give or take a
-// margin. A floating stick takes the whole area a finger starts it in.
-func controlContains(_ control: TouchControl, frame: CGRect, point: CGPoint, margin: Double) -> Bool {
-    let zone = touchZone(frame)
-    let width = Double(zone.width), height = Double(zone.height)
+// How far a point is outside a control's round or rounded shape in this frame, 0 inside. A floating stick's shape is
+// the whole area a finger starts it in.
+func shapeDistance(_ control: TouchControl, frame: CGRect, point: CGPoint) -> Double {
+    let width = Double(frame.width), height = Double(frame.height)
     let radius = control.kind == .stick && control.floating ? 0 : min(width, height) / 2
-    let inner = (x: Double(zone.minX) + radius, y: Double(zone.minY) + radius,
-                 maxX: Double(zone.maxX) - radius, maxY: Double(zone.maxY) - radius)
+    let inner = (x: Double(frame.minX) + radius, y: Double(frame.minY) + radius,
+                 maxX: Double(frame.maxX) - radius, maxY: Double(frame.maxY) - radius)
     let px = Double(point.x), py = Double(point.y)
     let dx = px < inner.x ? inner.x - px : px > inner.maxX ? px - inner.maxX : 0
     let dy = py < inner.y ? inner.y - py : py > inner.maxY ? py - inner.maxY : 0
-    return (dx * dx + dy * dy).squareRoot() <= radius + margin
+    return max((dx * dx + dy * dy).squareRoot() - radius, 0)
+}
+
+// Whether a point is on a control: in its shape grown to the smallest target, give or take a margin.
+func controlContains(_ control: TouchControl, frame: CGRect, point: CGPoint, margin: Double) -> Bool {
+    shapeDistance(control, frame: touchZone(frame), point: point) <= margin
+}
+
+// The control a finger lands on, among controls drawn in this order: of those whose target takes the point, the one
+// whose own shape is nearest, the one drawn on top when two are as near. A small control's grown target never takes a
+// finger off its neighbour's shape.
+func touchedControl(_ controls: [(control: TouchControl, frame: CGRect)], at point: CGPoint,
+                    margin: Double) -> TouchControl? {
+    var nearest: (control: TouchControl, distance: Double)?
+    for (control, frame) in controls where controlContains(control, frame: frame, point: point, margin: margin) {
+        let distance = shapeDistance(control, frame: frame, point: point)
+        if distance <= nearest?.distance ?? .infinity { nearest = (control, distance) }
+    }
+    return nearest?.control
 }
 
 // On, off, or shown while no controller is connected.

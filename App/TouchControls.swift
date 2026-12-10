@@ -126,7 +126,7 @@ final class TouchControls: ObservableObject {
     // Builds 209 to 213 kept their layouts in this screen's points: the first time the screen is known, they are kept
     // in the iPhone 16 Pro's units from the screen's edges instead, each control staying where it was.
     private func upgrade(on screen: TouchScreen) {
-        guard layouts.upgradeNeeded else { return }
+        guard layouts.upgradeNeeded, !screen.bounds.isEmpty else { return }
         let from = layouts.version
         layouts = layouts.upgraded(on: screen)
         log?("MetalDeck: on-screen controls' layouts of version \(from) kept in the iPhone 16 Pro's units, at a scale of "
