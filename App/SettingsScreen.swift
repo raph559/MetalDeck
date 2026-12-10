@@ -232,12 +232,13 @@ struct SettingsScreen: View {
             state.settingsPlace.wheels = nil
             state.settingsPlace.closeLog()
         }
-        // Diagnostics' facts and the open log, read again every two seconds while they show.
+        // Diagnostics' facts, read once as Settings opens so its cards are there before it shows, then with the open
+        // log every two seconds while it shows.
         .task(id: state.settingsPlace.category == .diagnostics) {
-            while state.settingsPlace.category == .diagnostics && !Task.isCancelled {
+            repeat {
                 await diagnostics.refresh(housing: state.housing, openLog: state.settingsPlace.log)
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
-            }
+            } while state.settingsPlace.category == .diagnostics && !Task.isCancelled
         }
     }
 
