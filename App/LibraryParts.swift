@@ -203,35 +203,39 @@ struct LibraryCell: View {
     var body: some View {
         let m = layout
         let size = CGSize(width: m(LibraryLayout.cover.width) * fit, height: m(LibraryLayout.cover.height) * fit)
+        // A generated cover writes the game's name between what the cell shows over the cover's top and bottom.
+        let room = m.coverRoom(overlays, fit: fit)
         VStack(alignment: .leading, spacing: m(19) * fit) {
             LibraryCover(corner: m(LibraryLayout.coverCorner) * fit, selected: selected, layout: m) {
-                ArtView(url: game.art.cover, game: game, side: size.height)
+                ArtView(url: game.art.cover, game: game, side: size.height,
+                        placeholderReserved: EdgeInsets(top: room.top, leading: 0, bottom: room.bottom, trailing: 0))
                     .frame(width: size.width, height: size.height)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.86), value: [room.top, room.bottom])
                     .overlay(alignment: .topTrailing) {
-                        if update && game.canRunHere {
-                            UpdateBadge(side: m(49))
+                        if overlays.contains(.update) {
+                            UpdateBadge(side: m(LibraryLayout.updateMark))
                                 .scaleEffect(fit, anchor: .topTrailing)
-                                .padding(m(16) * fit)
+                                .padding(m(LibraryLayout.badgeInset) * fit)
                                 .transition(.updateBadge(calm: calm, anchor: .topTrailing))
                         }
                     }
                     .animation(.spring(response: 0.4, dampingFraction: 0.85), value: update)
                     .overlay(alignment: .bottomLeading) {
-                        if !game.canRunHere {
+                        if overlays.contains(.windows) {
                             WindowsBadge(layout: m)
                                 .scaleEffect(fit, anchor: .bottomLeading)
-                                .padding(m(16) * fit)
+                                .padding(m(LibraryLayout.badgeInset) * fit)
                         }
                     }
                     .overlay(alignment: .bottom) {
-                        if let fraction = downloaded, play == nil {
+                        if let fraction = downloaded, overlays.contains(.download) {
                             ZStack(alignment: .leading) {
                                 Capsule().fill(.black.opacity(0.6))
                                 Capsule().fill(Palette.glow).frame(width: (size.width - m(48)) * fraction)
                             }
-                            .frame(width: size.width - m(48), height: m(14))
+                            .frame(width: size.width - m(48), height: m(LibraryLayout.downloadBarHeight))
                             .animation(.easeOut(duration: 0.3), value: fraction)
-                            .padding(.bottom, m(24))
+                            .padding(.bottom, m(LibraryLayout.downloadBarInset))
                             .transition(.opacity)
                         }
                     }
@@ -240,7 +244,7 @@ struct LibraryCell: View {
                 if let play {
                     PlayPill(play: play, layout: m, act: act)
                         .scaleEffect(fit, anchor: .bottomTrailing)
-                        .padding(m(19) * fit)
+                        .padding(m(LibraryLayout.playInset) * fit)
                         .transition(.scale(scale: 0.6, anchor: .bottomTrailing).combined(with: .opacity))
                 }
             }
@@ -249,6 +253,15 @@ struct LibraryCell: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(game.name)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var overlays: Set<CoverOverlay> {
+        var shown: Set<CoverOverlay> = []
+        if update && game.canRunHere { shown.insert(.update) }
+        if !game.canRunHere { shown.insert(.windows) }
+        if downloaded != nil && play == nil { shown.insert(.download) }
+        if play != nil { shown.insert(.play) }
+        return shown
     }
 
     private var downloaded: CGFloat? {
@@ -353,7 +366,7 @@ private struct WindowsBadge: View {
                 .fixedSize()
         }
         .foregroundStyle(.white)
-        .frame(width: m(191), height: m(49))
+        .frame(width: m(LibraryLayout.windowsBadge.width), height: m(LibraryLayout.windowsBadge.height))
         .background(Color(hex: 0x1c1b20, opacity: 0.86), in: RoundedRectangle(cornerRadius: m(10), style: .continuous))
     }
 }
@@ -379,7 +392,7 @@ private struct PlayPill: View {
             }
             .foregroundStyle(Color(hex: 0x0b1830))
             .padding(.horizontal, m(20))
-            .frame(minWidth: m(146), minHeight: m(55), maxHeight: m(55))
+            .frame(minWidth: m(146), minHeight: m(LibraryLayout.playHeight), maxHeight: m(LibraryLayout.playHeight))
             .background(LinearGradient(colors: [Color(hex: 0x28aafa), Color(hex: 0x1fcdf8), Color(hex: 0x28e8f0)],
                                        startPoint: .leading, endPoint: .trailing), in: shape)
             .overlay(shape.strokeBorder(.white.opacity(0.45), lineWidth: m.line(2.5)))

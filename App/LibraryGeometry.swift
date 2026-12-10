@@ -190,6 +190,42 @@ struct LibraryLayout {
     }
 }
 
+// What a cover in the grid can show over it: the update's mark at the top, and at the bottom the Windows badge on a game
+// that doesn't run here, the download's bar, and Play on the picked cover.
+enum CoverOverlay: CaseIterable {
+    case update, windows, download, play
+}
+
+extension LibraryLayout {
+    // Their measures, in the mockup's pixels at a cover's full size: the update's mark in the top-right corner, the
+    // badge in the bottom-left one, both `badgeInset` in; the bar across the bottom; Play in the bottom-right corner. A
+    // keyboard's smaller covers shrink the marks and Play with them; the bar keeps its size.
+    static let updateMark: CGFloat = 49
+    static let windowsBadge = CGSize(width: 191, height: 49)
+    static let badgeInset: CGFloat = 16
+    static let downloadBarHeight: CGFloat = 14
+    static let downloadBarInset: CGFloat = 24
+    static let playHeight: CGFloat = 55
+    static let playInset: CGFloat = 19
+
+    // How far those reach into a cover from its top and from its bottom, with a gap, in points: a generated cover writes
+    // the game's name between them, whatever the cover's size.
+    func coverRoom(_ overlays: Set<CoverOverlay>, fit: CGFloat) -> (top: CGFloat, bottom: CGFloat) {
+        let gap = self(12) * fit
+        var room: (top: CGFloat, bottom: CGFloat) = (0, 0)
+        for overlay in overlays {
+            switch overlay {
+            case .update: room.top = max(room.top, self(Self.badgeInset + Self.updateMark) * fit + gap)
+            case .windows:
+                room.bottom = max(room.bottom, self(Self.badgeInset + Self.windowsBadge.height) * fit + gap)
+            case .download: room.bottom = max(room.bottom, self(Self.downloadBarInset + Self.downloadBarHeight) + gap)
+            case .play: room.bottom = max(room.bottom, self(Self.playInset + Self.playHeight) * fit + gap)
+            }
+        }
+        return room
+    }
+}
+
 // Where a column's places start from the left edge: beside a housing, 8 points inside the room iOS keeps for it, where
 // the mockups have them on the iPhone 16 Pro; elsewhere the home's margin, the corners' clearance and the design's gap.
 // The room a mockup drew for an island never adds to it.

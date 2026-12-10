@@ -718,6 +718,9 @@ extension View {
 // A game with no art in Steam's cache: a dark gradient of its own hue, with its name.
 struct GeneratedTile: View {
     let game: Game
+    // The room kept at the top and at the bottom for what the cover shows over them, badges or a bar: the name stands
+    // between.
+    var reserved = EdgeInsets()
 
     nonisolated static func hue(of game: Game) -> Double { Double((game.id &* 2_654_435_761) % 360) / 360 }
 
@@ -733,7 +736,9 @@ struct GeneratedTile: View {
                 .lineLimit(4)
                 .minimumScaleFactor(0.7)
                 .shadow(color: .black.opacity(0.5), radius: 3, y: 1)
-                .padding(10)
+                .padding(.horizontal, 10)
+                .padding(.top, max(10, reserved.top))
+                .padding(.bottom, max(10, reserved.bottom))
         }
     }
 }
@@ -748,6 +753,8 @@ struct ArtView: View {
     var placeholder = true
     // Without its transparent margins, decoded twice as large for the margins it loses.
     var trimmed = false
+    // The tile's room for what is drawn over the art (GeneratedTile.reserved).
+    var placeholderReserved = EdgeInsets()
     @State private var loaded: (url: URL, image: CGImage)?
     @Environment(\.displayScale) private var scale
 
@@ -778,7 +785,7 @@ struct ArtView: View {
     private func art(_ image: CGImage?) -> some View {
         ZStack {
             if image == nil && placeholder {
-                GeneratedTile(game: game)
+                GeneratedTile(game: game, reserved: placeholderReserved)
             }
             if let image {
                 Image(decorative: image, scale: 1)
