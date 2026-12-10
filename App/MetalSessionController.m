@@ -57,178 +57,12 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     }
 }
 
-// The menu button's look as drawn over a game, at the button's resting opacity (0.85): its glass, its rim, its glyphs.
-static UIColor *CapsuleGlass(void) {
-    return [UIColor colorWithRed:0x0b / 255.0 green:0x0f / 255.0 blue:0x18 / 255.0 alpha:0.62 * 0.85];
-}
-
-static UIColor *CapsuleRim(void) {
-    return [UIColor colorWithRed:0xb4 / 255.0 green:0xd6 / 255.0 blue:1 alpha:0.2 * 0.85];
-}
-
-static UIColor *CapsuleGlyph(void) {
-    return [UIColor colorWithRed:0xd9 / 255.0 green:0xe0 / 255.0 blue:0xe9 / 255.0 alpha:1];
-}
-
-// Over a game a tap on ⋯ widens its disc in place into a capsule: the keyboard on the left, the menu where ⋯ was. The
-// capsule is a left half disc, a middle and a right half disc, so offsets and a scale alone take it from the disc to
-// the capsule with its rim whole; with Reduce Motion it fades from one to the other. 88 by 44 points, the menu
-// button's 44 on its right: the shape is 80 by 36 inside, as the button's disc is 36 inside its 44.
-@interface MenuCapsule : UIView
-@property(nonatomic, copy) void (^keyboard)(void);
-@property(nonatomic, copy) void (^menu)(void);
-- (void)setKeyboardShown:(BOOL)shown;
-// The open or closed look, in an animation block or not; `calm` is Reduce Motion's.
-- (void)showOpen:(BOOL)open calm:(BOOL)calm;
-- (void)stopAnimations;
-// VoiceOver goes to the keyboard.
-- (void)announce;
-@end
-
-@implementation MenuCapsule {
-    UIView *_left;      // the left half disc, slid from the disc's left half to the capsule's left end
-    UIView *_farLeft;   // the same at the capsule's left end, for Reduce Motion's fade
-    UIView *_middle;    // grown from nothing at the disc's middle
-    UIView *_right;
-    UIView *_divider;
-    UIView *_keyboardSlot;
-    UIButton *_keyboardButton;
-}
-
-static UIView *CapsuleHalf(CGRect frame, BOOL left) {
-    UIView *half = [[UIView alloc] initWithFrame:frame];
-    half.userInteractionEnabled = NO;
-    CGPoint center = CGPointMake(left ? 18 : 0, 18);
-    CGFloat from = -M_PI_2, to = M_PI_2;
-    UIBezierPath *fill = [UIBezierPath bezierPathWithArcCenter:center radius:18 startAngle:from endAngle:to clockwise:!left];
-    [fill closePath];
-    CAShapeLayer *glass = [CAShapeLayer layer];
-    glass.path = fill.CGPath;
-    glass.fillColor = CapsuleGlass().CGColor;
-    [half.layer addSublayer:glass];
-    // The rim inside the shape, as the button's.
-    CAShapeLayer *rim = [CAShapeLayer layer];
-    rim.path = [UIBezierPath bezierPathWithArcCenter:center radius:17.5 startAngle:from endAngle:to clockwise:!left].CGPath;
-    rim.fillColor = nil;
-    rim.strokeColor = CapsuleRim().CGColor;
-    rim.lineWidth = 1;
-    [half.layer addSublayer:rim];
-    return half;
-}
-
-static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
-    UIButtonConfiguration *config = [UIButtonConfiguration plainButtonConfiguration];
-    config.image = [UIImage systemImageNamed:symbol
-                           withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15
-                                                                                             weight:UIImageSymbolWeightSemibold]];
-    config.baseForegroundColor = CapsuleGlyph();
-    config.contentInsets = NSDirectionalEdgeInsetsZero;
-    UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
-    button.accessibilityLabel = label;
-    button.alpha = 0.85;
-    // Pressed it sinks and dims, as the menu button does; with Reduce Motion it only dims.
-    button.configurationUpdateHandler = ^(UIButton *button) {
-        BOOL down = button.isHighlighted;
-        BOOL calm = UIAccessibilityIsReduceMotionEnabled();
-        [UIView animateWithDuration:0.14 delay:0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:^{
-            button.transform = down && !calm ? CGAffineTransformMakeScale(0.9, 0.9) : CGAffineTransformIdentity;
-            button.alpha = down ? 0.55 : 0.85;
-        } completion:nil];
-    };
-    return button;
-}
-
-- (instancetype)initWithFrame:(CGRect)frame {
-    if (!(self = [super initWithFrame:frame])) return nil;
-    _left = CapsuleHalf(CGRectMake(4, 4, 18, 36), YES);
-    _farLeft = CapsuleHalf(CGRectMake(4, 4, 18, 36), YES);
-    _right = CapsuleHalf(CGRectMake(66, 4, 18, 36), NO);
-    _middle = [[UIView alloc] initWithFrame:CGRectMake(22, 4, 44, 36)];
-    _middle.userInteractionEnabled = NO;
-    _middle.backgroundColor = CapsuleGlass();
-    for (NSNumber *y in @[@0, @35]) {
-        CALayer *edge = [CALayer layer];
-        edge.frame = CGRectMake(0, y.doubleValue, 44, 1);
-        edge.backgroundColor = CapsuleRim().CGColor;
-        [_middle.layer addSublayer:edge];
-    }
-    _divider = [[UIView alloc] initWithFrame:CGRectMake(43.5, 13, 1, 18)];
-    _divider.userInteractionEnabled = NO;
-    _divider.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12 * 0.85];
-    _keyboardSlot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
-    _keyboardButton = CapsuleButton(@"keyboard", @"Keyboard");
-    _keyboardButton.frame = _keyboardSlot.bounds;
-    [_keyboardButton addTarget:self action:@selector(keyboardTapped) forControlEvents:UIControlEventPrimaryActionTriggered];
-    [_keyboardSlot addSubview:_keyboardButton];
-    UIButton *menu = CapsuleButton(@"ellipsis", @"Menu");
-    menu.frame = CGRectMake(44, 0, 44, 44);
-    [menu addTarget:self action:@selector(menuTapped) forControlEvents:UIControlEventPrimaryActionTriggered];
-    for (UIView *view in @[_farLeft, _left, _middle, _right, _divider, _keyboardSlot, menu]) [self addSubview:view];
-    [self showOpen:NO calm:NO];
-    return self;
-}
-
-- (void)keyboardTapped {
-    if (self.keyboard) self.keyboard();
-}
-
-- (void)menuTapped {
-    if (self.menu) self.menu();
-}
-
-- (void)setKeyboardShown:(BOOL)shown {
-    UIButtonConfiguration *config = _keyboardButton.configuration;
-    config.image = [UIImage systemImageNamed:shown ? @"keyboard.chevron.compact.down" : @"keyboard"
-                           withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15
-                                                                                             weight:UIImageSymbolWeightSemibold]];
-    _keyboardButton.configuration = config;
-}
-
-- (void)showOpen:(BOOL)open calm:(BOOL)calm {
-    // Closed, the left half covers the disc's left half and the middle is nothing at the disc's middle, its right edge
-    // where the right half starts.
-    CGAffineTransform disc = CGAffineTransformMakeTranslation(44, 0);
-    CGFloat none = 0.001;
-    CGAffineTransform shut = CGAffineTransformScale(CGAffineTransformMakeTranslation(22 * (1 - none), 0), none, 1);
-    if (calm) {
-        _left.transform = disc;
-        _left.alpha = open ? 0 : 1;
-        _farLeft.alpha = open ? 1 : 0;
-        _middle.transform = CGAffineTransformIdentity;
-        _middle.alpha = open ? 1 : 0;
-        _keyboardSlot.transform = CGAffineTransformIdentity;
-    } else {
-        _left.transform = open ? CGAffineTransformIdentity : disc;
-        _left.alpha = 1;
-        _farLeft.alpha = 0;
-        _middle.transform = open ? CGAffineTransformIdentity : shut;
-        _middle.alpha = 1;
-        _keyboardSlot.transform = open ? CGAffineTransformIdentity
-                                       : CGAffineTransformScale(CGAffineTransformMakeTranslation(44, 0), 0.5, 0.5);
-    }
-    _keyboardSlot.alpha = open ? 1 : 0;
-    _divider.alpha = open ? 1 : 0;
-}
-
-- (void)stopAnimations {
-    for (UIView *view in self.subviews) [view.layer removeAllAnimations];
-}
-
-- (void)announce {
-    UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, _keyboardButton);
-}
-@end
-
 @implementation MetalSessionController {
     Screen *_screen;
     PerformanceHUD *_hud;
     UIButton *_menuButton;
-    // Over a game, the capsule ⋯ widens into, and what takes a touch anywhere else while it is open.
-    MenuCapsule *_capsule;
-    UIControl *_catcher;
-    BOOL _capsuleOpen;
+    // Over a game, beside the menu button: it opens or closes the keyboard.
+    UIButton *_keyboardButton;
     UIView *_status;
     UILabel *_statusLabel;
     UILabel *_loading;
@@ -282,68 +116,24 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
 
 - (void)openAppMenu {
     if (_mode != MetalScreenGame) return;
-    [self openMenuCapsule];
+    void (^handler)(void) = self.menuHandler;
+    if (handler) handler();
 }
 
-// The capsule takes the button's place, drawn as its disc at first, then widens; the button comes back once the
-// capsule has closed to its disc again.
-- (void)openMenuCapsule {
-    if (_capsuleOpen) return;
-    _capsuleOpen = YES;
-    BOOL calm = UIAccessibilityIsReduceMotionEnabled();
-    MenuCapsule *capsule = _capsule;
-    [capsule setKeyboardShown:_screen.isFirstResponder];
-    // Opened again while it closes, it widens from where it is.
-    if (capsule.hidden) {
-        [capsule stopAnimations];
-        [UIView performWithoutAnimation:^{ [capsule showOpen:NO calm:calm]; }];
-    }
-    capsule.hidden = NO;
-    _menuButton.hidden = YES;
-    _catcher.hidden = NO;
-    [UIView animateWithDuration:calm ? 0.2 : 0.34 delay:0 usingSpringWithDamping:calm ? 1 : 0.84
-          initialSpringVelocity:0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:^{ [capsule showOpen:YES calm:calm]; }
-                     completion:nil];
-    [capsule announce];
-    [self emit:@"MetalDeck: menu button: keyboard and menu shown"];
-}
-
-- (void)closeMenuCapsuleAnimated:(BOOL)animated {
-    if (!_capsuleOpen) return;
-    _capsuleOpen = NO;
-    _catcher.hidden = YES;
-    BOOL calm = UIAccessibilityIsReduceMotionEnabled();
-    MenuCapsule *capsule = _capsule;
-    __weak MetalSessionController *weak = self;
-    void (^closed)(BOOL) = ^(BOOL finished) {
-        MetalSessionController *strong = weak;
-        if (!strong || strong->_capsuleOpen) return;
-        capsule.hidden = YES;
-        strong->_menuButton.hidden = NO;
-    };
-    if (!animated) {
-        [capsule stopAnimations];
-        [UIView performWithoutAnimation:^{ [capsule showOpen:NO calm:calm]; }];
-        closed(YES);
-        return;
-    }
-    [UIView animateWithDuration:calm ? 0.18 : 0.22 delay:0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn
-                     animations:^{ [capsule showOpen:NO calm:calm]; }
-                     completion:closed];
-}
-
-- (void)catcherTouched {
-    [self closeMenuCapsuleAnimated:YES];
-    [self emit:@"MetalDeck: menu button: closed by a touch elsewhere"];
+- (void)keyboardButtonPressed {
+    [self toggleKeyboard];
+    [self emit:_screen.isFirstResponder ? @"MetalDeck: keyboard button: keyboard opened"
+                                        : @"MetalDeck: keyboard button: keyboard closed"];
 }
 
 + (UIButton *)menuButton {
+    return [self glassButton:@"ellipsis" label:@"Menu"];
+}
+
++ (UIButton *)glassButton:(NSString *)symbol label:(NSString *)label {
     // Dark glass like the app's menus, small so the game stays clear: a 36 point disc in a 44 point touch area.
     UIButtonConfiguration *menuConfig = [UIButtonConfiguration plainButtonConfiguration];
-    menuConfig.image = [UIImage systemImageNamed:@"ellipsis"
+    menuConfig.image = [UIImage systemImageNamed:symbol
                                withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15
                                                                                                  weight:UIImageSymbolWeightSemibold]];
     menuConfig.baseForegroundColor = [UIColor colorWithRed:0xd9 / 255.0 green:0xe0 / 255.0 blue:0xe9 / 255.0 alpha:1];
@@ -356,7 +146,7 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
     glass.backgroundInsets = NSDirectionalEdgeInsetsMake(4, 4, 4, 4);
     menuConfig.background = glass;
     UIButton *button = [UIButton buttonWithConfiguration:menuConfig primaryAction:nil];
-    button.accessibilityLabel = @"Menu";
+    button.accessibilityLabel = label;
     // Pressed it sinks and dims; with Reduce Motion it only dims.
     button.configurationUpdateHandler = ^(UIButton *button) {
         BOOL down = button.isHighlighted;
@@ -386,7 +176,7 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
     [self loadViewIfNeeded];
     view.frame = self.view.bounds;
     view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view insertSubview:view belowSubview:_catcher];
+    [self.view insertSubview:view belowSubview:_keyboardButton];
 }
 
 - (void)viewDidLoad {
@@ -396,31 +186,9 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
 
     _menuButton = [MetalSessionController menuButton];
     [_menuButton addTarget:self action:@selector(openAppMenu) forControlEvents:UIControlEventPrimaryActionTriggered];
-    // A touch anywhere but on the capsule closes it, and goes no further: not to the game, nor to its controls.
-    _catcher = [UIControl new];
-    _catcher.hidden = YES;
-    _catcher.isAccessibilityElement = YES;
-    _catcher.accessibilityLabel = @"Close";
-    [_catcher addTarget:self action:@selector(catcherTouched) forControlEvents:UIControlEventTouchDown];
-    _capsule = [MenuCapsule new];
-    _capsule.hidden = YES;
-    __weak MetalSessionController *weakSelf = self;
-    _capsule.keyboard = ^{
-        MetalSessionController *strong = weakSelf;
-        if (!strong) return;
-        [strong toggleKeyboard];
-        [strong closeMenuCapsuleAnimated:YES];
-        [strong emit:strong->_screen.isFirstResponder ? @"MetalDeck: menu button: keyboard opened"
-                                                      : @"MetalDeck: menu button: keyboard closed"];
-    };
-    _capsule.menu = ^{
-        MetalSessionController *strong = weakSelf;
-        if (!strong) return;
-        [strong closeMenuCapsuleAnimated:YES];
-        [strong emit:@"MetalDeck: menu button: menu opened"];
-        void (^handler)(void) = strong.menuHandler;
-        if (handler) handler();
-    };
+    _keyboardButton = [MetalSessionController glassButton:@"keyboard" label:@"Keyboard"];
+    [_keyboardButton addTarget:self action:@selector(keyboardButtonPressed)
+              forControlEvents:UIControlEventPrimaryActionTriggered];
 
     _status = [UIView new];
     _status.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1];
@@ -455,7 +223,7 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
     _loading.layer.masksToBounds = YES;
     _loading.hidden = YES;
 
-    for (UIView *view in @[_screen, _hud, _loading, _status, _catcher, _menuButton, _capsule]) {
+    for (UIView *view in @[_screen, _hud, _loading, _status, _keyboardButton, _menuButton]) {
         view.translatesAutoresizingMaskIntoConstraints = NO;
         [self.view addSubview:view];
     }
@@ -479,20 +247,17 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
     ];
     [NSLayoutConstraint activateConstraints:self.fullScreen ? _wholeDisplay : _betweenSides];
     [MetalSessionController placeMenuButton:_menuButton inView:all];
+    // Side by side with the menu button wherever it goes: their discs 8 points apart.
     [NSLayoutConstraint activateConstraints:@[
-        [_catcher.topAnchor constraintEqualToAnchor:all.topAnchor],
-        [_catcher.leadingAnchor constraintEqualToAnchor:all.leadingAnchor],
-        [_catcher.trailingAnchor constraintEqualToAnchor:all.trailingAnchor],
-        [_catcher.bottomAnchor constraintEqualToAnchor:all.bottomAnchor],
-        [_capsule.topAnchor constraintEqualToAnchor:_menuButton.topAnchor],
-        [_capsule.trailingAnchor constraintEqualToAnchor:_menuButton.trailingAnchor],
-        [_capsule.widthAnchor constraintEqualToConstant:88],
-        [_capsule.heightAnchor constraintEqualToConstant:44],
+        [_keyboardButton.topAnchor constraintEqualToAnchor:_menuButton.topAnchor],
+        [_keyboardButton.trailingAnchor constraintEqualToAnchor:_menuButton.leadingAnchor],
+        [_keyboardButton.widthAnchor constraintEqualToAnchor:_menuButton.widthAnchor],
+        [_keyboardButton.heightAnchor constraintEqualToAnchor:_menuButton.heightAnchor],
     ]];
     [NSLayoutConstraint activateConstraints:@[
         [_hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [_hud.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
-        [_hud.trailingAnchor constraintLessThanOrEqualToAnchor:_menuButton.leadingAnchor constant:-8],
+        [_hud.trailingAnchor constraintLessThanOrEqualToAnchor:_keyboardButton.leadingAnchor constant:-8],
         hudWidth,
         [_status.centerXAnchor constraintEqualToAnchor:all.centerXAnchor],
         [_status.centerYAnchor constraintEqualToAnchor:all.centerYAnchor],
@@ -552,7 +317,6 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
 }
 
 - (void)endGameScreen {
-    [self closeMenuCapsuleAnimated:NO];
     _gameOnScreen = NO;
     if (_screen.generating) [_screen generateFrames:NO screenRate:PinguinShownRate() cycle:NO];
     self.loadingText = nil;
@@ -572,7 +336,6 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
 }
 
 - (void)steamSessionEnded {
-    [self closeMenuCapsuleAnimated:NO];
     [self endScreen];
     [_screen clear];
     _running = NO;
@@ -607,7 +370,6 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
 }
 
 - (void)setMode:(MetalScreenMode)mode {
-    [self closeMenuCapsuleAnimated:NO];
     _mode = mode;
     [self updateMenu];
 }
@@ -617,7 +379,6 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
     if (shown) {
         [self watchForStall];
     } else {
-        [self closeMenuCapsuleAnimated:NO];
         [_stall invalidate];
         _stall = nil;
         [_screen resignFirstResponder];
@@ -959,6 +720,7 @@ static UIButton *CapsuleButton(NSString *symbol, NSString *label) {
 - (void)updateMenu {
     _menuButton.showsMenuAsPrimaryAction = _mode != MetalScreenGame;
     _menuButton.menu = _mode == MetalScreenGame ? nil : [self sessionMenu];
+    _keyboardButton.hidden = _mode != MetalScreenGame;
     void (^changed)(void) = self.settingsChanged;
     if (changed) changed();
 }

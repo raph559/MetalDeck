@@ -632,19 +632,20 @@ extension TouchLayout {
 }
 
 // Where MetalDeck's own layouts may put a control on a screen, in its points: inside corners as round as the iPhone
-// 16 Pro's, the roundest for its size, with a little to spare for their curve, and clear of MetalDeck's menu button,
-// which MetalSessionController keeps 44 points wide, 12 down and 16 in from the top right corner.
+// 16 Pro's, the roundest for its size, with a little to spare for their curve, and clear of MetalDeck's keyboard and
+// menu buttons, which MetalSessionController keeps side by side 12 down from the top, each 44 points wide, the menu
+// button 16 in from the right.
 private struct DefaultRoom {
     let screen: TouchScreen
     let bounds: CGRect
     let corner: Double
-    let menu: CGRect
+    let buttons: CGRect
 
     init(_ screen: TouchScreen) {
         self.screen = screen
         bounds = screen.bounds
         corner = 62 * screen.scale
-        menu = CGRect(x: Double(bounds.maxX) - 60, y: Double(bounds.minY) + 12, width: 44, height: 44)
+        buttons = CGRect(x: Double(bounds.maxX) - 104, y: Double(bounds.minY) + 12, width: 88, height: 44)
             .insetBy(dx: -4, dy: -4)
     }
 
@@ -653,7 +654,7 @@ private struct DefaultRoom {
         // A button or a stick is drawn round; a trigger's or a d-pad's frame is taken whole.
         let drawnRound = control.kind == .button || control.kind == .stick
         return insideCorners(frame, rounding: drawnRound ? Double(min(frame.width, frame.height)) / 2 : 0)
-            && !overlapping(frame, menu)
+            && !overlapping(frame, buttons)
     }
 
     // A shape is inside when its core, the frame less its rounding, is inside the screen's outline drawn in by that
