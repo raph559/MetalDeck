@@ -460,10 +460,15 @@ final class SteamService: ObservableObject {
         launching = game.id
         gameRunning = true
         let started = Date()
-        let ownPad = game.details.controller != nil
+        // The game reads the controller itself where Steam lists controller support for it, or where the player chose
+        // the controller's layout for it in Settings; else the engine maps the controller to the keyboard and mouse.
+        let steam = TouchFamily(steam: game)
+        let chosen = TouchControls.shared.layouts.family(of: game.id, steam: steam) == .controller
+        let ownPad = steam == .controller || chosen
         pinguin_gamepad_set_guest_pad(ownPad)
-        log?(ownPad ? "MetalDeck: the controller is the game's own (Steam lists controller support)"
-                    : "MetalDeck: the controller stays the keyboard and mouse (Steam lists no controller support)")
+        log?(steam == .controller ? "MetalDeck: the controller is the game's own (Steam lists controller support)"
+             : ownPad ? "MetalDeck: the controller is the game's own (Controller chosen in Settings over Steam's rule)"
+             : "MetalDeck: the controller stays the keyboard and mouse (Steam lists no controller support)")
         session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
                                               arguments: launch.arguments, directory: launch.workingDir,

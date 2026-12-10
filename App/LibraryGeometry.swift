@@ -303,8 +303,25 @@ struct SettingsLayout {
 
     // Whether a setting's control goes under its text.
     func controlUnder(_ kind: SettingsRowKind) -> Bool {
-        37 + 42 + 29 + Self.noteWidth + 24 + widestControl(kind) + 32 > cardWidth / scale
+        controlUnder(lead: 37 + 42 + 29, control: widestControl(kind))
     }
+
+    // A game's row in Controller: its cover in place of an icon, its name, and its layout's controls.
+    var gameControlsUnder: Bool {
+        controlUnder(lead: 37 + GameRowMeasures.cover.width + 29, control: GameRowMeasures.controls)
+    }
+
+    private func controlUnder(lead: CGFloat, control: CGFloat) -> Bool {
+        lead + Self.noteWidth + 24 + control + 32 > cardWidth / scale
+    }
+}
+
+// A game's row in Settings › Controller, in Settings' pixels: its cover, in the Library's shape, as tall as a row's
+// content, and its controls, the stepper with room for its longest value, then Edit's pill.
+enum GameRowMeasures {
+    static let cover = CGSize(width: 76 * LibraryLayout.cover.width / LibraryLayout.cover.height, height: 76)
+    static let coverCorner = 76 * LibraryLayout.coverCorner / LibraryLayout.cover.height
+    static let controls: CGFloat = 590
 }
 
 // The widest a setting's control gets, in Settings' pixels: the speed limit's while its value is typed, a stepper with

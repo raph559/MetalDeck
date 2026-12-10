@@ -23,7 +23,8 @@ final class TouchControls: ObservableObject {
     // A game is in front with nothing drawn over it.
     private var gameFree = false
     private(set) var game: UInt32?
-    private(set) var family = TouchFamily.controller
+    // Steam's rule for the game in front; the player's choice for it comes first.
+    private var steamFamily = TouchFamily.controller
     private var shown = false
     private var shownScope: TouchLayoutScope?
     private var cancellables: Set<AnyCancellable> = []
@@ -99,13 +100,31 @@ final class TouchControls: ObservableObject {
         }
     }
 
-    // What is in front: a game with nothing over it, which game, and which family's layout it starts from.
-    func gameChanged(free: Bool, game: UInt32?, family: TouchFamily) {
-        guard free != gameFree || game != self.game || family != self.family else { return }
+    // What is in front: a game with nothing over it, which game, and Steam's rule for it.
+    func gameChanged(free: Bool, game: UInt32?, steam: TouchFamily) {
+        guard free != gameFree || game != self.game || steam != steamFamily else { return }
         gameFree = free
         self.game = game
-        self.family = family
+        steamFamily = steam
         update()
+    }
+
+    // The family the game in front plays with.
+    var family: TouchFamily {
+        game.map { layouts.family(of: $0, steam: steamFamily) } ?? steamFamily
+    }
+
+    // A game's family in Settings, and the player's choice of it.
+    func family(of game: Game) -> TouchFamily {
+        layouts.family(of: game.id, steam: TouchFamily(steam: game))
+    }
+
+    func choose(_ family: TouchFamily, for game: Game) {
+        let steam = TouchFamily(steam: game)
+        layouts.choose(family, for: game.id, steam: steam)
+        log?("MetalDeck: on-screen controls: game \(game.id) plays with \(layoutName(.family(family))) layout"
+             + (family == steam ? ", Steam's rule" : ", chosen over Steam's rule"))
+        store()
     }
 
     func update() {
@@ -120,8 +139,9 @@ final class TouchControls: ObservableObject {
         let (layout, scope) = layouts.inUse(game: game, family: family, on: screen)
         if layout != overlay.layout { overlay.apply(layout) }
         if !shown || scope != shownScope {
+            let chosen = family != steamFamily ? " (chosen over Steam's rule)" : ""
             log?("MetalDeck: on-screen controls shown (\(mode.title)\(controllerConnected ? ", a controller is connected" : "")), "
-                 + "\(layoutName(scope)) layout, \(layout.controls.count) controls")
+                 + "\(layoutName(scope)) layout\(chosen), \(layout.controls.count) controls")
         }
         shownScope = scope
         if !shown { appear() }
@@ -176,12 +196,17 @@ final class TouchControls: ObservableObject {
     // Over a game: the layout it plays with, kept for it alone or for its whole family.
     func editInGame() {
         guard let game else { return }
-        openEditor(game: game, family: family)
+        openEditor(game: game, family: family, overGame: true)
     }
 
     // From Settings: a family's default.
     func edit(_ family: TouchFamily) {
-        openEditor(game: nil, family: family)
+        openEditor(game: nil, family: family, overGame: false)
+    }
+
+    // From Settings: a game's own layout, which starts from its family's.
+    func edit(_ game: Game) {
+        openEditor(game: game.id, family: family(of: game), overGame: false, name: game.name)
     }
 
     // The controller's B: Done.
@@ -189,7 +214,7 @@ final class TouchControls: ObservableObject {
         editor?.model.done()
     }
 
-    private func openEditor(game: UInt32?, family: TouchFamily) {
+    private func openEditor(game: UInt32?, family: TouchFamily, overGame: Bool, name: String? = nil) {
         guard editor == nil, let root, let host = root.view else { return }
         let screen = TouchScreen(bounds: host.bounds, insets: TouchInsets(host.safeAreaInsets))
         if host.window != nil { upgrade(on: screen) }
@@ -197,7 +222,7 @@ final class TouchControls: ObservableObject {
         let layout = game.map { layouts.inUse(game: $0, family: family, on: screen).layout } ?? familyLayout
         let model = TouchEditorModel(layout: layout, family: family, familyLayout: familyLayout,
                                      builtIn: .builtIn(family, on: screen), gameID: game,
-                                     gameName: game.flatMap { gameName?($0) })
+                                     gameName: name ?? game.flatMap { gameName?($0) }, overGame: overGame)
         model.finish = { [weak self] keep in self?.closeEditor(keeping: keep) }
         model.note = { [weak self] line in self?.log?("MetalDeck: on-screen controls editor: \(line)") }
         let editor = TouchEditorController(model: model)
@@ -208,7 +233,8 @@ final class TouchControls: ObservableObject {
         editor.didMove(toParent: root)
         self.editor = editor
         editing = true
-        log?("MetalDeck: on-screen controls editor opened for \(game.map { "game \($0)" } ?? family.title.lowercased())")
+        let what = game.map { "game \($0) (\(family.title.lowercased())' layout)" } ?? family.title.lowercased()
+        log?("MetalDeck: on-screen controls editor opened for \(what)\(overGame ? " over it" : " from Settings")")
         editorChanged?()
         editor.animateIn()
     }
@@ -251,11 +277,6 @@ final class TouchControls: ObservableObject {
 
     func reset(_ scope: TouchLayoutScope) {
         layouts.reset(scope)
-        store()
-    }
-
-    func resetGames() {
-        layouts.resetGames()
         store()
     }
 

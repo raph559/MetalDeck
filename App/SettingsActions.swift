@@ -73,7 +73,13 @@ extension InputRouter {
             state.settingsPlace.cycle(by: button == .leftShoulder ? -1 : 1)
         case .menu:
             openMenu()
-        case .x, .y, .guide:
+        case .y:
+            // A game's row in Controller: its layout in the editor.
+            let rows = settingsRows, row = state.settingsPlace.row
+            guard !state.settingsPlace.inColumn, rows.indices.contains(row),
+                  let game = touchGame(rows[row], in: state.library) else { return }
+            editTouchGame(game)
+        case .x, .guide:
             break
         }
     }
