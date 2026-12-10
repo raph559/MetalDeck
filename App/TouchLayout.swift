@@ -377,8 +377,8 @@ struct TouchPlacement: Codable, Equatable {
     }
 }
 
-// The safe area's insets on the screen: MetalDeck's own layouts keep inside them, clear of the sensor housing and the
-// rounded corners; the player's controls go anywhere.
+// The safe area's insets on the screen. Its side margins tell a notch or Dynamic Island, which MetalDeck's own layouts
+// keep clear of; the player's controls go anywhere.
 struct TouchInsets: Equatable {
     var top = 0.0
     var left = 0.0
@@ -546,52 +546,131 @@ extension TouchLayout: Codable {
     }
 }
 
-// MetalDeck's own layouts, before the player changes them, inside the safe area of the screen they are shown on (or
-// measured from the safe area's edges, with no screen): the sticks, the d-pad and the face buttons sit low for the
-// thumbs, the triggers and bumpers high but clear of the menu button in the top right corner, and Back, Guide and
-// Start in the top middle.
+// MetalDeck's own layouts on a screen, from the whole screen's edges: the sticks, the d-pad and the face buttons low
+// and in from the sides, where the thumbs fall; the triggers and bumpers in the top corners; Back, Guide and Start
+// close together at the top in the middle; the middle of the screen left to the game. The sticks and buttons stand in
+// from the sides as little as the screen's room allows, the same on both sides, and so do the triggers and bumpers.
 extension TouchLayout {
-    static func builtIn(_ family: TouchFamily, on screen: TouchScreen? = nil) -> TouchLayout {
+    static func builtIn(_ family: TouchFamily, on screen: TouchScreen) -> TouchLayout {
         let keys = family == .keyboard
-        var controls: [TouchControl] = []
-        func add(_ kind: TouchControlKind, _ h: TouchAnchor, _ x: Double, _ v: TouchAnchor, _ y: Double,
-                 _ width: Double, _ height: Double, _ change: (inout TouchControl) -> Void) {
-            let place = TouchPlacement(h: h, x: x, v: v, y: y)
-            var control = TouchControl(id: controls.count + 1, kind: kind,
-                                       place: screen.map { place.outside($0.insets, scale: $0.scale) } ?? place,
+        let room = DefaultRoom(screen)
+        func key(_ keysym: UInt32) -> [TouchOutput] { [.key(keysym)] }
+        func control(_ kind: TouchControlKind, _ h: TouchAnchor, _ x: Double, _ v: TouchAnchor, _ y: Double,
+                     _ width: Double, _ height: Double, _ change: (inout TouchControl) -> Void) -> TouchControl {
+            var control = TouchControl(id: 0, kind: kind, place: TouchPlacement(h: h, x: x, v: v, y: y),
                                        width: width, height: height)
             change(&control)
-            controls.append(control)
+            return control
         }
-        func key(_ keysym: UInt32) -> [TouchOutput] { [.key(keysym)] }
+        // A group moves in from the sides, every control in it as far, until each has room.
+        func nearSides(_ group: [TouchControl]) -> [TouchControl] {
+            func moved(_ inset: Double) -> [TouchControl] {
+                group.map { control in
+                    var control = control
+                    control.place.x += inset
+                    return control
+                }
+            }
+            return stride(from: 16.0, through: 216, by: 0.5).lazy.map(moved)
+                .first { $0.allSatisfy(room.allows) } ?? moved(16)
+        }
 
-        add(.stick, .start, 105, .end, 150, 124, 124) {
-            $0.target = keys ? .keys : .leftStick
-            $0.keys = keys ? [0x77, 0x73, 0x61, 0x64] : []
-            $0.outputs = keys ? key(0xffe3) : [.pad(.ls)]
-        }
-        add(.dpad, .start, 205, .end, 62, 104, 104) {
-            $0.arms = keys ? [key(0xff52), key(0xff54), key(0xff51), key(0xff53)]
-                : [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
-        }
-        add(.stick, .end, 205, .end, 62, 104, 104) {
-            $0.target = keys ? .mouse : .rightStick
-            $0.outputs = keys ? [.mouse(.middle)] : [.pad(.rs)]
-        }
         let face: [(GamepadInput, Double, Double, UInt32)] = [
-            (.a, 105, 102, 0x20), (.b, 57, 150, 0xffe1), (.x, 153, 150, 0x65), (.y, 105, 198, 0x71),
+            (.a, 75, 92, 0x20), (.b, 27, 140, 0xffe1), (.x, 123, 140, 0x65), (.y, 75, 188, 0x71),
         ]
-        for (input, x, y, keysym) in face {
-            add(.button, .end, x, .end, y, 54, 54) { $0.outputs = keys ? key(keysym) : [.pad(input)] }
+        let low = nearSides([
+            control(.stick, .start, 62, .end, 132, 124, 124) {
+                $0.target = keys ? .keys : .leftStick
+                $0.keys = keys ? [0x77, 0x73, 0x61, 0x64] : []
+                $0.outputs = keys ? key(0xffe3) : [.pad(.ls)]
+            },
+            control(.dpad, .start, 162, .end, 60, 104, 104) {
+                $0.arms = keys ? [key(0xff52), key(0xff54), key(0xff51), key(0xff53)]
+                    : [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
+            },
+            control(.stick, .end, 162, .end, 60, 104, 104) {
+                $0.target = keys ? .mouse : .rightStick
+                $0.outputs = keys ? [.mouse(.middle)] : [.pad(.rs)]
+            },
+        ] + face.map { input, x, y, keysym in
+            control(.button, .end, x, .end, y, 54, 54) { $0.outputs = keys ? key(keysym) : [.pad(input)] }
+        })
+        let high = nearSides([
+            control(.trigger, .start, 42, .start, 30, 84, 46) { $0.outputs = keys ? [.mouse(.right)] : [.pad(.lt)] },
+            control(.button, .start, 42, .start, 79, 84, 38) { $0.outputs = keys ? [.mouse(.wheelUp)] : [.pad(.lb)] },
+            control(.trigger, .end, 42, .start, 30, 84, 46) { $0.outputs = keys ? [.mouse(.left)] : [.pad(.rt)] },
+            control(.button, .end, 42, .start, 79, 84, 38) { $0.outputs = keys ? [.mouse(.wheelDown)] : [.pad(.rb)] },
+        ])
+        let middle = [
+            control(.button, .center, -52, .start, 22, 52, 30) { $0.outputs = keys ? key(0xff09) : [.pad(.back)] },
+            control(.button, .center, 0, .start, 22, 36, 36) { $0.outputs = [.pad(.guide)] },
+            control(.button, .center, 52, .start, 22, 52, 30) { $0.outputs = keys ? key(0xff1b) : [.pad(.start)] },
+        ]
+        return TouchLayout(controls: (low + high + middle).enumerated().map { index, control in
+            var control = control
+            control.id = index + 1
+            return control
+        })
+    }
+}
+
+// Where MetalDeck's own layouts may put a control on a screen, in its points: inside corners as round as the iPhone
+// 16 Pro's, the roundest for its size, with a little to spare for their curve; out of the side margins iOS keeps for a
+// notch or Dynamic Island, in the middle three fifths of the height where a housing can be, on both sides as it is on
+// either; and clear of MetalDeck's menu button, which MetalSessionController keeps 44 points wide, 12 down and 16 in
+// from the top right corner.
+private struct DefaultRoom {
+    let screen: TouchScreen
+    let bounds: CGRect
+    let corner: Double
+    let housing: Double?
+    let menu: CGRect
+
+    init(_ screen: TouchScreen) {
+        self.screen = screen
+        bounds = screen.bounds
+        corner = 62 * screen.scale
+        let insets = screen.insets
+        housing = hasHousing(leading: insets.left, trailing: insets.right) ? max(insets.left, insets.right) + 2 : nil
+        menu = CGRect(x: Double(bounds.maxX) - 60, y: Double(bounds.minY) + 12, width: 44, height: 44)
+            .insetBy(dx: -4, dy: -4)
+    }
+
+    func allows(_ control: TouchControl) -> Bool {
+        let frame = control.frame(on: screen)
+        // A button or a stick is drawn round; a trigger's or a d-pad's frame is taken whole.
+        let drawnRound = control.kind == .button || control.kind == .stick
+        return insideCorners(frame, rounding: drawnRound ? Double(min(frame.width, frame.height)) / 2 : 0)
+            && clearOfHousing(frame) && !overlapping(frame, menu)
+    }
+
+    // A shape is inside when its core, the frame less its rounding, is inside the screen's outline drawn in by that
+    // rounding and 3 points more.
+    private func insideCorners(_ frame: CGRect, rounding: Double) -> Bool {
+        let inward = rounding + 3, curve = max(corner - inward, 0)
+        let left = Double(bounds.minX) + inward + curve, right = Double(bounds.maxX) - inward - curve
+        let top = Double(bounds.minY) + inward + curve, bottom = Double(bounds.maxY) - inward - curve
+        let xs = [Double(frame.minX) + rounding, Double(frame.maxX) - rounding]
+        let ys = [Double(frame.minY) + rounding, Double(frame.maxY) - rounding]
+        return xs.allSatisfy { x in
+            ys.allSatisfy { y in
+                let dx = max(left - x, 0, x - right), dy = max(top - y, 0, y - bottom)
+                return dx * dx + dy * dy <= curve * curve + 1e-9
+            }
         }
-        add(.trigger, .start, 110, .start, 34, 84, 46) { $0.outputs = keys ? [.mouse(.right)] : [.pad(.lt)] }
-        add(.button, .start, 110, .start, 86, 84, 38) { $0.outputs = keys ? [.mouse(.wheelUp)] : [.pad(.lb)] }
-        add(.trigger, .end, 110, .start, 34, 84, 46) { $0.outputs = keys ? [.mouse(.left)] : [.pad(.rt)] }
-        add(.button, .end, 110, .start, 86, 84, 38) { $0.outputs = keys ? [.mouse(.wheelDown)] : [.pad(.rb)] }
-        add(.button, .center, -56, .start, 26, 52, 30) { $0.outputs = keys ? key(0xff09) : [.pad(.back)] }
-        add(.button, .center, 0, .start, 26, 36, 36) { $0.outputs = [.pad(.guide)] }
-        add(.button, .center, 56, .start, 26, 52, 30) { $0.outputs = keys ? key(0xff1b) : [.pad(.start)] }
-        return TouchLayout(controls: controls)
+    }
+
+    private func clearOfHousing(_ frame: CGRect) -> Bool {
+        guard let housing else { return true }
+        let band = Double(bounds.height) / 5
+        guard Double(frame.maxY) > Double(bounds.minY) + band, Double(frame.minY) < Double(bounds.maxY) - band else {
+            return true
+        }
+        return Double(frame.minX) >= Double(bounds.minX) + housing && Double(frame.maxX) <= Double(bounds.maxX) - housing
+    }
+
+    private func overlapping(_ a: CGRect, _ b: CGRect) -> Bool {
+        a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
     }
 }
 
