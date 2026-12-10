@@ -1,5 +1,9 @@
+import CoreHaptics
 import GameController
 import SwiftUI
+
+// A device without a Taptic Engine, as most iPads, has no haptics to give: its Haptics row is left out, the setting kept.
+private let hapticsAvailable = CHHapticEngine.capabilitiesForHardware().supportsHaptics
 
 func appVersion() -> String {
     let bundle = Bundle.main
@@ -33,6 +37,14 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
     let settings = state.settings
     switch category {
     case .general:
+        var sound = [SettingItem(id: "interfaceSounds", symbol: "speaker.wave.2.fill", title: "Interface sounds",
+                                 note: "Navigation and menu sound effects",
+                                 value: .toggle(settings.interfaceSounds) { settings.interfaceSounds = $0 })]
+        if hapticsAvailable {
+            sound.append(SettingItem(id: "haptics", symbol: "hand.tap.fill", title: "Haptics",
+                                     note: "Taps as you move and choose, and at startup",
+                                     value: .toggle(settings.haptics) { settings.haptics = $0 }))
+        }
         return [
             SettingsSection(title: "Steam", items: [
                 SettingItem(id: "account", symbol: "person.crop.circle", title: "Steam account",
@@ -64,14 +76,7 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
                             note: "The logo when MetalDeck opens",
                             value: .toggle(settings.startupShown) { settings.startupShown = $0 }),
             ]),
-            SettingsSection(title: "Sound and haptics", items: [
-                SettingItem(id: "interfaceSounds", symbol: "speaker.wave.2.fill", title: "Interface sounds",
-                            note: "Navigation and menu sound effects",
-                            value: .toggle(settings.interfaceSounds) { settings.interfaceSounds = $0 }),
-                SettingItem(id: "haptics", symbol: "hand.tap.fill", title: "Haptics",
-                            note: "Taps as you move and choose, and at startup",
-                            value: .toggle(settings.haptics) { settings.haptics = $0 }),
-            ]),
+            SettingsSection(title: hapticsAvailable ? "Sound and haptics" : "Sound", items: sound),
         ]
     case .performance:
         let items = settings.gameItems
