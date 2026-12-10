@@ -210,7 +210,8 @@ struct LibraryCell: View {
                 ArtView(url: game.art.cover, game: game, side: size.height,
                         placeholderReserved: EdgeInsets(top: room.top, leading: 0, bottom: room.bottom, trailing: 0))
                     .frame(width: size.width, height: size.height)
-                    .animation(.spring(response: 0.35, dampingFraction: 0.86), value: [room.top, room.bottom])
+                    // Keyed on the marks, not on the room, which a keyboard's smaller covers change at its own pace.
+                    .animation(.spring(response: 0.35, dampingFraction: 0.86), value: overlays)
                     .overlay(alignment: .topTrailing) {
                         if overlays.contains(.update) {
                             UpdateBadge(side: m(LibraryLayout.updateMark))
