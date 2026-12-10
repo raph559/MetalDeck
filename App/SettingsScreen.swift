@@ -86,7 +86,8 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
     case .controller:
         return [
             SettingsSection(title: "Connected", items: [connectedController()]),
-            SettingsSection(title: "On-screen controls", items: touchSettingItems(state: state)),
+            SettingsSection(title: "On-screen controls", items: touchSettingItems()),
+            SettingsSection(title: "Games", items: touchGameItems(state.library)),
             SettingsSection(title: "Buttons", items: [
                 SettingItem(id: "psButton", symbol: "playstation.logo", title: "PS button",
                             note: "Add LiveContainer to Home Button Overrides in iOS, so PS opens MetalDeck's menu",
@@ -332,8 +333,11 @@ struct SettingsScreen: View {
                 VStack(alignment: .leading, spacing: s(48.3)) {
                     ForEach(sections) { section in
                         SettingsCard(section: section, layout: s, focused: focusedID, light: rowLight,
+                                     lead: { gameCover($0, s) },
+                                     under: { touchGame($0, in: state.library) != nil ? s.gameControlsUnder
+                                                  : s.controlUnder(settingsRowKind($0)) },
                                      control: { limitControl($0, s, place: place, focusedID: focusedID)
-                                                    ?? checkControl($0, s) }) { item in
+                                                    ?? checkControl($0, s) ?? gameControl($0, s) }) { item in
                             tap(item, in: items)
                         }
                         .id("section \(section.title)")
@@ -374,6 +378,17 @@ struct SettingsScreen: View {
                                     typingChanged: { limitTyping = $0 }))
     }
 
+    // A game's row in Controller: its cover, and its stepper or own layout with Edit.
+    private func gameCover(_ item: SettingItem, _ s: SettingsLayout) -> AnyView? {
+        touchGame(item, in: state.library).map { AnyView(TouchGameCover(game: $0, layout: s)) }
+    }
+
+    private func gameControl(_ item: SettingItem, _ s: SettingsLayout) -> AnyView? {
+        touchGame(item, in: state.library).map { game in
+            AnyView(TouchGameControl(item: item, layout: s) { editTouchGame(game) })
+        }
+    }
+
     // What A does on the row the controller is on, and the buttons that work everywhere on Settings.
     private func hints(_ place: SettingsPlace) -> [PadHint] {
         if place.wheels != nil { return limitWheelHints }
@@ -386,7 +401,9 @@ struct SettingsScreen: View {
             hints.append(PadHint(buttons: [.a], label: "Select"))
         } else {
             let items = settingsSections(place.category, state: state, service: service).flatMap(\.items)
-            if items.indices.contains(place.row) {
+            if items.indices.contains(place.row), touchGame(items[place.row], in: state.library) != nil {
+                hints += touchGameHints(items[place.row])
+            } else if items.indices.contains(place.row) {
                 switch settingsRowKind(items[place.row]) {
                 case .toggle: hints.append(PadHint(buttons: [.a], label: "Switch"))
                 case .choice: hints.append(PadHint(buttons: [.a], label: "Change"))
@@ -458,7 +475,10 @@ private struct SettingsCard: View {
     let layout: SettingsLayout
     let focused: String?
     let light: Namespace.ID
-    // A row's own control, in place of the one its setting would have.
+    // A row's own picture and control, in place of its setting's icon and control, and whether the control goes under
+    // its text.
+    let lead: (SettingItem) -> AnyView?
+    let under: (SettingItem) -> Bool
     let control: (SettingItem) -> AnyView?
     let tap: (SettingItem) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -472,8 +492,8 @@ private struct SettingsCard: View {
                 .padding(.bottom, s(15.6))
             VStack(spacing: 0) {
                 ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
-                    SettingsRow(item: item, layout: s, focused: focused == item.id, light: light,
-                                control: control(item)) { tap(item) }
+                    SettingsRow(item: item, layout: s, focused: focused == item.id, light: light, lead: lead(item),
+                                under: under(item), control: control(item)) { tap(item) }
                         .id(item.id)
                         .transition(reduceMotion ? .opacity : .settingRow)
                     if index < section.items.count - 1 {
@@ -512,13 +532,15 @@ private struct SettingsRow: View {
     let layout: SettingsLayout
     let focused: Bool
     let light: Namespace.ID
+    let lead: AnyView?
+    let under: Bool
     let control: AnyView?
     let tap: () -> Void
 
     var body: some View {
         let s = layout
         Group {
-            if s.controlUnder(settingsRowKind(item)) {
+            if under {
                 VStack(alignment: .trailing, spacing: s(16)) {
                     HStack(spacing: 0) {
                         icon
@@ -552,15 +574,20 @@ private struct SettingsRow: View {
         .accessibilityAction(.default, tap)
     }
 
+    @ViewBuilder
     private var icon: some View {
         let s = layout
-        return Image(systemName: item.symbol)
-            .resizable()
-            .scaledToFit()
-            .frame(width: s(42), height: s(42))
-            .foregroundStyle(Color(hex: 0x40a6f3))
-            .padding(.leading, s(37))
-            .padding(.trailing, s(29))
+        if let lead {
+            lead
+        } else {
+            Image(systemName: item.symbol)
+                .resizable()
+                .scaledToFit()
+                .frame(width: s(42), height: s(42))
+                .foregroundStyle(Color(hex: 0x40a6f3))
+                .padding(.leading, s(37))
+                .padding(.trailing, s(29))
+        }
     }
 
     private var text: some View {
@@ -611,10 +638,12 @@ struct RowLight: View {
     }
 }
 
-// What a setting is now: a switch, a value to step through, a value that opens something, or a fact.
-private struct SettingsControl: View {
+// What a setting is now: a switch, a value to step through, a value that opens something, or a fact. A stepper keeps
+// the room of the widest of `room`, so rows of the same values line up.
+struct SettingsControl: View {
     let item: SettingItem
     let layout: SettingsLayout
+    var room: [String] = []
 
     var body: some View {
         let s = layout
@@ -654,11 +683,14 @@ private struct SettingsControl: View {
         let s = layout
         return ValuePill(layout: s, leading: 6, trailing: 6, spacing: 4) {
             arrow("chevron.left", enabled: back, by: -1)
-            Text(value)
-                .monospacedDigit()
-                .lineLimit(1)
-                .frame(minWidth: s(80))
-                .contentTransition(.opacity)
+            ZStack {
+                ForEach(room, id: \.self) { Text($0).monospacedDigit().lineLimit(1).hidden() }
+                Text(value)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .contentTransition(.opacity)
+            }
+            .frame(minWidth: s(80))
             arrow("chevron.right", enabled: forward, by: 1)
         }
         .animation(.easeInOut(duration: 0.2), value: value)

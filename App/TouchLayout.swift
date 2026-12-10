@@ -523,7 +523,15 @@ enum TouchFamily: String, CaseIterable, Codable {
         self = controllerSupport ? .controller : .keyboard
     }
 
+    // Steam's rule for a game.
+    init(steam game: Game) {
+        self.init(controllerSupport: game.details.controller != nil)
+    }
+
     var title: String { self == .controller ? "Controller games" : "Keyboard and mouse games" }
+
+    // What a game's row in Settings shows it plays with.
+    var choiceTitle: String { self == .controller ? "Controller" : "Keyboard and mouse" }
 }
 
 struct TouchLayout: Equatable {
@@ -676,10 +684,12 @@ enum TouchLayoutScope: Hashable {
 }
 
 // Every layout the player kept: the two defaults once changed, and the games that have their own. A game without its
-// own uses its family's default; a default never changed is MetalDeck's, which depends on the screen.
+// own uses its family's default; a default never changed is MetalDeck's, which depends on the screen. A game's family
+// is Steam's rule for it unless the player chose the other.
 struct TouchLayouts: Equatable {
     private(set) var families: [String: TouchLayout] = [:]
     private(set) var games: [String: TouchLayout] = [:]
+    private(set) var gameFamilies: [String: TouchFamily] = [:]
     // Version 1, from build 209, kept points from the safe area's edges; version 2, from build 213, points from the
     // screen's; version 3 the iPhone 16 Pro's units from the screen's.
     private(set) var version = 3
@@ -747,8 +757,13 @@ struct TouchLayouts: Equatable {
         }
     }
 
-    mutating func resetGames() {
-        games = [:]
+    func family(of appid: UInt32, steam: TouchFamily) -> TouchFamily {
+        gameFamilies[String(appid)] ?? steam
+    }
+
+    // Steam's family chosen again is no choice: the game follows Steam's rule once more.
+    mutating func choose(_ family: TouchFamily, for appid: UInt32, steam: TouchFamily) {
+        gameFamilies[String(appid)] = family == steam ? nil : family
     }
 
     var ownLayouts: Int { games.count }
@@ -768,8 +783,10 @@ struct TouchLayouts: Equatable {
 }
 
 extension TouchLayouts: Codable {
-    private enum CodingKeys: String, CodingKey { case version, families, games }
+    private enum CodingKeys: String, CodingKey { case version, families, games, gameFamilies }
 
+    // Games' families came after the layouts: a file without them, or with ones this MetalDeck can't read, keeps its
+    // layouts.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? 1
@@ -779,6 +796,9 @@ extension TouchLayouts: Codable {
         games = (try c.decodeIfPresent([String: Lenient<TouchLayout>].self, forKey: .games) ?? [:])
             .compactMapValues(\.value)
             .filter { UInt32($0.key) != nil }
+        gameFamilies = ((try? c.decodeIfPresent([String: Lenient<TouchFamily>].self, forKey: .gameFamilies)) ?? [:])
+            .compactMapValues(\.value)
+            .filter { UInt32($0.key) != nil }
     }
 
     func encode(to encoder: Encoder) throws {
@@ -786,5 +806,6 @@ extension TouchLayouts: Codable {
         try c.encode(version, forKey: .version)
         try c.encode(families, forKey: .families)
         try c.encode(games, forKey: .games)
+        try c.encode(gameFamilies, forKey: .gameFamilies)
     }
 }

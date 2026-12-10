@@ -26,7 +26,8 @@ struct EditorBarState: Equatable {
     init(_ model: TouchEditorModel) {
         overGame = model.overGame
         forGame = model.forGame
-        title = model.family.title
+        // From Settings the bar names what is edited: a family's default, or a game's own layout.
+        title = !model.overGame && model.forGame ? model.gameName ?? model.family.title : model.family.title
         gameName = model.gameName
         adding = model.adding
         ask = model.ask
@@ -63,7 +64,8 @@ struct TouchEditorBar: View {
         .foregroundStyle(.white)
     }
 
-    // Over a game the layout is kept for the game alone or for every game of its family; from Settings, for the family.
+    // Over a game the layout is kept for the game alone or for every game of its family; from Settings, for what was
+    // opened there.
     @ViewBuilder
     private var tools: some View {
         let m = metrics

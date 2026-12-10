@@ -223,8 +223,8 @@ final class InputRouter: HomeActions {
         let on = guestGate.update(wanted: target == .guest, buttonsHeld: pad.buttonsHeld)
         let game = service.playing
         TouchControls.shared.gameChanged(free: inGame && target == .guest, game: game,
-                                         family: TouchFamily(controllerSupport: game.flatMap { state.library.games[$0] }?
-                                             .details.controller != nil))
+                                         steam: game.flatMap { state.library.games[$0] }.map { TouchFamily(steam: $0) }
+                                             ?? .keyboard)
         if was && !on { pad.blockDirection() }
         guard on != guestApplied else { return }
         guestApplied = on

@@ -39,8 +39,9 @@ final class TouchEditorModel: ObservableObject {
     // A line for the log for each thing the player does in the editor, so it can be checked on the phone.
     var note: ((String) -> Void)?
 
+    // Over a game, Done keeps the layout for it or for its family; from Settings, for the game or the family edited.
     init(layout: TouchLayout, family: TouchFamily, familyLayout: TouchLayout, builtIn: TouchLayout, gameID: UInt32?,
-         gameName: String?) {
+         gameName: String?, overGame: Bool) {
         self.layout = layout
         started = layout
         self.family = family
@@ -48,7 +49,7 @@ final class TouchEditorModel: ObservableObject {
         self.builtIn = builtIn
         self.gameID = gameID
         self.gameName = gameName
-        overGame = gameID != nil
+        self.overGame = overGame && gameID != nil
         forGame = gameID != nil
     }
 
