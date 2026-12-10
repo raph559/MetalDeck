@@ -267,9 +267,10 @@ struct SettingsScreen: View {
     }
 
     private func header(_ s: SettingsLayout) -> some View {
-        ScreenHeader(title: "Settings", layout: s) {
+        ScreenHeader(title: "Settings", layout: s) { named in
             StatusCapsule(service: service, padConnected: pad.connected, layout: HomeLayout(size: s.size, insets: insets),
-                          quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn }, style: .library)
+                          quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn }, style: .library,
+                          nameShown: named)
         }
     }
 
@@ -715,12 +716,23 @@ struct ValuePill<Content: View>: View {
 struct ScreenHeader<Status: View>: View {
     let title: String
     let layout: SettingsLayout
-    @ViewBuilder let status: Status
+    // The status, with the account's name or without it, where the title leaves it no room.
+    @ViewBuilder let status: (_ named: Bool) -> Status
 
     var body: some View {
         let s = layout
+        ViewThatFits(in: .horizontal) {
+            row(named: true)
+            row(named: false)
+        }
+        .place(s.headerFrame, alignment: .leading)
+        .frame(width: s.size.width, height: s.headerFrame.maxY, alignment: .topLeading)
+    }
+
+    private func row(named: Bool) -> some View {
+        let s = layout
         let m = s.column
-        HStack(spacing: 0) {
+        return HStack(spacing: 0) {
             Text(title)
                 .font(.system(size: m(73), weight: .bold))
                 .tracking(m.closing(73, by: 0.01))
@@ -729,10 +741,8 @@ struct ScreenHeader<Status: View>: View {
                 .minimumScaleFactor(0.75)
                 .layoutPriority(1)
             Spacer(minLength: s(20))
-            status
+            status(named)
         }
-        .place(s.headerFrame, alignment: .leading)
-        .frame(width: s.size.width, height: s.headerFrame.maxY, alignment: .topLeading)
     }
 }
 

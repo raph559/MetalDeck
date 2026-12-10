@@ -129,9 +129,10 @@ struct DownloadsScreen: View {
     }
 
     private func header(_ s: SettingsLayout) -> some View {
-        ScreenHeader(title: "Downloads", layout: s) {
+        ScreenHeader(title: "Downloads", layout: s) { named in
             StatusCapsule(service: service, padConnected: pad.connected, layout: HomeLayout(size: s.size, insets: insets),
-                          quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn }, style: .library)
+                          quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn }, style: .library,
+                          nameShown: named)
         }
     }
 

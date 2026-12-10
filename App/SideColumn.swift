@@ -70,20 +70,21 @@ struct SideColumn<Foot: View>: View {
             Feedback.play(.back)
             home()
         } label: {
-            HStack(spacing: m(33)) {
+            // At the bar's size (BarMeasures), as every screen's way back.
+            HStack(spacing: m.bar(33)) {
                 Image(systemName: "chevron.left")
                     .resizable()
                     .scaledToFit()
                     .fontWeight(.semibold)
-                    .frame(width: m(20), height: m(36))
+                    .frame(width: m.barWord(20, of: 39), height: m.barWord(36, of: 39))
                 Text(back)
-                    .font(.system(size: m(39), weight: .semibold))
-                    .tracking(m.closing(39))
+                    .font(.system(size: m.barWords, weight: .semibold))
+                    .tracking(-m.barWords * 0.025)
                     .fixedSize()
             }
             .foregroundStyle(.white)
-            .padding(.leading, m(41))
-            .frame(width: m(236), height: m(89), alignment: .leading)
+            .padding(.leading, m.bar(41))
+            .frame(width: m.backFrame.width, height: m.barHeight, alignment: .leading)
             .background(Glass(shape: Capsule(), rim: m.line(3)))
             .contentShape(MinimumHit(reach: 8))
         }

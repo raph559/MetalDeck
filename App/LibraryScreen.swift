@@ -137,29 +137,25 @@ struct LibraryScreen: View {
     }
 
     // The title, then the search, the order and the status on one row; without the room for the search there, the
-    // title shares its row with the status, and the search and the order take a second one.
+    // title shares its row with the status, and the search and the order take a second one. On one row the screen's
+    // width says whether the status keeps the account's name (LibraryLayout.nameShown): a variant chosen by fit would
+    // make the search field again and drop its keyboard.
     private func header(_ m: LibraryLayout, screen: CGSize) -> some View {
-        let status = StatusCapsule(service: service, padConnected: pad.connected,
-                                   layout: HomeLayout(size: screen, insets: insets),
-                                   quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn },
-                                   style: .library)
-        return ZStack(alignment: .topLeading) {
+        ZStack(alignment: .topLeading) {
             if m.headerRows == 1 {
                 headerTitle(m)
                     .place(m.titleFrame, alignment: .leading)
                 HStack(spacing: m(49)) {
                     searchField(m)
                     sortPill(m)
-                    status
+                    status(screen, named: m.nameShown)
                 }
                 .animation(.spring(response: 0.35, dampingFraction: 0.86), value: state.librarySort)
                 .place(m.controlsFrame, alignment: .trailing)
             } else {
-                HStack(spacing: m(49)) {
-                    headerTitle(m)
-                        .layoutPriority(1)
-                    Spacer(minLength: 0)
-                    status
+                ViewThatFits(in: .horizontal) {
+                    titleRow(m, screen: screen, named: true)
+                    titleRow(m, screen: screen, named: false)
                 }
                 .place(m.titleFrame, alignment: .leading)
                 HStack(spacing: m(49)) {
@@ -171,6 +167,22 @@ struct LibraryScreen: View {
             }
         }
         .frame(width: screen.width, height: m.shelfTop, alignment: .topLeading)
+    }
+
+    private func status(_ screen: CGSize, named: Bool) -> some View {
+        StatusCapsule(service: service, padConnected: pad.connected, layout: HomeLayout(size: screen, insets: insets),
+                      quick: { state.actions?.openQuick() }, openSignIn: { state.cover = .signIn }, style: .library,
+                      nameShown: named)
+    }
+
+    // On two rows, the title and the status; the account's name goes where the title leaves it no room.
+    private func titleRow(_ m: LibraryLayout, screen: CGSize, named: Bool) -> some View {
+        HStack(spacing: m(49)) {
+            headerTitle(m)
+                .layoutPriority(1)
+            Spacer(minLength: 0)
+            status(screen, named: named)
+        }
     }
 
     private func headerTitle(_ m: LibraryLayout) -> some View {
@@ -185,18 +197,20 @@ struct LibraryScreen: View {
             .animation(.easeInOut(duration: 0.25), value: title)
     }
 
+    // As high as the bar, its words and symbol at the bar's size (BarMeasures), as the order beside it. Their paddings
+    // and gaps stay the mockup's: grown too, they would leave the search under 40 points on the iPhones.
     private func searchField(_ m: LibraryLayout) -> some View {
         let grey = Color(hex: 0x9099aa)
         return HStack(spacing: 0) {
             Image(systemName: "magnifyingglass")
                 .resizable()
                 .scaledToFit()
-                .frame(width: m(40), height: m(40))
+                .frame(width: m.barWord(40, of: 40), height: m.barWord(40, of: 40))
                 .foregroundStyle(grey)
                 .padding(.leading, m(38))
                 .padding(.trailing, m(25))
             TextField("", text: $state.query,
-                      prompt: Text("Search games…").tracking(m.closing(40, by: 0.035)).foregroundColor(grey))
+                      prompt: Text("Search games…").tracking(-m.barWords * 0.035).foregroundColor(grey))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
@@ -217,9 +231,9 @@ struct LibraryScreen: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: state.query.isEmpty)
-        .font(.system(size: m(40)))
+        .font(.system(size: m.barWords))
         .frame(maxWidth: .infinity)
-        .frame(height: m(89))
+        .frame(height: m.barHeight)
         .background(Glass(shape: Capsule(), rim: m.line(3), fill: 0.065))
         .overlay {
             Capsule().strokeBorder(Palette.glow.opacity(state.keyboardOpen || searchFocused ? 0.85 : 0),
@@ -241,15 +255,15 @@ struct LibraryScreen: View {
                     .resizable()
                     .scaledToFit()
                     .fontWeight(.semibold)
-                    .frame(width: m(43), height: m(40))
+                    .frame(width: m.barWord(43, of: 40), height: m.barWord(40, of: 40))
                 Text(state.librarySort.title)
-                    .font(.system(size: m(40), weight: .semibold))
-                    .tracking(m.closing(40))
+                    .font(.system(size: m.barWords, weight: .semibold))
+                    .tracking(-m.barWords * 0.025)
                     .contentTransition(.opacity)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, m(38))
-            .frame(height: m(87))
+            .frame(height: m.bar(87))
             .background(Glass(shape: Capsule(), rim: m.line(3), fill: 0.09))
             .overlay(alignment: .topTrailing) {
                 if state.extras.controllerOnly {

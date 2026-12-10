@@ -23,9 +23,14 @@ struct LibraryLayout {
     // their mockups draw them.
     static let barOn16Pro = CGFloat(barMargins(leading: 62, trailing: 62,
                                                unit: homeUnit(width: 874, height: 402)).trailing)
-    // The controls beside the title need this much room to keep the mockup's single row: every iPhone with a housing
-    // and every iPad has it, an iPhone SE or a narrow window doesn't.
-    static let oneRowRoom: CGFloat = 1550
+    // What the controls beside the search take on one row, in the home's units: the widest order (Recently played),
+    // the gaps, and the status with its action and a controller's mark, without the account's name (oneRowRoom) or
+    // with a long one (namedRoom). One row keeps the mockup's look where the search keeps `searchRoom` points beside
+    // them: every iPhone with a housing and every iPad, not an iPhone SE or a narrow window. Of those, only the 11 and
+    // 13-inch iPads keep the name.
+    static let oneRowRoom: CGFloat = 1181
+    static let namedRoom: CGFloat = 1510
+    static let searchRoom: CGFloat = 40
 
     let size: CGSize
     // Points to a pixel of the mockup.
@@ -39,6 +44,14 @@ struct LibraryLayout {
     let trailingRoom: CGFloat
     let homeTrailing: CGFloat
     let barTrailing: CGFloat
+    // The top bar's row where the home's stands (HomeLayout.barTop: 42.3 of its units under the top inset's share), as
+    // high as BarMeasures has every bar, and the size of its words, in points. They take the home's unit, as the status
+    // capsule in the row does: on a window too short for the column's places the Library's pixels shrink, it doesn't.
+    let barTop: CGFloat
+    let barHeight: CGFloat
+    let barWords: CGFloat
+    // The home's unit, which the bar's pieces are drawn in.
+    let barUnit: CGFloat
 
     init(size: CGSize, leading: CGFloat, trailing: CGFloat, top: CGFloat) {
         self.size = size
@@ -53,6 +66,10 @@ struct LibraryLayout {
         trailingRoom = trailing
         homeTrailing = CGFloat(sideMargin(room: Double(trailing), unit: home))
         barTrailing = CGFloat(barMargins(leading: Double(leading), trailing: Double(trailing), unit: home).trailing)
+        barTop = CGFloat(42.3 * home + max(Double(top) - 30 * home, 0))
+        barHeight = CGFloat(BarMeasures.height * home)
+        barWords = CGFloat(BarMeasures.words * home)
+        barUnit = CGFloat(home)
     }
 
     func callAsFunction(_ pixels: CGFloat) -> CGFloat { pixels * scale }
@@ -74,9 +91,17 @@ struct LibraryLayout {
     // The Library's header ends 121 pixels from the right edge on the iPhone 16 Pro.
     var headerRight: CGFloat { pastBar(121 * 402 / 1376) }
 
-    // The way back, at the top of the column.
+    // A place or a gap of the mockup's 89-pixel bar row, grown with the row to the bar's height, in points.
+    func bar(_ pixels: CGFloat) -> CGFloat { pixels * barHeight / 89 }
+
+    // A symbol or a word drawn beside the mockup's `text`-pixel words, grown with them to the bar's words, in points.
+    func barWord(_ pixels: CGFloat, of text: CGFloat) -> CGFloat { pixels * barWords / text }
+
+    // The way back, at the top of the column in the bar's row: the mockup's 236 pixels, its padding and gap grown with
+    // the row, its chevron and the room for its word with the words.
     var backFrame: CGRect {
-        CGRect(x: columnLeft + self(120), y: top + self(55), width: self(236), height: self(89))
+        CGRect(x: columnLeft + self(120), y: barTop, width: bar(41 + 33) + barWord(236 - 41 - 33, of: 39),
+               height: barHeight)
     }
 
     func placeFrame(_ row: Int) -> CGRect {
@@ -93,32 +118,45 @@ struct LibraryLayout {
 
     // The header: the title, then the search, the order and the status on its right. Without the room for them, the
     // title shares its row with the status and the search and the order take a row of their own under them.
-    var headerRows: Int {
-        (size.width - headerRight - sidebarWidth) / scale - (1179 - Self.sidebar) >= Self.oneRowRoom ? 1 : 2
+    var headerRows: Int { controlsRoom >= Self.oneRowRoom + Self.searchRoom / barUnit ? 1 : 2 }
+
+    // The status shows the account's name where the controls have the room for it on one row, or, on two, where the
+    // title leaves it the room (the header's ViewThatFits).
+    var nameShown: Bool { headerRows == 2 || controlsRoom >= Self.namedRoom + Self.searchRoom / barUnit }
+
+    // The controls' room on one row, from where the mockup starts them to the header's right end, in the home's units:
+    // the order and the status are drawn in them.
+    var controlsRoom: CGFloat {
+        (size.width - headerRight - sidebarWidth - self(1179 - Self.sidebar)) / barUnit
     }
 
     // The header stands as far right of the column as the mockup draws it.
     private var headerLeft: CGFloat { sidebarWidth + self(776 - Self.sidebar) }
 
+    // Both rows are as high as the bar: the second stands the mockup's 40 pixels under the first.
+    private var secondRowTop: CGFloat { barTop + barHeight + self(40) }
+
     // The title's place; on two rows, the first row, with the status at its right end.
     var titleFrame: CGRect {
-        let y = top + self(55)
-        if headerRows == 1 { return CGRect(x: headerLeft, y: y, width: self(375), height: self(89)) }
-        return CGRect(x: headerLeft, y: y, width: max(size.width - headerRight - headerLeft, 0), height: self(89))
+        if headerRows == 1 { return CGRect(x: headerLeft, y: barTop, width: self(375), height: barHeight) }
+        return CGRect(x: headerLeft, y: barTop, width: max(size.width - headerRight - headerLeft, 0), height: barHeight)
     }
 
     // The search, the order and, on one row, the status, standing against the right end.
     var controlsFrame: CGRect {
         if headerRows == 1 {
             let x = sidebarWidth + self(1179 - Self.sidebar)
-            return CGRect(x: x, y: top + self(55), width: max(size.width - headerRight - x, 0), height: self(89))
+            return CGRect(x: x, y: barTop, width: max(size.width - headerRight - x, 0), height: barHeight)
         }
-        return CGRect(x: headerLeft, y: top + self(55 + 89 + 40), width: max(size.width - headerRight - headerLeft, 0),
-                      height: self(89))
+        return CGRect(x: headerLeft, y: secondRowTop, width: max(size.width - headerRight - headerLeft, 0),
+                      height: barHeight)
     }
 
-    // Where the games are cut as they scroll under the header, and the first row's top below that.
-    var shelfTop: CGFloat { top + self(150) + (headerRows == 1 ? 0 : self(89 + 40)) }
+    var headerBottom: CGFloat { headerRows == 1 ? barTop + barHeight : secondRowTop + barHeight }
+
+    // Where the games are cut as they scroll under the header, 6 pixels under it as in the mockup, and the first
+    // row's top below that.
+    var shelfTop: CGFloat { headerBottom + self(6) }
     var firstRow: CGFloat { self(222 - 150) }
 
     var shelfFrame: CGRect {
@@ -205,16 +243,17 @@ struct SettingsLayout {
     // How far right of the column the mockup draws what stands at `x` of its pixels.
     private func pastColumn(_ x: CGFloat) -> CGFloat { self(x) - column(LibraryLayout.sidebar + Self.columnInset) }
 
-    // The title's row, from the title to the status' right end, 84 pixels from the right edge on the iPhone 16 Pro.
+    // The title's row, the bar's, from the title to the status' right end, 84 pixels from the right edge on the iPhone
+    // 16 Pro.
     var headerFrame: CGRect {
         let x = column.sidebarWidth + pastColumn(588)
         let right = column.pastBar(84 * 402 / 920)
-        return CGRect(x: x, y: top + column(55), width: max(size.width - right - x, 0), height: column(89))
+        return CGRect(x: x, y: column.barTop, width: max(size.width - right - x, 0), height: column.barHeight)
     }
 
-    // The list beside the column, cut where it scrolls under the title.
+    // The list beside the column, cut where it scrolls under the title, and never above the title's row.
     var listFrame: CGRect {
-        let x = column.sidebarWidth, y = top + self(112)
+        let x = column.sidebarWidth, y = max(top + self(112), headerFrame.maxY)
         return CGRect(x: x, y: y, width: max(size.width - x, 0), height: max(size.height - y, 0))
     }
 
