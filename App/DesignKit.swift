@@ -602,7 +602,7 @@ private struct CapsuleMeasures {
                                       networkGap: 21, padGap: 19, padWidth: 39).grown()
     static let library = CapsuleMeasures(height: 71.4, leading: 9, trailing: 30.8, avatar: 54.8, nameGap: 14,
                                          text: 32.7, timeGap: 25.2, batteryGap: 25.2, percentGap: 11.2, percent: 27.1,
-                                         networkGap: 23.8, padGap: 26.3, padWidth: 40, divider: 33.6)
+                                         networkGap: 23.8, padGap: 26.3, padWidth: 40, divider: 33.6).grown()
     // The game page's mockup, measured in its own units and given here in the home's (1.2228 to one).
     static let page = CapsuleMeasures(height: 83.1, leading: 31.8, trailing: 39.2, avatar: 0, nameGap: 0, text: 37.9,
                                       timeGap: 0, batteryGap: 8.6, percentGap: 39.1, percent: 37.9, networkGap: 31.8,
