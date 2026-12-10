@@ -14,7 +14,7 @@ MetalDeck signs in to your Steam account, shows your library, downloads the Linu
 
 MetalDeck is not on the App Store. You install it through LiveContainer and enable JIT with StikDebug. Windows-only games don't run yet; Hearts of Iron IV and RimWorld are the most tested games so far.
 
-![MetalDeck home screen showing a row of recent games below a top bar with the menu button, search, Library, Steam account, time, and battery](docs/screenshots/home.jpg)
+![MetalDeck home screen showing a row of recent games, the selected game with Install, and a top bar with the menu button, search, Library, Steam account, time, and battery](docs/screenshots/home.jpg)
 
 ## Features
 
@@ -30,7 +30,7 @@ Three tabs cover Game Info (how the game starts, description, game details, and 
 
 <p>
   <img src="docs/screenshots/library.jpg" width="49%" alt="Library screen on the Installed tab showing four games alongside the Runs here and All games tabs">
-  <img src="docs/screenshots/game-page.jpg" width="49%" alt="Hearts of Iron IV game page with Play and Uninstall buttons, the launch option, last played date, playtime, and size">
+  <img src="docs/screenshots/game-page.jpg" width="49%" alt="Hearts of Iron IV game page with Play, last played date, play time, size, controller, settings and uninstall buttons, and the launch option">
 </p>
 
 ### Downloads and updates
