@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 extension LibraryLayout {
-    init(size: CGSize, insets: EdgeInsets, inset: CGFloat = 0) {
-        self.init(size: size, leading: insets.leading, trailing: insets.trailing, top: insets.top, inset: inset)
+    init(size: CGSize, insets: EdgeInsets) {
+        self.init(size: size, leading: insets.leading, trailing: insets.trailing, top: insets.top)
     }
 }
 
