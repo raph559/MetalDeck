@@ -38,6 +38,7 @@ enum EditorBarAction {
     case scope(Bool), add, reset, cancel, done, confirm, keep
 }
 
+// Short of room, the title or the question gives way first; the buttons keep their size.
 struct TouchEditorBar: View {
     let state: EditorBarState
     let metrics: EditorMetrics
@@ -59,7 +60,6 @@ struct TouchEditorBar: View {
         .background(Capsule().fill(EditorLook.panel))
         .overlay(Capsule().strokeBorder(EditorLook.rim, lineWidth: 1))
         .animation(.easeInOut(duration: 0.18), value: state.ask)
-        .fixedSize()
         .foregroundStyle(.white)
     }
 
@@ -76,6 +76,7 @@ struct TouchEditorBar: View {
                 .font(.system(size: m.titleFont, weight: .semibold))
                 .lineLimit(1)
                 .padding(.horizontal, m.size(12))
+                .layoutPriority(-1)
         }
         Divider().frame(height: m.size(24)).overlay(Color.white.opacity(0.12))
         EditorButton(symbol: "plus", title: nil, lit: state.adding, metrics: m) { act(.add) }
@@ -95,6 +96,7 @@ struct TouchEditorBar: View {
             .font(.system(size: m.textFont, weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, m.size(12))
+            .layoutPriority(-1)
         EditorButton(symbol: ask == .reset ? "arrow.counterclockwise" : "trash", title: ask == .reset ? "Reset" : "Discard",
                      lit: true, metrics: m) { act(.confirm) }
         EditorButton(symbol: "arrow.uturn.backward", title: "Keep", metrics: m) { act(.keep) }

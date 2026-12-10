@@ -76,8 +76,10 @@ final class TouchEditorModel: ObservableObject {
         note?("keep for \(forGame ? "this game" : "all \(family.title.lowercased())")")
     }
 
+    // The controls to add and a control's panel are never open at once.
     func toggleAdding() {
         adding.toggle()
+        if adding { selected = nil }
         ask = nil
         Feedback.play(.select)
     }
@@ -569,43 +571,35 @@ final class TouchEditorController: UIViewController {
         }
     }
 
-    // The bar stands where no control is under it while nothing is picked, the controls to add beside it; the panel of
-    // the control picked takes the side of the screen away from that control.
+    // The bar stays at the bottom in the middle, over any control there, with the controls to add over it; the panel of
+    // the control picked takes the side of the screen away from that control, down to above the bar.
     private func refresh(animated: Bool) {
         let screen = model.screen, bounds = screen.bounds
         guard bounds.width > 0, bounds.height > 0, let metrics else { return }
         let area = screen.area
-        let barShown = model.selected == nil
-        var barFrame = CGRect.zero
-        if barShown {
-            bar.rootView = TouchEditorBar(state: EditorBarState(model), metrics: metrics) { [weak self] action in
-                self?.act(action)
-            }
-            let size = bar.sizeThatFits(in: CGSize(width: bounds.width - 20, height: 200))
-            let center = barCenter(size: size, area: area, controls: model.layout.controls.map { $0.frame(on: screen) })
-            barFrame = CGRect(x: Double(center.x - size.width / 2), y: Double(center.y - size.height / 2),
-                              width: Double(size.width), height: Double(size.height))
-            place(bar.view, barFrame, animated: animated && !bar.view.isHidden && bar.view.alpha > 0)
-            if !laidOutLogged {
-                laidOutLogged = true
-                let insets = screen.insets
-                model.note?(String(format: "laid out on a %.0fx%.0f screen, safe area %.0f %.0f %.0f %.0f, scale %.3f, "
-                                   + "bar at %.0f,%.0f %.0fx%.0f", Double(bounds.width), Double(bounds.height),
-                                   insets.top, insets.left, insets.bottom, insets.right, screen.scale,
-                                   Double(barFrame.minX), Double(barFrame.minY), Double(barFrame.width),
-                                   Double(barFrame.height)))
-            }
+        bar.rootView = TouchEditorBar(state: EditorBarState(model), metrics: metrics) { [weak self] action in
+            self?.act(action)
         }
-        reveal(bar.view, barShown, from: .zero, scale: 0.96, animated: animated)
-        let paletteShown = barShown && model.adding
-        if paletteShown {
+        let size = bar.sizeThatFits(in: CGSize(width: editorBarRoom(area: area), height: 200))
+        let barFrame = editorBarFrame(size: size, area: area)
+        place(bar.view, barFrame, animated: animated && !bar.view.isHidden && bar.view.alpha > 0)
+        if !laidOutLogged {
+            laidOutLogged = true
+            let insets = screen.insets
+            model.note?(String(format: "laid out on a %.0fx%.0f screen, safe area %.0f %.0f %.0f %.0f, scale %.3f, "
+                               + "bar at %.0f,%.0f %.0fx%.0f", Double(bounds.width), Double(bounds.height),
+                               insets.top, insets.left, insets.bottom, insets.right, screen.scale,
+                               Double(barFrame.minX), Double(barFrame.minY), Double(barFrame.width),
+                               Double(barFrame.height)))
+        }
+        reveal(bar.view, true, from: .zero, scale: 0.96, animated: animated)
+        if model.adding {
             let size = palette.sizeThatFits(in: CGSize(width: bounds.width - 20, height: 400))
-            let center = paletteCenter(bar: barFrame, size: size, bounds: bounds)
+            let center = paletteCenter(bar: barFrame, size: size)
             place(palette.view, CGRect(x: Double(center.x - size.width / 2), y: Double(center.y - size.height / 2),
                                        width: Double(size.width), height: Double(size.height)), animated: false)
         }
-        reveal(palette.view, paletteShown, from: CGPoint(x: 0, y: barFrame.midY < bounds.midY ? -12 : 12),
-               animated: animated)
+        reveal(palette.view, model.adding, from: CGPoint(x: 0, y: 12), animated: animated)
         if let control = model.control {
             let controlFrame = control.frame(on: screen)
             let leading = controlFrame.midX > bounds.midX

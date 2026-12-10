@@ -224,42 +224,34 @@ func newControl(_ kind: TouchControlKind, id: Int, family: TouchFamily, center: 
     return movingControl(control, to: center, screen: screen)
 }
 
-// Where the editor's bar stands, by its middle: across the safe area's middle, at the top, the bottom, the middle or
-// the thirds between, the first place no control is under; else where the least of them is.
-func barCenter(size: CGSize, area: CGRect, controls: [CGRect]) -> CGPoint {
-    let half = Double(size.height) / 2, x = Double(area.midX)
-    let top = Double(area.minY), height = Double(area.height)
-    let places = [top + 10 + half, top + height - 10 - half, top + height / 2, top + height / 3, top + height * 2 / 3]
-    var best: (y: Double, covered: Double)?
-    for y in places {
-        let bar = CGRect(x: x - Double(size.width) / 2, y: y - half, width: Double(size.width),
-                         height: Double(size.height)).insetBy(dx: -6, dy: -6)
-        let covered = controls.reduce(0.0) { sum, frame in
-            let common = bar.intersection(frame)
-            return common.isNull ? sum : sum + Double(common.width * common.height)
-        }
-        if covered == 0 { return CGPoint(x: x, y: y) }
-        if best.map({ covered < $0.covered }) ?? true { best = (y, covered) }
-    }
-    return CGPoint(x: x, y: best?.y ?? places[0])
+// The editor's bar: always at the bottom of the safe area, in its middle and 10 points up, over any control there. Its
+// width is what it measures in the room the safe area leaves it.
+func editorBarFrame(size: CGSize, area: CGRect) -> CGRect {
+    let width = Double(size.width), height = Double(size.height)
+    return CGRect(x: Double(area.midX) - width / 2, y: Double(area.maxY) - 10 - height, width: width, height: height)
 }
 
-// The panel of the control picked: down the side of the screen away from it, within the safe area, its width the
-// screen's scale of 304 points but never over half the screen.
+// The most width the editor's bar takes: the safe area's, less 10 points a side.
+func editorBarRoom(area: CGRect) -> Double {
+    max(Double(area.width) - 20, 0)
+}
+
+// The panel of the control picked: down the side of the screen away from it, within the safe area and ending 10
+// points above the bar, its width the screen's scale of 304 points but never over half the screen.
 func editorPanelFrame(control: CGRect, screen: TouchScreen) -> CGRect {
     let bounds = screen.bounds, area = screen.area
     let width = min(304 * screen.scale, Double(bounds.width) / 2)
     let top = max(Double(area.minY), Double(bounds.minY) + 12)
-    let bottom = min(Double(area.maxY), Double(bounds.maxY) - 12)
+    let barTop = Double(area.maxY) - 10 - EditorMetrics(scale: screen.scale).barHeight
+    let bottom = min(Double(bounds.maxY) - 12, barTop - 10)
     let x = control.midX > bounds.midX ? max(Double(area.minX), Double(bounds.minX) + 14)
         : min(Double(area.maxX), Double(bounds.maxX) - 14) - width
     return CGRect(x: x, y: top, width: width, height: max(bottom - top, 0))
 }
 
-// The controls to add, beside the bar: under it in the top half of the screen, over it in the bottom half.
-func paletteCenter(bar: CGRect, size: CGSize, bounds: CGRect) -> CGPoint {
-    let shift = Double(bar.height + size.height) / 2 + 10
-    return CGPoint(x: Double(bar.midX), y: Double(bar.midY) + (bar.midY < bounds.midY ? shift : -shift))
+// The controls to add, 10 points over the bar.
+func paletteCenter(bar: CGRect, size: CGSize) -> CGPoint {
+    CGPoint(x: Double(bar.midX), y: Double(bar.minY) - 10 - Double(size.height) / 2)
 }
 
 // What a d-pad's arms send, as a whole: the controller's d-pad, the arrow keys, W, A, S and D, or arms of the player's
