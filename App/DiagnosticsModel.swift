@@ -46,18 +46,41 @@ enum DiagnosticCheck: String, CaseIterable, Equatable {
     var runsInGuest: Bool { self == .fex || self == .vulkan || self == .opengl }
 }
 
-// Where a check is: not run yet, running, or done with what it found and how long it took.
+// What a check found: it works; it cannot tell yet, for a step the user has not taken (signing in, installing a first
+// Linux game), which is no fault; or something is broken.
+enum CheckOutcome: Equatable {
+    case passed(String)
+    case notReady(String)
+    case failed(String)
+}
+
+// Where a check is: not run yet, running, or done with what it found, and how long it took when it found it running.
 enum CheckState: Equatable {
     case notRun
     case running
     case passed(String, TimeInterval)
+    case notReady(String)
     case failed(String, TimeInterval)
+
+    init(_ outcome: CheckOutcome, seconds: TimeInterval) {
+        switch outcome {
+        case .passed(let detail): self = .passed(detail, seconds)
+        case .notReady(let detail): self = .notReady(detail)
+        case .failed(let detail): self = .failed(detail, seconds)
+        }
+    }
 
     var detail: String? {
         switch self {
-        case .passed(let detail, _), .failed(let detail, _): return detail
+        case .passed(let detail, _), .notReady(let detail), .failed(let detail, _): return detail
         case .notRun, .running: return nil
         }
+    }
+
+    // A step not taken, which shows in grey rather than as a fault.
+    var isNotReady: Bool {
+        if case .notReady = self { return true }
+        return false
     }
 }
 
@@ -72,6 +95,7 @@ func checkStatus(_ state: CheckState) -> String {
     case .notRun: return "Run"
     case .running: return "Running…"
     case .passed(_, let seconds): return "OK · \(checkTime(seconds))"
+    case .notReady: return "Not ready"
     case .failed(_, let seconds): return "Failed · \(checkTime(seconds))"
     }
 }
@@ -81,6 +105,8 @@ func checkLogLine(_ check: DiagnosticCheck, _ state: CheckState) -> String? {
     switch state {
     case .passed(let detail, let seconds):
         return "MetalDeck: check \(check.title): ok in \(checkTime(seconds)), \(detail)"
+    case .notReady(let detail):
+        return "MetalDeck: check \(check.title): not ready, \(detail)"
     case .failed(let detail, let seconds):
         return "MetalDeck: check \(check.title): FAIL in \(checkTime(seconds)), \(detail)"
     case .notRun, .running:
@@ -88,15 +114,53 @@ func checkLogLine(_ check: DiagnosticCheck, _ state: CheckState) -> String? {
     }
 }
 
-// What Stores answers for the CDN check: {"ok", "host", "ms"}, or {"ok": false, "error"}.
-func cdnCheckResult(_ answer: [String: Any]) -> (passed: Bool, detail: String) {
+// The Steam check, from MetalDeck's session: no account yet, or one still connecting, is a step not taken; an account
+// Steam does not answer for is broken.
+func steamCheckOutcome(_ state: StoreState) -> CheckOutcome {
+    switch state {
+    case .signedIn: return .passed("Signed in")
+    case .connecting: return .notReady("Still connecting")
+    case .notSignedIn: return .notReady("Not signed in")
+    case .error(let message): return .failed(message.isEmpty ? "Unknown" : message)
+    }
+}
+
+// What the CDN check needs before it asks a server: a session with Steam. Without one it cannot check anything, and an
+// account Steam does not answer for is the Steam check's failure. nil when it can ask.
+func cdnPrerequisite(_ state: StoreState) -> CheckOutcome? {
+    switch state {
+    case .signedIn: return nil
+    case .connecting: return .notReady("Steam is still connecting")
+    case .notSignedIn: return .notReady("Not signed in to Steam")
+    case .error: return .notReady("Not connected to Steam")
+    }
+}
+
+// What Stores answers for the CDN check: {"ok", "host", "ms"}, or {"ok": false, "error"}, "not_signed_in" when it has
+// no session.
+func cdnCheckResult(_ answer: [String: Any]) -> CheckOutcome {
     if answer["ok"] as? Bool == true, let host = answer["host"] as? String, let ms = answer["ms"] as? NSNumber {
-        return (true, "\(host), \(ms.intValue) ms")
+        return .passed("\(host), \(ms.intValue) ms")
     }
     switch answer["error"] as? String {
-    case "not_signed_in": return (false, "Not signed in to Steam")
-    case let error?: return (false, error)
-    case nil: return (false, "Unknown")
+    case "not_signed_in": return .notReady("Not connected to Steam")
+    case let error?: return .failed(error.isEmpty ? "Unknown" : error)
+    case nil: return .failed("Unknown")
+    }
+}
+
+// The runtime check: not installed yet, or its download not finished, is a step not taken, since it comes with the first
+// Linux game; a manifest that says installed while its folder is missing or empty is broken.
+func runtimeCheckOutcome(_ state: InstallState, build: UInt64, folderThere: Bool) -> CheckOutcome {
+    switch state {
+    case .notInstalled:
+        return .notReady("Not installed: it comes with the first Linux game installed")
+    case .downloading(let done, let total):
+        guard total > 0 else { return .notReady("Download not finished") }
+        return .notReady("Download not finished: \(formatSize(bytes: done)) of \(formatSize(bytes: total))")
+    case .installed:
+        guard folderThere else { return .failed("Installed, but its folder is missing") }
+        return .passed(build > 0 ? "Installed, build \(build)" : "Installed")
     }
 }
 
@@ -106,25 +170,27 @@ private func given(_ text: String?) -> String? {
 }
 
 // The FEX check's answer: the line its x86-64 program wrote, or why it failed.
-func fexCheckResult(ok: Bool, detail: String?) -> (passed: Bool, detail: String) {
-    (ok, given(detail) ?? "Unknown")
+func fexCheckResult(ok: Bool, detail: String?) -> CheckOutcome {
+    let shown = given(detail) ?? "Unknown"
+    return ok ? .passed(shown) : .failed(shown)
 }
 
 // The Vulkan check's answer: the GPU's name, its driver and version, what the driver says of itself, and the Vulkan
 // it offers, each left out when the driver does not give it. Any error, even an empty one, means the GPU was not read.
-func vulkanCheckResult(info: [String: String]?, error: String?) -> (passed: Bool, detail: String) {
-    if let error { return (false, given(error) ?? "Unknown") }
+func vulkanCheckResult(info: [String: String]?, error: String?) -> CheckOutcome {
+    if let error { return .failed(given(error) ?? "Unknown") }
     let info = info ?? [:]
     let driver = [given(info["driverName"]), given(info["driverVersion"])].compactMap { $0 }.joined(separator: " ")
     let parts = [given(info["deviceName"]), given(driver), given(info["driverInfo"]),
                  given(info["apiVersion"]).map { "Vulkan \($0)" }].compactMap { $0 }
-    return (true, parts.isEmpty ? "Unknown" : parts.joined(separator: ", "))
+    return .passed(parts.isEmpty ? "Unknown" : parts.joined(separator: ", "))
 }
 
 // The OpenGL check's answer: the renderer and version zink gives, or, when it failed, the reason in the renderer's place.
-func openGLCheckResult(ok: Bool, renderer: String?, version: String?) -> (passed: Bool, detail: String) {
+func openGLCheckResult(ok: Bool, renderer: String?, version: String?) -> CheckOutcome {
     let parts = [given(renderer), ok ? given(version) : nil].compactMap { $0 }
-    return (ok, parts.isEmpty ? "Unknown" : parts.joined(separator: ", "))
+    let shown = parts.isEmpty ? "Unknown" : parts.joined(separator: ", ")
+    return ok ? .passed(shown) : .failed(shown)
 }
 
 // The JIT as MetalDeck has it: a debugger attached by StikDebug, the code memory it authorised, or neither.
@@ -279,6 +345,7 @@ func diagnosticsReport(date: String, sections: [ReportSection], checks: [(Diagno
         case .notRun: lines.append("\(check.title): not run")
         case .running: lines.append("\(check.title): still running")
         case .passed(let detail, let seconds): lines.append("\(check.title): OK in \(checkTime(seconds)), \(detail)")
+        case .notReady(let detail): lines.append("\(check.title): not ready, \(detail)")
         case .failed(let detail, let seconds):
             lines.append("\(check.title): FAILED in \(checkTime(seconds)), \(detail)")
         }

@@ -50,7 +50,7 @@ func diagnosticsHint(_ item: SettingItem) -> String? {
 }
 
 // A check's state beside its row: Run, a spinner while it runs, then OK or Failed with its time, in the colours of
-// what is ready and what is wrong.
+// what is ready and what is wrong, or Not ready in grey for a step the user has not taken.
 struct CheckPill: View {
     let state: CheckState
     let layout: SettingsLayout
@@ -63,6 +63,7 @@ struct CheckPill: View {
             Text(checkStatus(state))
                 .monospacedDigit()
                 .lineLimit(1)
+                .foregroundStyle(state.isNotReady ? Color(hex: 0xacb5c2) : .white)
                 .contentTransition(.opacity)
         }
         .animation(.easeInOut(duration: 0.2), value: checkStatus(state))
@@ -85,6 +86,12 @@ struct CheckPill: View {
                 .resizable()
                 .scaledToFit()
                 .foregroundStyle(Palette.ready)
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
+        case .notReady:
+            Image(systemName: "minus.circle.fill")
+                .resizable()
+                .scaledToFit()
+                .foregroundStyle(Color(hex: 0x8499a9))
                 .transition(.scale(scale: 0.5).combined(with: .opacity))
         case .failed:
             Image(systemName: "xmark.octagon.fill")
