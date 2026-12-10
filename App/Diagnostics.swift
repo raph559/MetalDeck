@@ -68,12 +68,31 @@ final class Diagnostics: ObservableObject {
     func run(_ check: DiagnosticCheck) async {
         guard state(check) != .running else { return }
         checks[check] = .running
-        let started = ProcessInfo.processInfo.systemUptime
-        let (passed, detail) = await perform(check)
-        let seconds = ProcessInfo.processInfo.systemUptime - started
+        let (passed, detail, seconds) = await (check.runsInGuest ? inEngineTurn(check) : timed(check))
         let done: CheckState = passed ? .passed(detail, seconds) : .failed(detail, seconds)
         checks[check] = done
         if let line = checkLogLine(check, done) { log(line) }
+    }
+
+    // A check's answer, and the seconds from its start to its answer.
+    private func timed(_ check: DiagnosticCheck) async -> (Bool, String, TimeInterval) {
+        let started = ProcessInfo.processInfo.systemUptime
+        let (passed, detail) = await perform(check)
+        return (passed, detail, ProcessInfo.processInfo.systemUptime - started)
+    }
+
+    // The engine runs its checks one after another and counts each one's 20 s from its call, time spent queued behind
+    // another included: here a check waits for the one before it to answer, and starts with all its time.
+    private var engineTurn: Task<Void, Never>?
+
+    private func inEngineTurn(_ check: DiagnosticCheck) async -> (Bool, String, TimeInterval) {
+        let before = engineTurn
+        let turn = Task { @MainActor () -> (Bool, String, TimeInterval) in
+            await before?.value
+            return await self.timed(check)
+        }
+        engineTurn = Task { _ = await turn.value }
+        return await turn.value
     }
 
     func runAll() async {
@@ -91,6 +110,22 @@ final class Diagnostics: ObservableObject {
             }
             guard available else { return (false, "No JIT: open MetalDeck with Launch with JIT in LiveContainer") }
             return (true, debuggerAttached() ? "Code memory authorised, debugger attached" : "Code memory authorised")
+        case .fex:
+            let answer = await withCheckedContinuation { (done: CheckedContinuation<(Bool, String?), Never>) in
+                engine.checkFEX { ok, detail, _ in done.resume(returning: (ok, detail)) }
+            }
+            return fexCheckResult(ok: answer.0, detail: answer.1)
+        case .vulkan:
+            let answer = await withCheckedContinuation {
+                (done: CheckedContinuation<([String: String]?, String?), Never>) in
+                engine.vulkanDevice { info, error, _ in done.resume(returning: (info, error)) }
+            }
+            return vulkanCheckResult(info: answer.0, error: answer.1)
+        case .opengl:
+            let answer = await withCheckedContinuation { (done: CheckedContinuation<(Bool, String?, String?), Never>) in
+                engine.checkOpenGL { ok, renderer, version, _ in done.resume(returning: (ok, renderer, version)) }
+            }
+            return openGLCheckResult(ok: answer.0, renderer: answer.1, version: answer.2)
         case .runtime:
             guard let runtime = service?.steamRuntime else { return (false, "Unknown") }
             guard runtime.installed else {

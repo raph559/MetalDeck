@@ -3,11 +3,14 @@ import Foundation
 // A quick check in Settings' Diagnostics. Each runs where it stands: none leaves Settings or starts a session on the
 // screen.
 enum DiagnosticCheck: String, CaseIterable, Equatable {
-    case jit, runtime, steam, cdn
+    case jit, fex, vulkan, opengl, runtime, steam, cdn
 
     var title: String {
         switch self {
         case .jit: return "JIT"
+        case .fex: return "FEX"
+        case .vulkan: return "Vulkan"
+        case .opengl: return "OpenGL"
         case .runtime: return "Steam runtime"
         case .steam: return "Steam"
         case .cdn: return "Steam CDN"
@@ -17,6 +20,9 @@ enum DiagnosticCheck: String, CaseIterable, Equatable {
     var symbol: String {
         switch self {
         case .jit: return "bolt.fill"
+        case .fex: return "arrow.triangle.2.circlepath"
+        case .vulkan: return "square.stack.3d.up.fill"
+        case .opengl: return "cube.fill"
         case .runtime: return "shippingbox.fill"
         case .steam: return "person.crop.circle.badge.checkmark"
         case .cdn: return "network"
@@ -27,11 +33,17 @@ enum DiagnosticCheck: String, CaseIterable, Equatable {
     var purpose: String {
         switch self {
         case .jit: return "The code memory games run in"
+        case .fex: return "An x86-64 program run through FEX, as PC games are"
+        case .vulkan: return "The GPU and driver games' Vulkan is given"
+        case .opengl: return "OpenGL through Zink, for games that draw with it"
         case .runtime: return "The Linux runtime Steam's games need"
         case .steam: return "MetalDeck's session with Steam"
         case .cdn: return "How fast one of Steam's download servers answers"
         }
     }
+
+    // The checks that run a program in the guest, which the engine runs one after another.
+    var runsInGuest: Bool { self == .fex || self == .vulkan || self == .opengl }
 }
 
 // Where a check is: not run yet, running, or done with what it found and how long it took.
@@ -86,6 +98,33 @@ func cdnCheckResult(_ answer: [String: Any]) -> (passed: Bool, detail: String) {
     case let error?: return (false, error)
     case nil: return (false, "Unknown")
     }
+}
+
+// A piece of an engine's answer, none when it is missing or empty.
+private func given(_ text: String?) -> String? {
+    text.flatMap { $0.isEmpty ? nil : $0 }
+}
+
+// The FEX check's answer: the line its x86-64 program wrote, or why it failed.
+func fexCheckResult(ok: Bool, detail: String?) -> (passed: Bool, detail: String) {
+    (ok, given(detail) ?? "Unknown")
+}
+
+// The Vulkan check's answer: the GPU's name, its driver and version, what the driver says of itself, and the Vulkan
+// it offers, each left out when the driver does not give it. Any error, even an empty one, means the GPU was not read.
+func vulkanCheckResult(info: [String: String]?, error: String?) -> (passed: Bool, detail: String) {
+    if let error { return (false, given(error) ?? "Unknown") }
+    let info = info ?? [:]
+    let driver = [given(info["driverName"]), given(info["driverVersion"])].compactMap { $0 }.joined(separator: " ")
+    let parts = [given(info["deviceName"]), given(driver), given(info["driverInfo"]),
+                 given(info["apiVersion"]).map { "Vulkan \($0)" }].compactMap { $0 }
+    return (true, parts.isEmpty ? "Unknown" : parts.joined(separator: ", "))
+}
+
+// The OpenGL check's answer: the renderer and version zink gives, or, when it failed, the reason in the renderer's place.
+func openGLCheckResult(ok: Bool, renderer: String?, version: String?) -> (passed: Bool, detail: String) {
+    let parts = [given(renderer), ok ? given(version) : nil].compactMap { $0 }
+    return (ok, parts.isEmpty ? "Unknown" : parts.joined(separator: ", "))
 }
 
 // The JIT as MetalDeck has it: a debugger attached by StikDebug, the code memory it authorised, or neither.
@@ -155,7 +194,9 @@ enum LogTone: Equatable { case plain, pass, fail }
 
 func logTone(_ line: String) -> LogTone {
     if line.contains("FAIL") || line.contains("error:") { return .fail }
-    if line.contains("PASS") || line.hasSuffix(": ok") || line.contains(": ok in ") { return .pass }
+    if line.contains("PASS") || line.hasSuffix(": ok") || line.contains(": ok in ") || line.contains(" works in ") {
+        return .pass
+    }
     return .plain
 }
 
