@@ -545,7 +545,7 @@ struct HomeScreen: View {
             ZStack {
                 if state.overlay != nil {
                     MenusOver(state: state, service: service, pad: pad, game: state.overlayGame, inGame: true,
-                              insets: insets)
+                              insets: insets, keyboard: true)
                 } else {
                     home(insets: insets, size: CGSize(width: geometry.size.width + safe.leading + safe.trailing,
                                                       height: geometry.size.height + safe.top + safe.bottom))

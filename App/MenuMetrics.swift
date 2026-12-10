@@ -130,6 +130,16 @@ struct MenuMetrics: Equatable {
         width - barTrailing - 800 * homeUnit >= sideWidth + 8
     }
 
+    // Over a game the Keyboard capsule stands at the bar's right end, under the status capsule or in its place where
+    // that one doesn't show, at most 340 of the home's units wide: none where that would reach the side menu. In
+    // points, from the home's bar.
+    func keyboardCapsuleFrame(homeUnit: Double, barTop: Double, barTrailing: Double, statusShown: Bool) -> CGRect? {
+        let height = BarMeasures.height * homeUnit, capsule = 340 * homeUnit
+        guard width - barTrailing - capsule >= sideWidth + 8 else { return nil }
+        return CGRect(x: width - barTrailing - capsule, y: barTop + (statusShown ? height + 20 * homeUnit : 0),
+                      width: capsule, height: height)
+    }
+
     var quickHintsFit: Bool { (Self.quickHintsWidth + 24) * unit <= width - quickWidth }
 
     // How far past its drawing, on each side, a control `units` across takes touches to be a finger wide.

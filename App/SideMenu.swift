@@ -619,6 +619,8 @@ struct MenusOver: View {
     let game: Game?
     let inGame: Bool
     let insets: EdgeInsets
+    // Over the game being played, the Keyboard capsule under the status capsule.
+    var keyboard = false
     // Over a game this comes in with its menu already open: the menu waits to be on screen to come in.
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var calm
@@ -644,7 +646,8 @@ struct MenusOver: View {
                 // narrow to hold it beside the menu goes without. An account's long name that makes it too wide there
                 // leaves its picture only, or the capsule goes.
                 let home = HomeLayout(size: geometry.size, insets: insets)
-                if menu && layout.metrics.statusCapsuleFits(homeUnit: home.unit, barTrailing: home.barTrailing) {
+                let statusFits = layout.metrics.statusCapsuleFits(homeUnit: home.unit, barTrailing: home.barTrailing)
+                if menu && statusFits {
                     let room = geometry.size.width - home.barTrailing - layout.metrics.sideWidth - 8
                     ViewThatFits(in: .horizontal) {
                         statusCapsule(home, named: true)
@@ -657,6 +660,19 @@ struct MenusOver: View {
                     .padding(.trailing, home.barTrailing)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                     .transition(.opacity)
+                }
+                if menu && keyboard,
+                   let place = layout.metrics.keyboardCapsuleFrame(homeUnit: home.unit, barTop: home.barTop,
+                                                                     barTrailing: home.barTrailing,
+                                                                     statusShown: statusFits) {
+                    KeyboardCapsule(layout: home) {
+                        service.log?("MetalDeck: the menu's Keyboard capsule opened or closed the keyboard")
+                        state.actions?.showKeyboard()
+                    }
+                        .padding(.top, place.minY)
+                        .padding(.trailing, home.barTrailing)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .transition(calm ? .opacity : .offset(y: -home(40)).combined(with: .opacity))
                 }
                 if quick {
                     QuickAccessPanel(state: state, settings: state.settings, pad: pad, inGame: inGame, layout: layout)
@@ -685,5 +701,36 @@ struct MenusOver: View {
                           state.cover = .signIn
                       },
                       nameShown: named)
+    }
+}
+
+// The keyboard over the game, in the status capsule's glass, height and type: a touch closes the menu and opens the
+// keyboard, or closes it when it is open.
+private struct KeyboardCapsule: View {
+    let layout: HomeLayout
+    let action: () -> Void
+
+    var body: some View {
+        let u = layout
+        // The status capsule's measures: its places grown to the bar's height, its symbols to the figures' size.
+        let grow = BarMeasures.grow, figures = BarMeasures.figures / 29.4
+        Button(action: action) {
+            HStack(spacing: u(15 * grow)) {
+                Image(systemName: "keyboard")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: u(39 * figures), height: u(28 * figures))
+                Text("Keyboard")
+            }
+            .font(.system(size: u(BarMeasures.figures)))
+            .foregroundStyle(StatusCapsule.textColor)
+            .padding(.horizontal, u(25 * grow))
+            .frame(height: u.barHeight)
+            .background(Glass(shape: Capsule(), rim: u.line(2.5), fill: 0.13))
+            .contentShape(MinimumHit(reach: 8))
+        }
+        .buttonStyle(PressStyle())
+        .fixedSize()
+        .accessibilityLabel("Keyboard")
     }
 }

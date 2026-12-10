@@ -61,8 +61,6 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     Screen *_screen;
     PerformanceHUD *_hud;
     UIButton *_menuButton;
-    // Over a game, beside the menu button: it opens or closes the keyboard.
-    UIButton *_keyboardButton;
     UIView *_status;
     UILabel *_statusLabel;
     UILabel *_loading;
@@ -120,20 +118,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     if (handler) handler();
 }
 
-- (void)keyboardButtonPressed {
-    [self toggleKeyboard];
-    [self emit:_screen.isFirstResponder ? @"MetalDeck: keyboard button: keyboard opened"
-                                        : @"MetalDeck: keyboard button: keyboard closed"];
-}
-
 + (UIButton *)menuButton {
-    return [self glassButton:@"ellipsis" label:@"Menu"];
-}
-
-+ (UIButton *)glassButton:(NSString *)symbol label:(NSString *)label {
     // Dark glass like the app's menus, small so the game stays clear: a 36 point disc in a 44 point touch area.
     UIButtonConfiguration *menuConfig = [UIButtonConfiguration plainButtonConfiguration];
-    menuConfig.image = [UIImage systemImageNamed:symbol
+    menuConfig.image = [UIImage systemImageNamed:@"ellipsis"
                                withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15
                                                                                                  weight:UIImageSymbolWeightSemibold]];
     menuConfig.baseForegroundColor = [UIColor colorWithRed:0xd9 / 255.0 green:0xe0 / 255.0 blue:0xe9 / 255.0 alpha:1];
@@ -146,7 +134,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     glass.backgroundInsets = NSDirectionalEdgeInsetsMake(4, 4, 4, 4);
     menuConfig.background = glass;
     UIButton *button = [UIButton buttonWithConfiguration:menuConfig primaryAction:nil];
-    button.accessibilityLabel = label;
+    button.accessibilityLabel = @"Menu";
     // Pressed it sinks and dims; with Reduce Motion it only dims.
     button.configurationUpdateHandler = ^(UIButton *button) {
         BOOL down = button.isHighlighted;
@@ -176,7 +164,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     [self loadViewIfNeeded];
     view.frame = self.view.bounds;
     view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.view insertSubview:view belowSubview:_keyboardButton];
+    [self.view insertSubview:view belowSubview:_menuButton];
 }
 
 - (void)viewDidLoad {
@@ -186,9 +174,6 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 
     _menuButton = [MetalSessionController menuButton];
     [_menuButton addTarget:self action:@selector(openAppMenu) forControlEvents:UIControlEventPrimaryActionTriggered];
-    _keyboardButton = [MetalSessionController glassButton:@"keyboard" label:@"Keyboard"];
-    [_keyboardButton addTarget:self action:@selector(keyboardButtonPressed)
-              forControlEvents:UIControlEventPrimaryActionTriggered];
 
     _status = [UIView new];
     _status.backgroundColor = [UIColor colorWithWhite:0.08 alpha:1];
@@ -223,7 +208,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     _loading.layer.masksToBounds = YES;
     _loading.hidden = YES;
 
-    for (UIView *view in @[_screen, _hud, _loading, _status, _keyboardButton, _menuButton]) {
+    for (UIView *view in @[_screen, _hud, _loading, _status, _menuButton]) {
         view.translatesAutoresizingMaskIntoConstraints = NO;
         [self.view addSubview:view];
     }
@@ -247,17 +232,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     ];
     [NSLayoutConstraint activateConstraints:self.fullScreen ? _wholeDisplay : _betweenSides];
     [MetalSessionController placeMenuButton:_menuButton inView:all];
-    // Side by side with the menu button wherever it goes: their discs 8 points apart.
-    [NSLayoutConstraint activateConstraints:@[
-        [_keyboardButton.topAnchor constraintEqualToAnchor:_menuButton.topAnchor],
-        [_keyboardButton.trailingAnchor constraintEqualToAnchor:_menuButton.leadingAnchor],
-        [_keyboardButton.widthAnchor constraintEqualToAnchor:_menuButton.widthAnchor],
-        [_keyboardButton.heightAnchor constraintEqualToAnchor:_menuButton.heightAnchor],
-    ]];
     [NSLayoutConstraint activateConstraints:@[
         [_hud.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [_hud.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
-        [_hud.trailingAnchor constraintLessThanOrEqualToAnchor:_keyboardButton.leadingAnchor constant:-8],
+        [_hud.trailingAnchor constraintLessThanOrEqualToAnchor:_menuButton.leadingAnchor constant:-8],
         hudWidth,
         [_status.centerXAnchor constraintEqualToAnchor:all.centerXAnchor],
         [_status.centerYAnchor constraintEqualToAnchor:all.centerYAnchor],
@@ -720,7 +698,6 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 - (void)updateMenu {
     _menuButton.showsMenuAsPrimaryAction = _mode != MetalScreenGame;
     _menuButton.menu = _mode == MetalScreenGame ? nil : [self sessionMenu];
-    _keyboardButton.hidden = _mode != MetalScreenGame;
     void (^changed)(void) = self.settingsChanged;
     if (changed) changed();
 }

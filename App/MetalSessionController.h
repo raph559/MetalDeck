@@ -29,15 +29,14 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(nonatomic, copy, nullable) void (^lineHandler)(NSString *line);
 // After a test session has stopped.
 @property(nonatomic, copy, nullable) void (^endHandler)(void);
-// A touch on the menu button over a game: the app opens its menu, as the PS button does. The keyboard button beside it
-// opens or closes the keyboard.
+// A touch on the menu button over a game: the app opens its menu, as the PS button does.
 @property(nonatomic, copy, nullable) void (^menuHandler)(void);
 // The dark glass ⋯ that opens MetalDeck's menu over a game; a game's launch screen shows the same one in the same place.
 + (UIButton *)menuButton NS_SWIFT_NAME(makeMenuButton());
 // In the screen's top right corner, past the safe area: its 36 point disc stays inside the display's rounded corner,
 // and the sensor housing is midway up a side, not in a corner.
 + (void)placeMenuButton:(UIButton *)button inView:(UIView *)view NS_SWIFT_NAME(placeMenuButton(_:in:));
-// The on-screen controls, over the whole display above the screen, under the keyboard and menu buttons.
+// The on-screen controls, over the whole display above the screen, under the menu button.
 - (void)addControlsView:(UIView *)view;
 @property(nonatomic) MetalScreenMode mode;
 // Whether the screen is in front of the home: the HUD and the keyboard follow it.
