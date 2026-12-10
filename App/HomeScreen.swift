@@ -1960,13 +1960,16 @@ private struct TopBar: View {
     let section: HomeSection
     let padConnected: Bool
 
-    // A narrow screen or window drops Search's and Library's words first, then MetalDeck's, rather than overflow.
+    // A narrow screen or window gives up what homeBarShapes lists, in its order, rather than overflow.
     var body: some View {
         let u = layout
         ViewThatFits(in: .horizontal) {
-            bar(labels: true, word: true)
-            bar(labels: false, word: true)
-            bar(labels: false, word: false)
+            bar(homeBarShapes[0])
+            bar(homeBarShapes[1])
+            bar(homeBarShapes[2])
+            bar(homeBarShapes[3])
+            bar(homeBarShapes[4])
+            bar(homeBarShapes[5])
         }
         .frame(height: u.barHeight)
         .padding(.leading, u.barLeading)
@@ -1974,39 +1977,43 @@ private struct TopBar: View {
         .padding(.top, u.barTop)
     }
 
-    private func bar(labels: Bool, word: Bool) -> some View {
+    // The mockup's places and gaps, grown with the bar (BarMeasures).
+    private func bar(_ shape: HomeBarShape) -> some View {
         let u = layout
+        let grow = BarMeasures.grow
         return HStack(spacing: 0) {
             menuButton
-            brand(word: word)
-                .padding(.leading, u(35.5))
-            BarButton(symbol: "magnifyingglass", icon: 29, label: "Search", fill: 0.22, layout: u, labelShown: labels,
-                      action: search)
-                .padding(.leading, u(42))
+            brand(word: shape.word)
+                .padding(.leading, u(35.5 * grow))
+            BarButton(symbol: "magnifyingglass", icon: 29, label: "Search", fill: 0.22, layout: u,
+                      labelShown: shape.labels, action: search)
+                .padding(.leading, u(42 * grow))
             BarButton(symbol: "square.grid.2x2", icon: 27.5, label: "Library", fill: 0.12, layout: u,
-                      labelShown: labels, action: library)
-                .padding(.leading, u(21))
-            Spacer(minLength: u(20))
-            if let downloads {
-                downloadsChip(downloads)
-                    .padding(.trailing, u(21))
+                      labelShown: shape.labels, action: library)
+                .padding(.leading, u(21 * grow))
+            Spacer(minLength: u(20 * grow))
+            if let downloads, shape.chip != .none {
+                downloadsChip(downloads, named: shape.chip == .named)
+                    .padding(.trailing, u(21 * grow))
                     .transition(.opacity)
             }
-            StatusCapsule(service: service, padConnected: padConnected, layout: u, quick: quick, openSignIn: openSignIn)
+            StatusCapsule(service: service, padConnected: padConnected, layout: u, quick: quick, openSignIn: openSignIn,
+                          nameShown: shape.name)
         }
     }
 
     private var menuButton: some View {
         let u = layout
+        let grow = BarMeasures.grow
         return Button {
             menu()
         } label: {
-            VStack(spacing: u(4.5)) {
+            VStack(spacing: u(4.5 * grow)) {
                 ForEach(0..<3, id: \.self) { _ in
-                    Capsule().fill(Color(hex: 0xbecad3)).frame(width: u(34), height: u(3.4))
+                    Capsule().fill(Color(hex: 0xbecad3)).frame(width: u(34 * grow), height: u(3.4 * grow))
                 }
             }
-            .frame(width: u(77), height: u(74))
+            .frame(width: u(77 * grow), height: u.barHeight)
             .background(Glass(shape: Capsule(), rim: u.line(2.5)))
             .contentShape(MinimumHit(reach: 10))
         }
@@ -2017,49 +2024,56 @@ private struct TopBar: View {
     @ViewBuilder
     private func brand(word: Bool) -> some View {
         let u = layout
+        let grow = BarMeasures.grow
         if word {
-            HStack(spacing: u(25)) {
+            HStack(spacing: u(25 * grow)) {
                 HomeMark()
-                    .frame(width: u(46), height: u(50))
+                    .frame(width: u(46 * grow), height: u(50 * grow))
                 brandWord
             }
             .fixedSize()
         } else {
             HomeMark()
-                .frame(width: u(46), height: u(50))
+                .frame(width: u(46 * grow), height: u(50 * grow))
         }
     }
 
+    // MetalDeck at the bar's words' size, its line of light as long for it as the mockup draws it.
     private var brandWord: some View {
         let u = layout
+        let words = BarMeasures.words / 35.5
         return Text("MetalDeck")
-            .font(.system(size: u(35.5), weight: .semibold))
-            .tracking(u(-0.9))
+            .font(.system(size: u(BarMeasures.words), weight: .semibold))
+            .tracking(u(-0.9 * words))
             .foregroundStyle(Color(hex: 0xfcfeff))
             .overlay {
-                BarLine(width: u(170), colors: [Color(hex: 0x2fb4ff, opacity: 0), Color(hex: 0x6ff3fc),
-                                                Color(hex: 0x2fb4ff, opacity: 0)],
+                BarLine(width: u(170 * words), colors: [Color(hex: 0x2fb4ff, opacity: 0), Color(hex: 0x6ff3fc),
+                                                        Color(hex: 0x2fb4ff, opacity: 0)],
                         glow: Color(hex: 0x35c8f5), layout: u)
                     .opacity(section == .home ? 1 : 0.25)
-                    .offset(y: u(33))
+                    .offset(y: u(33 * BarMeasures.grow))
             }
     }
 
-    private func downloadsChip(_ downloads: DownloadSummary) -> some View {
+    // At the status capsule's size, as it stands beside it; without the download's name where the bar is short of room.
+    private func downloadsChip(_ downloads: DownloadSummary, named: Bool) -> some View {
         let u = layout
+        let grow = BarMeasures.grow, words = BarMeasures.figures / 29.4
         return Button {
             Feedback.play(.select)
             openDownloads()
         } label: {
-            HStack(spacing: u(14)) {
+            HStack(spacing: u(14 * grow)) {
                 Image(systemName: downloads.paused ? "pause.circle.fill" : "arrow.down.circle.fill")
                     .foregroundStyle(downloads.paused ? Palette.waiting : Palette.glow)
-                Text(downloads.name ?? "\(downloads.count) downloads").lineLimit(1).frame(maxWidth: u(260))
+                if named {
+                    Text(downloads.name ?? "\(downloads.count) downloads").lineLimit(1).frame(maxWidth: u(260 * words))
+                }
                 if let fraction = downloads.fraction { Text("\(Int((fraction * 100).rounded(.down)))%") }
             }
-            .font(.system(size: u(29.4)).monospacedDigit())
+            .font(.system(size: u(BarMeasures.figures)).monospacedDigit())
             .foregroundStyle(StatusCapsule.textColor)
-            .padding(.horizontal, u(30))
+            .padding(.horizontal, u(30 * grow))
             .frame(height: u.barHeight)
             .background(Glass(shape: Capsule(), rim: u.line(2.5)))
             .contentShape(MinimumHit(reach: 8))
