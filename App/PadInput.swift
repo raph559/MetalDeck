@@ -276,7 +276,9 @@ final class InputRouter: HomeActions {
                 state.keyboardOpen = false
                 pad.blockDirection()
             }
-        case .guest, .ignore, .boot, .modal, .signIn, .editor:
+        case .modal:
+            state.signInFlow?.move(direction)
+        case .guest, .ignore, .boot, .signIn, .editor:
             break
         }
     }
@@ -299,7 +301,11 @@ final class InputRouter: HomeActions {
         case .boot:
             state.endBoot()
         case .modal:
-            if button == .b { state.cover = nil }
+            if let flow = state.signInFlow {
+                flow.press(button)
+            } else if button == .b {
+                state.cover = nil
+            }
         case .prompt:
             switch button {
             case .a:

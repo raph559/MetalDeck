@@ -136,6 +136,8 @@ final class SteamService: ObservableObject {
 
     var steamRootPath: String { steamRootURL.path }
     var registryVdfPath: String { registryVdfURL.path }
+    // The account Steam's files sign in with, for its card while Steam is offline or connecting.
+    var savedAccount: String? { (try? Data(contentsOf: registryVdfURL)).flatMap(autoLoginUser(registry:)) }
     var canPlay: Bool { engineState == .ready && playing == nil && launching == nil }
     var canInstall: Bool { storeState.isSignedIn }
 

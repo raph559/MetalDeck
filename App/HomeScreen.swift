@@ -91,6 +91,8 @@ final class HomeState: ObservableObject {
     // Sign-in, Diagnostics or Logs over the home: the controller leaves the home alone meanwhile.
     @Published var cover: HomeCover?
     var modalOpen: Bool { cover != nil }
+    // The sign-in page's work while the page is up, for the controller.
+    weak var signInFlow: SignInFlow?
     // A question over everything on the home, and the answer the controller is on.
     @Published private(set) var prompt: Prompt?
     @Published var promptFocus = 0
@@ -570,7 +572,7 @@ struct HomeScreen: View {
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .fullScreenCover(item: $state.cover) { _ in
-            SignInSheet(service: service) { state.cover = nil }
+            SignInScreen(state: state, service: service, pad: pad)
         }
         .onAppear { state.reload() }
         .onChange(of: service.storeState) { newState in
@@ -757,7 +759,7 @@ private enum RowHeight {
 
 // The room behind the home: night blue, a cold light towards the right and a warm one, the colour of the focused cover,
 // The room behind the home: night blue, with the cold light the mockup has towards its right.
-private struct Backdrop: View {
+struct Backdrop: View {
     let layout: HomeLayout
 
     var body: some View {
@@ -777,7 +779,7 @@ private struct Backdrop: View {
 }
 
 // A soft round light on the room.
-private struct RoomGlow: View {
+struct RoomGlow: View {
     let color: Color
     let opacity: Double
     let x: CGFloat
