@@ -812,12 +812,13 @@ final class SteamService: ObservableObject {
         return Dictionary(uniqueKeysWithValues: stored.compactMap { key, value in UInt32(key).map { ($0, value) } })
     }
 
-    // The Steam runtime Linux games need: whether it is installed, and its build.
-    var steamRuntime: (installed: Bool, build: UInt64) {
+    // The Steam runtime Linux games need: what its manifest says, its build, and whether its folder has anything in it.
+    var steamRuntime: (state: InstallState, build: UInt64, folderThere: Bool) {
         let state = SteamLibrary.installState(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
-        guard case .installed = state else { return (false, 0) }
+        guard case .installed(let dir, _) = state else { return (state, 0, false) }
         let build = SteamLibrary.installedBuild(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
-        return (true, build)
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: guestRoot.appendingPathComponent(dir).path))
+        return (state, build, !(entries ?? []).isEmpty)
     }
 
     // The space installing the game takes, with the runtime when it comes too, and the space left for it.

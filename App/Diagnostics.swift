@@ -68,26 +68,26 @@ final class Diagnostics: ObservableObject {
     func run(_ check: DiagnosticCheck) async {
         guard state(check) != .running else { return }
         checks[check] = .running
-        let (passed, detail, seconds) = await (check.runsInGuest ? inEngineTurn(check) : timed(check))
-        let done: CheckState = passed ? .passed(detail, seconds) : .failed(detail, seconds)
+        let (outcome, seconds) = await (check.runsInGuest ? inEngineTurn(check) : timed(check))
+        let done = CheckState(outcome, seconds: seconds)
         checks[check] = done
         if let line = checkLogLine(check, done) { log(line) }
     }
 
     // A check's answer, and the seconds from its start to its answer.
-    private func timed(_ check: DiagnosticCheck) async -> (Bool, String, TimeInterval) {
+    private func timed(_ check: DiagnosticCheck) async -> (CheckOutcome, TimeInterval) {
         let started = ProcessInfo.processInfo.systemUptime
-        let (passed, detail) = await perform(check)
-        return (passed, detail, ProcessInfo.processInfo.systemUptime - started)
+        let outcome = await perform(check)
+        return (outcome, ProcessInfo.processInfo.systemUptime - started)
     }
 
     // The engine runs its checks one after another and counts each one's 20 s from its call, time spent queued behind
     // another included: here a check waits for the one before it to answer, and starts with all its time.
     private var engineTurn: Task<Void, Never>?
 
-    private func inEngineTurn(_ check: DiagnosticCheck) async -> (Bool, String, TimeInterval) {
+    private func inEngineTurn(_ check: DiagnosticCheck) async -> (CheckOutcome, TimeInterval) {
         let before = engineTurn
-        let turn = Task { @MainActor () -> (Bool, String, TimeInterval) in
+        let turn = Task { @MainActor () -> (CheckOutcome, TimeInterval) in
             await before?.value
             return await self.timed(check)
         }
@@ -102,14 +102,14 @@ final class Diagnostics: ObservableObject {
         runningAll = false
     }
 
-    private func perform(_ check: DiagnosticCheck) async -> (Bool, String) {
+    private func perform(_ check: DiagnosticCheck) async -> CheckOutcome {
         switch check {
         case .jit:
             let available = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
                 engine.checkJIT { done.resume(returning: $0) }
             }
-            guard available else { return (false, "No JIT: open MetalDeck with Launch with JIT in LiveContainer") }
-            return (true, debuggerAttached() ? "Code memory authorised, debugger attached" : "Code memory authorised")
+            guard available else { return .failed("No JIT: open MetalDeck with Launch with JIT in LiveContainer") }
+            return .passed(debuggerAttached() ? "Code memory authorised, debugger attached" : "Code memory authorised")
         case .fex:
             let answer = await withCheckedContinuation { (done: CheckedContinuation<(Bool, String?), Never>) in
                 engine.checkFEX { ok, detail, _ in done.resume(returning: (ok, detail)) }
@@ -127,20 +127,14 @@ final class Diagnostics: ObservableObject {
             }
             return openGLCheckResult(ok: answer.0, renderer: answer.1, version: answer.2)
         case .runtime:
-            guard let runtime = service?.steamRuntime else { return (false, "Unknown") }
-            guard runtime.installed else {
-                return (false, "Not installed: it comes with the first Linux game installed")
-            }
-            return (true, runtime.build > 0 ? "Installed, build \(runtime.build)" : "Installed")
+            guard let runtime = service?.steamRuntime else { return .failed("Unknown") }
+            return runtimeCheckOutcome(runtime.state, build: runtime.build, folderThere: runtime.folderThere)
         case .steam:
-            switch service?.storeState {
-            case .signedIn?: return (true, "Signed in")
-            case .connecting?: return (false, "Still connecting")
-            case .notSignedIn?: return (false, "Not signed in")
-            case .error(let message)?: return (false, message)
-            case nil: return (false, "Unknown")
-            }
+            guard let state = service?.storeState else { return .failed("Unknown") }
+            return steamCheckOutcome(state)
         case .cdn:
+            guard let state = service?.storeState else { return .failed("Unknown") }
+            if let waiting = cdnPrerequisite(state) { return waiting }
             return await StoreBridge.cdnCheck()
         }
     }

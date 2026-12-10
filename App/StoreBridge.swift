@@ -245,7 +245,7 @@ enum StoreBridge {
     }
 
     // One of the download servers Steam gives the account, and how long it took to answer: Diagnostics' CDN check.
-    static func cdnCheck() async -> (passed: Bool, detail: String) {
+    static func cdnCheck() async -> CheckOutcome {
         await Task.detached(priority: .userInitiated) { cdnCheckResult(takeJSON(md_stores_cdn_check())) }.value
     }
 
