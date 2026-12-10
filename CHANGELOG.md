@@ -1,5 +1,48 @@
 # Changelog
 
+## 1.1.0
+
+On-screen touch controls with a layout editor, a new Steam sign-in page, download speed graphs, Diagnostics in Settings, and layouts that fit any iPhone or iPad.
+
+### On-screen controls
+
+- On-screen controls drawn over a game (Button, Trigger, Stick, and D-pad), with Automatic (shown while no controller is connected), On, and Off modes in Quick settings and Settings > Controller.
+- Two default layouts that use the whole screen: Controller games (for games Steam lists with controller support) and Keyboard and mouse games (keys and mouse for other games).
+- On-screen controls work alongside a connected controller; touches outside controls still reach the game screen as the mouse.
+- Layout editor opened from Quick settings (Edit on-screen controls) over a game, or from Settings > Controller for either default layout. Controls can be placed anywhere on the screen, resized with the corner handle or a pinch, added, removed, or reset.
+- Controls can be remapped to controller inputs (including Guide for MetalDeck's menu), mouse buttons, or keyboard keys (up to four at once), with options for size, Opacity, Trigger travel, Fixed or Floating sticks (moving Left stick, Right stick, D-pad, Mouse, or Keys, with Double tap, Dead zone, and Mouse speed), and D-pad arms (D-pad, Arrow keys, WASD, or Own keys).
+- Edited layouts can be saved for This game or All games of that kind; per-game layouts can be reset under Settings > Controller > Games' own layouts.
+- Taps in Settings > Controller and Haptics in Settings > General are hidden on devices without haptics.
+
+### Steam and sessions
+
+- New Steam sign-in page in the home screen's style: Account name, Password, and Sign in on one side, the QR code for the Steam mobile app on the other (stacked in narrow windows), and an on-screen keyboard for controllers.
+- Steam Guard step supporting phone or email approval and 5-character code entry, with Verify and Use another account.
+- Signed-in Steam account page with Refresh library and Sign out, or Reconnect and Use another account when Steam is offline.
+- Offline question before Play when there is no internet connection, or when Steam for games is on without a Steam session: the game can still start with Play anyway, though online features won't work, games that need Steam online may not start, and Steam won't count the time played.
+- The Steam session checks its connection and reconnects by itself with the saved login when it drops while no game is running.
+- Recent games, last played dates, and play time now combine MetalDeck's own record of play sessions with Steam's figures.
+
+### Downloads
+
+- Network and Disk speed graphs on the Downloads screen showing the last two minutes of activity, current speed, peak, and session totals, holding still when idle, with a dashed line for the active speed limit.
+- Limit download speed is now an on/off switch with a typed value (0.1 to 999.9 MB/s, or 1 to 7999 Mbps, rolled digit by digit with a controller) beside the graph in Downloads and in Settings > General; the preset speed list and keypad are gone.
+- Show speeds in setting under Settings > General to display download speeds in MB/s or Mbps while keeping sizes in bytes.
+
+### Settings and diagnostics
+
+- Diagnostics replaces System in Settings, showing Device details (Model, Chip, iOS, Memory, Free storage, Thermal state, Battery, Screen) and MetalDeck details (version, Pinguin commit, LiveContainer, JIT, Process memory).
+- Checks for JIT, FEX, Vulkan, OpenGL, Steam runtime, Steam, and Steam CDN (individually or with Run all), reporting OK, Not ready for steps not yet taken, or Failed with timing.
+- Logs can be read directly inside Settings > Diagnostics (This launch and other log files), and Share report exports device details, check results, and logs in one file without your Steam account name or ID.
+
+### Interface and navigation
+
+- Every screen fits any iPhone or iPad, including narrow iPad windows.
+- Notch and Dynamic Island clearance is kept only on the side of the sensor housing and follows the device when rotated.
+- Larger top bar across the home screen and Library.
+- Recently played covers in the side menu can be reached and opened with a controller.
+- The in-game `...` menu button is back in the top right corner.
+
 ## 1.0.0
 
 The first public release. MetalDeck runs the Linux versions of Steam games on iPhone and iPad, on the Pinguin engine, without Valve's Steam client.

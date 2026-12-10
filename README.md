@@ -35,11 +35,11 @@ Three tabs cover Game Info (how the game starts, description, game details, and 
 
 ### Downloads and updates
 
-Downloads come straight from Steam's servers, and the Steam Linux Runtime is installed with your first game. The Downloads screen filters by All Downloads, Downloading, Paused, and Completed, and shows progress, speed, and time left. Keep MetalDeck on screen while a download is running.
+Downloads come straight from Steam's servers, and the Steam Linux Runtime is installed with your first game. The Downloads screen filters by All Downloads, Downloading, Paused, and Completed, and shows Network and Disk speed graphs alongside progress, speed, and time left. Keep MetalDeck on screen while a download is running.
 
 You can pause a download in Downloads, on its game page, or from Library Options. A paused download stays on disk and you can resume it later, even after MetalDeck restarts; it doesn't resume by itself. Cancel download (in Downloads) asks first and removes what the download wrote.
 
-One shared speed limit applies to every download at once. Choose No limit, 1, 2, 5, or 10 MB/s, or type a value in MB/s to a tenth on a keypad (from 500 KB/s to 999.9 MB/s). You can change it in Settings, beside the running download's speed, or in a download's Options.
+One shared speed limit applies to every download at once. Turn Limit download speed on and type a value from 0.1 to 999.9 MB/s, or 1 to 7999 Mbps (with a controller, roll the digits). You can change it in Settings > General or beside the graph in Downloads, and switch between MB/s and Mbps under Show speeds in.
 
 MetalDeck checks Steam for updates once signed in and every 30 minutes while no game runs. Games with an update show Update in place of Play; updates run one at a time in Downloads, and a game being played waits for its update. Updates can be paused, not cancelled, and Update games automatically is on by default in Settings.
 
@@ -47,7 +47,7 @@ MetalDeck checks Steam for updates once signed in and every 30 minutes while no 
 
 Games render at your display's full resolution, either filling the whole screen or inset clear of the rounded corners.
 
-When a game starts, its cover expands to fill the screen with its logo and what is loading. The `...` button opens the menu so you can stop the launch with Close game. Closing a game ends every process left in its session, including programs started by a launcher script, and returns to the screen it was started from.
+If there is no internet connection, or no Steam session while Steam for games is on, Play asks before starting whether to play offline (Play anyway): the game can still launch, though online features won't work, games that need Steam online may not start, and Steam won't count the time played. When a game starts, its cover expands to fill the screen with its logo and what is loading. The `...` button opens the menu so you can stop the launch with Close game. Closing a game ends every process left in its session, including programs started by a launcher script, and returns to the screen it was started from.
 
 Large games can need more memory than iOS gives a single app. When memory runs low, MetalDeck moves part of a game's memory into files that iOS doesn't count against the app's limit.
 
@@ -66,6 +66,7 @@ Quick settings holds:
 - Scaling with MetalFX, Linear, Sharp, or FSR 1.0
 - Full screen
 - Frame generation (on or off during play; when on, Performance, Balanced, or Quality preset with x2, x3, x4, or Auto multiplier)
+- On-screen controls (Automatic, On, or Off) and Edit on-screen controls while in a game
 - Rumble, brightness, and an on-screen keyboard while in a game
 
 Switching full screen resizes the game's screen at once. A game that keeps the size it started with stays cropped until you change its resolution in its own options or restart it.
@@ -82,11 +83,19 @@ Outside a game, the controller navigates every screen. On the home screen, A pla
 
 In the Library, X opens Sort & filter, Y opens search, B goes back, and the menu button opens a game's Options. L1 and R1 switch tabs in the Library and on game pages, filters in Downloads, and categories in Settings.
 
+### On-screen controls
+
+MetalDeck can draw on-screen controls (buttons, triggers, sticks, and d-pads) over a game. Set On-screen controls to Automatic (shown while no controller is connected), On, or Off in Quick settings or under **Settings > Controller**. They work alongside a connected controller, and touches outside controls still work as the mouse.
+
+Two default layouts use the whole screen: Controller games (for games Steam lists with controller support) and Keyboard and mouse games (keys and mouse for other games).
+
+Open the layout editor from Quick settings (Edit on-screen controls) while in a game, or from **Settings > Controller** to edit either default layout. Drag controls anywhere on the screen, resize them with the corner handle or a pinch, add or remove controls, and remap them to controller inputs (including Guide for MetalDeck's menu), mouse buttons, or keyboard keys (up to four at once). You can also set size, opacity, trigger travel, dead zone, mouse speed, fixed or floating sticks, and d-pad arms. Over a game, save changes for This game or All games of that kind; per-game layouts can be cleared under **Settings > Controller > Games' own layouts**.
+
 ### Settings
 
-Settings has five categories: General, Performance, Controller, System, and About. General holds your Steam account, Steam for games, automatic updates, the download speed limit, and switches for Startup animation, Interface sounds, and Haptics.
+Settings has five categories: General, Performance, Controller, Diagnostics, and About. General holds your Steam account, Steam for games, automatic updates, the download speed limit, Show speeds in (MB/s or Mbps), and switches for Startup animation, Interface sounds, and Haptics (hidden on devices without haptics).
 
-Performance sets the defaults for Quick settings, and Controller shows the connected controller, its battery, and the PS button row for iOS's settings. System holds engine diagnostics and logs (with a share button), and About shows the version, source code, Pinguin, and device details.
+Performance sets the defaults for Quick settings. Controller shows the connected controller and its battery, On-screen controls (mode, Taps on devices with haptics, default layouts, and Games' own layouts), the PS button row for iOS's settings, and Rumble. Diagnostics shows device and MetalDeck details, runs checks for JIT, FEX, Vulkan, OpenGL, Steam runtime, Steam, and Steam CDN, reads logs in the app, and shares a redacted report. About shows the version, source code, Pinguin, and device summary.
 
 ## Install
 
@@ -100,11 +109,15 @@ Steps:
 
 1. Download `MetalDeck-<version>.ipa` from the [latest release](https://github.com/raph559/MetalDeck/releases/latest).
 2. Install the IPA in LiveContainer.
-3. Open MetalDeck's settings in LiveContainer, turn on JIT, and choose StikDebug's `legacy.js` as its JIT script.
+3. Open MetalDeck's settings in LiveContainer, turn on JIT, and choose StikDebug's [`legacy.js`](https://github.com/StikDebug/StikDebug/blob/main/StikDebug/Scripts/legacy.js) as its JIT script.
 4. Open MetalDeck with **Launch with JIT**.
 5. Sign in to Steam, open a game's page, tap **Install** (MetalDeck asks first and shows the space the game takes on a storage bar), then **Play**.
 
 The first launch takes longer while MetalDeck unpacks its Linux files. The same happens on the first launch after an update that changes them.
+
+Free Apple accounts allow only 3 sideloaded apps per device, expired ones included.
+
+If iOS says "LiveContainer is no longer available", the 7-day signature from a free Apple account has expired. Reinstall LiveContainer with iloader, or refresh it in SideStore.
 
 If a game page still asks you to open MetalDeck with Launch with JIT even though you already did, close MetalDeck and open it again the same way.
 
@@ -116,7 +129,7 @@ This option is off by default and shows a warning before it turns on. MetalDeck 
 
 ## Reporting a problem
 
-[Open an issue](https://github.com/raph559/MetalDeck/issues/new?template=bug_report.md) and attach MetalDeck's logs from its data folder in LiveContainer, under `Library/Application Support/Pinguin/`:
+[Open an issue](https://github.com/raph559/MetalDeck/issues/new?template=bug_report.md) and attach a report from **Settings > Diagnostics > Share report** (which packages device details, check results, and logs into one file with your Steam account name and ID removed), or attach MetalDeck's logs from its data folder in LiveContainer, under `Library/Application Support/Pinguin/`:
 
 - `MetalDeck.log` (and `MetalDeck.previous.log` if the problem happened on the previous launch)
 - `NativeSession.log`
