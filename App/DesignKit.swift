@@ -33,9 +33,9 @@ struct HomeLayout {
     // A rule or a rim, never thinner than two pixels.
     func line(_ units: CGFloat) -> CGFloat { max(units * unit, 0.67) }
 
-    // The top bar: how far down it sits, how high it is and its margins to the screen's edges.
+    // The top bar: how far down it sits, how high it is (BarMeasures) and its margins to the screen's edges.
     var barTop: CGFloat { 42.3 * unit + top }
-    var barHeight: CGFloat { 73.5 * unit }
+    var barHeight: CGFloat { BarMeasures.height * unit }
     var barLeading: CGFloat { bar.leading }
     var barTrailing: CGFloat { bar.trailing }
 }
@@ -238,28 +238,29 @@ struct BarButton: View {
 
     var body: some View {
         let u = layout
+        let grow = BarMeasures.grow, words = BarMeasures.wordGrow
         Button {
             Feedback.play(.select)
             action()
         } label: {
-            HStack(spacing: u(19)) {
+            HStack(spacing: u(19 * grow)) {
                 Image(systemName: symbol)
                     .resizable()
                     .scaledToFit()
                     .fontWeight(.semibold)
-                    .frame(width: u(icon), height: u(icon))
+                    .frame(width: u(icon * words), height: u(icon * words))
                 if labelShown { Text(label) }
             }
-            .font(.system(size: u(31), weight: .medium))
-            .tracking(u(-0.8))
+            .font(.system(size: u(BarMeasures.words), weight: .medium))
+            .tracking(u(-0.8 * words))
             .foregroundStyle(Color(hex: 0xfefcfb))
-            .padding(.horizontal, u(30))
+            .padding(.horizontal, u(30 * grow))
             .frame(height: u.barHeight)
             .background(Glass(shape: Capsule(), rim: u.line(2.5), fill: fill))
             .overlay {
-                BarLine(width: u(74), colors: [Color(hex: 0xbec6ca), Color(hex: 0xf4fbff), Color(hex: 0xbec6ca)],
+                BarLine(width: u(74 * grow), colors: [Color(hex: 0xbec6ca), Color(hex: 0xf4fbff), Color(hex: 0xbec6ca)],
                         glow: Color(hex: 0xdcecf7), layout: u)
-                    .offset(y: u(35))
+                    .offset(y: u(35 * grow))
             }
             .contentShape(MinimumHit(reach: 8))
         }
@@ -303,6 +304,8 @@ struct StatusCapsule: View {
     let quick: () -> Void
     let openSignIn: () -> Void
     var style = Style.home
+    // The account's name beside its picture; a bar short of room keeps only the picture.
+    var nameShown = true
     @ObservedObject private var network = NetworkStatus.shared
     @State private var battery = UIDevice.current.batteryLevel
     @State private var charging = false
@@ -342,7 +345,7 @@ struct StatusCapsule: View {
             if library {
                 Rectangle()
                     .fill(.white.opacity(0.18))
-                    .frame(width: u.line(2), height: u(33.6))
+                    .frame(width: u.line(2), height: u(m.divider))
                     .padding(.leading, u(m.timeGap))
             }
             Button {
@@ -386,10 +389,12 @@ struct StatusCapsule: View {
         return HStack(spacing: u(m.nameGap)) {
             BarAvatar(avatar: service.storeState.isSignedIn ? service.avatar : nil, ring: ring, dot: dot,
                       size: u(m.avatar))
-            Text(statusText)
-                .lineLimit(1)
+            if nameShown {
+                Text(statusText)
+                    .lineLimit(1)
+            }
             if let action = statusAction {
-                Image(systemName: action.symbol).font(.system(size: u(22), weight: .bold))
+                Image(systemName: action.symbol).font(.system(size: u(22 * m.glyph), weight: .bold))
             }
         }
         .frame(height: u(m.height))
@@ -403,7 +408,7 @@ struct StatusCapsule: View {
             TimelineView(.everyMinute) { context in
                 Text(context.date, format: .dateTime.hour().minute())
             }
-            .tracking(u(white ? 0 : -0.7))
+            .tracking(u(white ? 0 : -0.7 * m.glyph))
             .padding(.leading, u(m.timeGap))
             if battery >= 0 {
                 if page { percent.padding(.leading, u(m.percentGap)) }
@@ -414,7 +419,7 @@ struct StatusCapsule: View {
                     .padding(.leading, u(m.batteryGap))
                 if charging {
                     Image(systemName: "bolt.fill")
-                        .font(.system(size: u(22), weight: .bold))
+                        .font(.system(size: u(22 * m.glyph), weight: .bold))
                         .foregroundStyle(Palette.ready)
                         .padding(.leading, u(4))
                         .transition(.scale(scale: 0.1).combined(with: .opacity))
@@ -427,7 +432,7 @@ struct StatusCapsule: View {
                     Image(systemName: network.symbol)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: u(34.4) * (page ? 1.07 : 1), height: u(28))
+                        .frame(width: u(34.4 * m.glyph) * (page ? 1.07 : 1), height: u(28 * m.glyph))
                         .foregroundStyle(network.online ? iconColor : Palette.problem)
                         .accessibilityLabel(network.online ? "Online" : "Offline")
                 } else {
@@ -439,7 +444,7 @@ struct StatusCapsule: View {
                 Image(systemName: "gamecontroller.fill")
                     .resizable()
                     .scaledToFit()
-                    .frame(width: u(m.padWidth), height: u(28))
+                    .frame(width: u(m.padWidth), height: u(28 * m.glyph))
                     .foregroundStyle(iconColor)
                     .padding(.leading, u(m.padGap))
                     .transition(.scale.combined(with: .opacity))
@@ -475,11 +480,12 @@ struct StatusCapsule: View {
     // Four bars: iOS gives an app no signal strength, only whether the device is online.
     private var signal: some View {
         let u = layout
-        return HStack(alignment: .bottom, spacing: u(3.4)) {
+        let g = measures.glyph
+        return HStack(alignment: .bottom, spacing: u(3.4 * g)) {
             ForEach([CGFloat(10), 14.5, 19.5, 24.6], id: \.self) { height in
-                RoundedRectangle(cornerRadius: u(1.5))
+                RoundedRectangle(cornerRadius: u(1.5 * g))
                     .fill(network.online ? Color(hex: 0xe0e3ea) : Palette.problem.opacity(0.7))
-                    .frame(width: u(6), height: u(height))
+                    .frame(width: u(6 * g), height: u(height * g))
             }
         }
         .accessibilityElement(children: .ignore)
@@ -574,15 +580,29 @@ struct StatusCapsule: View {
 private struct CapsuleMeasures {
     let height, leading, trailing, avatar, nameGap, text: CGFloat
     let timeGap, batteryGap, percentGap, percent, networkGap, padGap, padWidth: CGFloat
-    // How large the battery is drawn.
+    // How large the battery is drawn, and the other symbols.
     var battery: CGFloat = 1
+    var glyph: CGFloat = 1
+    // The line between the account and the time, where there is one.
+    var divider: CGFloat = 0
+
+    // A mockup's capsule at the bar's height with the game page's figures (BarMeasures): its places and gaps grow by
+    // the height's share, its words and symbols by the words'.
+    func grown() -> CapsuleMeasures {
+        let g = CGFloat(BarMeasures.height) / height, w = CGFloat(BarMeasures.figures) / text
+        return CapsuleMeasures(height: height * g, leading: leading * g, trailing: trailing * g, avatar: avatar * g,
+                               nameGap: nameGap * g, text: text * w, timeGap: timeGap * g, batteryGap: batteryGap * g,
+                               percentGap: percentGap * g, percent: percent * w, networkGap: networkGap * g,
+                               padGap: padGap * g, padWidth: padWidth * w, battery: battery * w, glyph: glyph * w,
+                               divider: divider * g)
+    }
 
     static let home = CapsuleMeasures(height: 73.5, leading: 10.5, trailing: 25, avatar: 53.5, nameGap: 15,
                                       text: 29.4, timeGap: 32, batteryGap: 21.5, percentGap: 10, percent: 29.4,
-                                      networkGap: 21, padGap: 19, padWidth: 39)
+                                      networkGap: 21, padGap: 19, padWidth: 39).grown()
     static let library = CapsuleMeasures(height: 71.4, leading: 9, trailing: 30.8, avatar: 54.8, nameGap: 14,
                                          text: 32.7, timeGap: 25.2, batteryGap: 25.2, percentGap: 11.2, percent: 27.1,
-                                         networkGap: 23.8, padGap: 26.3, padWidth: 40)
+                                         networkGap: 23.8, padGap: 26.3, padWidth: 40, divider: 33.6)
     // The game page's mockup, measured in its own units and given here in the home's (1.2228 to one).
     static let page = CapsuleMeasures(height: 83.1, leading: 31.8, trailing: 39.2, avatar: 0, nameGap: 0, text: 37.9,
                                       timeGap: 0, batteryGap: 8.6, percentGap: 39.1, percent: 37.9, networkGap: 31.8,

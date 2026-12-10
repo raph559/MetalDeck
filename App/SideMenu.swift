@@ -641,20 +641,22 @@ struct MenusOver: View {
                         .transition(calm ? .opacity : .offset(x: -layout.sideMenuWidth))
                 }
                 // The home's status capsule, where it stands on the home: over a game it only shows. A window too
-                // narrow to hold it beside the menu goes without.
+                // narrow to hold it beside the menu goes without. An account's long name that makes it too wide there
+                // leaves its picture only, or the capsule goes.
                 let home = HomeLayout(size: geometry.size, insets: insets)
                 if menu && layout.metrics.statusCapsuleFits(homeUnit: home.unit, barTrailing: home.barTrailing) {
-                    StatusCapsule(service: service, padConnected: pad.connected, layout: home,
-                                  quick: { state.actions?.openQuick() },
-                                  openSignIn: {
-                                      state.actions?.dismissMenus()
-                                      state.cover = .signIn
-                                  })
-                        .allowsHitTesting(!inGame)
-                        .padding(.top, home.barTop)
-                        .padding(.trailing, home.barTrailing)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                        .transition(.opacity)
+                    let room = geometry.size.width - home.barTrailing - layout.metrics.sideWidth - 8
+                    ViewThatFits(in: .horizontal) {
+                        statusCapsule(home, named: true)
+                        statusCapsule(home, named: false)
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    .frame(width: max(room, 0), alignment: .trailing)
+                    .allowsHitTesting(!inGame)
+                    .padding(.top, home.barTop)
+                    .padding(.trailing, home.barTrailing)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .transition(.opacity)
                 }
                 if quick {
                     QuickAccessPanel(state: state, settings: state.settings, pad: pad, inGame: inGame, layout: layout)
@@ -673,5 +675,15 @@ struct MenusOver: View {
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: quick)
         }
         .onAppear { appeared = true }
+    }
+
+    private func statusCapsule(_ home: HomeLayout, named: Bool) -> some View {
+        StatusCapsule(service: service, padConnected: pad.connected, layout: home,
+                      quick: { state.actions?.openQuick() },
+                      openSignIn: {
+                          state.actions?.dismissMenus()
+                          state.cover = .signIn
+                      },
+                      nameShown: named)
     }
 }

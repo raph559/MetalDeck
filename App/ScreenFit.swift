@@ -95,3 +95,42 @@ func curtainFrames(width: Double, height: Double) -> CurtainFrames {
     return CurtainFrames(unit: homeUnit(width: width, height: height), logo: centred(0.42 * 874, 0.26 * 402),
                          name: centred(0.6 * 874, 0.26 * 402))
 }
+
+// The top bar's pieces stand on every screen as tall as the game page's and the sign-in page's back capsule, 69 of their
+// 920 units, and write at its sizes: the home's and the Library's mockups drew theirs smaller, and the user found them
+// too small beside the sign-in page's (build 230). In the home's units.
+enum BarMeasures {
+    // A piece's height, and the back capsule's words.
+    static let height = 69 * 1125 / 920.0
+    static let words = 34 * 1125 / 920.0
+    // The status capsule's figures on a game's page.
+    static let figures = 37.9
+    // The home's mockup drew its bar 73.5 units high and its words 31: its places and gaps grow by the first share, its
+    // words and their symbols by the second.
+    static let grow = height / 73.5
+    static let wordGrow = words / 31
+}
+
+// What the home's bar shows: Search's and Library's words, MetalDeck's, a running download's chip with or without the
+// download's name, and the account's name in the status capsule.
+enum HomeBarChip: Equatable {
+    case named, bare, none
+}
+
+struct HomeBarShape: Equatable {
+    let labels: Bool
+    let word: Bool
+    let chip: HomeBarChip
+    let name: Bool
+}
+
+// The home's bar from its fullest to its barest: a narrow screen or window gives up the download's name first, then
+// the words, the download's chip, and last the account's name, keeping its picture.
+let homeBarShapes = [
+    HomeBarShape(labels: true, word: true, chip: .named, name: true),
+    HomeBarShape(labels: true, word: true, chip: .bare, name: true),
+    HomeBarShape(labels: false, word: true, chip: .bare, name: true),
+    HomeBarShape(labels: false, word: false, chip: .bare, name: true),
+    HomeBarShape(labels: false, word: false, chip: .none, name: true),
+    HomeBarShape(labels: false, word: false, chip: .none, name: false),
+]
