@@ -13,7 +13,7 @@ use crate::fetch_core::{run_fetch, FetchItem, FetchOptions, FetchSink, SinkError
 use crate::pause::Pause;
 use crate::steam::cdn;
 use crate::steam::content_manifest::{ChunkData, ContentManifest, FileMapping};
-use crate::steam::depot_chunk::{process_depot_chunk, steam_adler_hash};
+use crate::steam::depot_chunk::{process_depot_chunk, steam_adler_hash, ChunkFormat};
 use crate::steam::pb::ccontentserverdirectory::CContentServerDirectoryServerInfo;
 use crate::steam::update::same_name;
 use sha1::{Digest, Sha1};
@@ -22,7 +22,7 @@ use std::fs::{self, File, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const DEPOT_FILE_FLAG_EXECUTABLE: u32 = 32;
 pub const DEPOT_FILE_FLAG_DIRECTORY: u32 = 64;
@@ -298,6 +298,93 @@ struct ChunkSink<'a> {
     chunks: &'a [UniqueChunk],
     files: &'a DepotFiles,
     depot_key: &'a [u8],
+    stats: ChunkStats,
+    log: &'a (dyn Fn(&str) + Sync),
+    depot_id: u32,
+}
+
+/// What turning chunks into files costs, for the log: the chunks of each format, the processing
+/// threads' CPU time, and the whole app's, every `ChunkStats::EVERY` chunks and at the end.
+struct ChunkStats {
+    lzma: AtomicU64,
+    lzma_fallback: AtomicU64,
+    zstd: AtomicU64,
+    zip: AtomicU64,
+    cpu_ns: AtomicU64,
+    bytes: AtomicU64,
+    started: Instant,
+    app_cpu_at_start: u64,
+}
+
+impl ChunkStats {
+    const EVERY: u64 = 1024;
+
+    fn new() -> Self {
+        Self {
+            lzma: AtomicU64::new(0),
+            lzma_fallback: AtomicU64::new(0),
+            zstd: AtomicU64::new(0),
+            zip: AtomicU64::new(0),
+            cpu_ns: AtomicU64::new(0),
+            bytes: AtomicU64::new(0),
+            started: Instant::now(),
+            app_cpu_at_start: app_cpu_ns(),
+        }
+    }
+
+    /// The chunks counted so far.
+    fn add(&self, format: ChunkFormat, cpu_ns: u64, bytes: u64) -> u64 {
+        let counter = match format {
+            ChunkFormat::Lzma => &self.lzma,
+            ChunkFormat::LzmaFallback => &self.lzma_fallback,
+            ChunkFormat::Zstd => &self.zstd,
+            ChunkFormat::Zip | ChunkFormat::Unknown => &self.zip,
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+        self.cpu_ns.fetch_add(cpu_ns, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.lzma.load(Ordering::Relaxed)
+            + self.lzma_fallback.load(Ordering::Relaxed)
+            + self.zstd.load(Ordering::Relaxed)
+            + self.zip.load(Ordering::Relaxed)
+    }
+
+    fn line(&self, depot_id: u32) -> String {
+        let cpu = self.cpu_ns.load(Ordering::Relaxed) as f64 / 1e9;
+        let mb = self.bytes.load(Ordering::Relaxed) as f64 / 1e6;
+        let wall = self.started.elapsed().as_secs_f64().max(0.001);
+        let app = app_cpu_ns().saturating_sub(self.app_cpu_at_start) as f64 / 1e9;
+        format!(
+            "depot={depot_id} chunks: lzma={} lzma_fallback={} zstd={} zip={}; processing {cpu:.1} s of CPU for {mb:.0} MB ({:.0} MB/s a core), {:.0}% of a core over {wall:.0} s; the app {:.0}% of a core",
+            self.lzma.load(Ordering::Relaxed),
+            self.lzma_fallback.load(Ordering::Relaxed),
+            self.zstd.load(Ordering::Relaxed),
+            self.zip.load(Ordering::Relaxed),
+            if cpu > 0.0 { mb / cpu } else { 0.0 },
+            cpu / wall * 100.0,
+            app / wall * 100.0,
+        )
+    }
+}
+
+fn thread_cpu_ns() -> u64 {
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: `ts` is a valid timespec for the call to fill.
+    if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut ts) } != 0 {
+        return 0;
+    }
+    ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+}
+
+fn app_cpu_ns() -> u64 {
+    // SAFETY: an all-zero rusage is a valid value for getrusage to overwrite.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: `usage` is a valid rusage for the call to fill.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
+        return 0;
+    }
+    let ns = |t: libc::timeval| t.tv_sec as u64 * 1_000_000_000 + t.tv_usec as u64 * 1_000;
+    ns(usage.ru_utime) + ns(usage.ru_stime)
 }
 
 impl FetchSink for ChunkSink<'_> {
@@ -305,6 +392,7 @@ impl FetchSink for ChunkSink<'_> {
         let Some(chunk) = self.chunks.get(item.id as usize) else {
             return Err(SinkError::Fatal("bad chunk index".to_string()));
         };
+        let cpu_start = thread_cpu_ns();
         let processed = process_depot_chunk(&body, self.depot_key, chunk.crc, chunk.cb_original);
         if !processed.ok() {
             return Err(SinkError::Retry(processed.error));
@@ -319,6 +407,11 @@ impl FetchSink for ChunkSink<'_> {
                 .write(target.file_idx as usize, target.offset, &processed.data)
                 .map_err(SinkError::Fatal)?;
             credited += processed.data.len() as u64;
+        }
+        let cpu = thread_cpu_ns().saturating_sub(cpu_start);
+        let counted = self.stats.add(processed.format, cpu, processed.data.len() as u64);
+        if counted % ChunkStats::EVERY == 0 {
+            (self.log)(&self.stats.line(self.depot_id));
         }
         Ok(credited)
     }
@@ -560,6 +653,9 @@ total_bytes={total}",
         chunks: &chunks,
         files: &files,
         depot_key: request.depot_key,
+        stats: ChunkStats::new(),
+        log,
+        depot_id: manifest.metadata.depot_id,
     };
     let depot_id = manifest.metadata.depot_id;
     let done_before = AtomicU64::new(bytes_verified);
@@ -611,6 +707,9 @@ total_bytes={total}",
             };
         }
         start = end;
+    }
+    if !chunks.is_empty() {
+        log(&sink.stats.line(depot_id));
     }
 
     if let Some((idx, _)) = files
@@ -1056,6 +1155,9 @@ mod tests {
             chunks: &prepared.chunks,
             files: &prepared.files,
             depot_key: &key,
+            stats: ChunkStats::new(),
+            log: &|_: &str| {},
+            depot_id: 1,
         };
         let item = |id: u64| FetchItem {
             id,
@@ -1075,6 +1177,9 @@ mod tests {
             chunks: &wrong,
             files: &prepared.files,
             depot_key: &key,
+            stats: ChunkStats::new(),
+            log: &|_: &str| {},
+            depot_id: 1,
         };
         assert!(matches!(
             wrong_sink.process(&item(0), encrypted_chunk(&key, b"HELLO")),

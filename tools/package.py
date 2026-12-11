@@ -84,15 +84,18 @@ def compile_stores(sdk):
     clang = shutil.which("clang") or "clang"
     ar = shutil.which("llvm-ar") or shutil.which("ar") or "ar"
     command = ["cargo", "rustc", "--lib", "--release", "--target", "aarch64-apple-ios", "--", "-D", "warnings"]
+    # The aes crate uses the ARMv8 AES instructions only when asked, and decrypts each chunk in software otherwise.
+    rustflags = "--cfg aes_armv8"
     env = {
         **os.environ,
+        "CARGO_TARGET_AARCH64_APPLE_IOS_RUSTFLAGS": rustflags,
         "SDKROOT": str(sdk),
         "IPHONEOS_DEPLOYMENT_TARGET": DEPLOYMENT,
         "CC_aarch64_apple_ios": clang,
         "AR_aarch64_apple_ios": ar,
         "CFLAGS_aarch64_apple_ios": f"-target arm64-apple-ios{DEPLOYMENT} -isysroot {sdk}",
     }
-    key = shlex.join([*command, str(sdk), clang, ar])
+    key = shlex.join([*command, rustflags, str(sdk), clang, ar])
     inputs = [STORES / "Cargo.toml", STORES / "Cargo.lock", *sorted((STORES / "src").rglob("*.rs"))]
     if not unchanged(output, stamp, key, inputs):
         stamp.unlink(missing_ok=True)
