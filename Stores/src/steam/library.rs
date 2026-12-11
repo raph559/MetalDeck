@@ -355,6 +355,16 @@ pub fn games_json(games: &[Game]) -> Value {
     })
 }
 
+// ELicenseFlags bits where Steam no longer grants depot access: Expired, CancelledByUser,
+// CancelledByAdmin, RegionRestrictionExpired, CancelledByFriendlyFraudLock, NotActivated,
+// PendingRefund, CancelledByPartner.
+const INACTIVE_LICENSE_FLAGS: u32 =
+    0x08 | 0x10 | 0x20 | 0x200 | 0x400 | 0x800 | 0x2000 | 0x40000;
+
+fn license_is_active(flags: u32) -> bool {
+    (flags & INACTIVE_LICENSE_FLAGS) == 0
+}
+
 impl Library {
     /// Licenses → package PICS → owned app ids. Package 0 (the basic Steam license every account
     /// has) is kept apart, in `basic_apps`.
@@ -364,7 +374,12 @@ impl Library {
             .license_list()
             .ok_or_else(|| "no license list from Steam".to_string())?;
         let mut tokens: HashMap<u32, u64> = HashMap::new();
+        let mut inactive = 0usize;
         for license in &licenses {
+            if !license_is_active(license.flags) {
+                inactive += 1;
+                continue;
+            }
             let entry = tokens.entry(license.package_id).or_insert(0);
             if license.access_token != 0 {
                 *entry = license.access_token;
@@ -418,8 +433,9 @@ impl Library {
             }
         }
         crate::steam::log(&format!(
-            "library: licenses={} packages={} apps={}",
+            "library: licenses={} inactive={} packages={} apps={}",
             licenses.len(),
+            inactive,
             package_ids.len(),
             owned_apps.len()
         ));
@@ -665,5 +681,17 @@ mod tests {
             depot_summary(crate::steam::plan::appinfo_root(&info)),
             r#"11 os=windows size "100"; 12 os=- sharedinstall+depotfromapp no public manifest; 13 os=- gid only, maxsize "300""#
         );
+    }
+
+    #[test]
+    fn inactive_license_flags_are_filtered_while_active_flags_stay() {
+        assert!(license_is_active(0));
+        assert!(license_is_active(0x01)); // Renew
+        assert!(license_is_active(0x80)); // ImportedFromSteam2
+        assert!(license_is_active(0x4000)); // Borrowed
+        assert!(license_is_active(0x100000)); // PreferredOwner
+        for flag in [0x08, 0x10, 0x20, 0x200, 0x400, 0x800, 0x2000, 0x40000] {
+            assert!(!license_is_active(flag), "flag 0x{flag:x} should be inactive");
+        }
     }
 }
