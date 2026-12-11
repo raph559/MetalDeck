@@ -11,6 +11,10 @@
 #include "generated.h"
 
 #define CALLBACK_ENCRYPTED_APP_TICKET 154
+#define CALLBACK_USER_STATS_RECEIVED 1101
+#define CALLBACK_USER_STATS_STORED 1102
+#define ERESULT_OK 1
+#define ERESULT_FAIL 2
 #define ERESULT_NO_CONNECTION 3
 #define BEGIN_AUTH_INVALID_TICKET 1
 #define LICENSE_HAS 0
@@ -291,4 +295,66 @@ const char *friends_GetPlayerNickname(void *self, uint64_t steam_id) {
 int8_t friends_SetRichPresence(void *self, const char *key, const char *value) {
     (void)self, (void)key, (void)value;
     return 1;
+}
+
+// Steamworks packs Linux callback structs to 4 bytes on both i386 and x86-64.
+#pragma pack(push, 4)
+struct md_user_stats_received {
+    uint64_t game_id;
+    int32_t result;
+    uint64_t steam_id;
+};
+
+struct md_user_stats_stored {
+    uint64_t game_id;
+    int32_t result;
+};
+#pragma pack(pop)
+_Static_assert(sizeof(struct md_user_stats_received) == 20, "UserStatsReceived_t is 20 bytes on Linux");
+_Static_assert(sizeof(struct md_user_stats_stored) == 12, "UserStatsStored_t is 12 bytes on Linux");
+
+int8_t userstats_RequestCurrentStats(void *self) {
+    (void)self;
+    if (!md_connected()) return 0;
+    struct md_user_stats_received received = {utils_GetAppID(NULL), ERESULT_OK, md_account.steam_id};
+    md_post_callback(CALLBACK_USER_STATS_RECEIVED, &received, sizeof(received));
+    return 1;
+}
+
+int8_t userstats_GetAchievement(void *self, const char *name, int8_t *achieved) {
+    (void)self, (void)name;
+    if (achieved) *achieved = 0;
+    return md_connected();
+}
+
+int8_t userstats_GetAchievementAndUnlockTime(void *self, const char *name, int8_t *achieved, uint32_t *unlock_time) {
+    (void)self, (void)name;
+    if (achieved) *achieved = 0;
+    if (unlock_time) *unlock_time = 0;
+    return md_connected();
+}
+
+int8_t userstats_StoreStats(void *self) {
+    (void)self;
+    if (!md_connected()) return 0;
+    struct md_user_stats_stored stored = {utils_GetAppID(NULL), ERESULT_OK};
+    md_post_callback(CALLBACK_USER_STATS_STORED, &stored, sizeof(stored));
+    return 1;
+}
+
+int8_t userstats_IndicateAchievementProgress(void *self, const char *name, uint32_t current, uint32_t max) {
+    (void)self, (void)name, (void)current, (void)max;
+    return md_connected();
+}
+
+uint32_t userstats_GetNumAchievements(void *self) {
+    (void)self;
+    return 0;
+}
+
+uint64_t userstats_RequestUserStats(void *self, uint64_t steam_id) {
+    (void)self;
+    int32_t result = (md_connected() && steam_id == md_account.steam_id) ? ERESULT_OK : ERESULT_FAIL;
+    struct md_user_stats_received received = {utils_GetAppID(NULL), result, steam_id};
+    return md_complete_call(CALLBACK_USER_STATS_RECEIVED, &received, sizeof(received));
 }
