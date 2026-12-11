@@ -79,6 +79,15 @@ final class HomeState: ObservableObject {
     @Published var menuFocus = 0
     @Published var quickOpen = false
     @Published var quickFocus = 0
+    // Quick settings open on the tab used last.
+    @Published var quickTab = QuickTab(rawValue: UserDefaults.standard.integer(forKey: QuickTab.key)) ?? .performance {
+        didSet {
+            UserDefaults.standard.set(quickTab.rawValue, forKey: QuickTab.key)
+            if quickTab != oldValue { quickTabStep = quickTab.rawValue > oldValue.rawValue ? 1 : -1 }
+        }
+    }
+    // The way the last tab change went, for the rows to come in from that side.
+    @Published private(set) var quickTabStep = 1
     @Published var powerOpen = false
     @Published var powerFocus = PowerItem.cancel
     // The game whose menus are drawn over it, until they have faded out.

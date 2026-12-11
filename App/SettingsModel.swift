@@ -177,18 +177,48 @@ func performanceSections(_ ids: [String]) -> [(title: String, ids: [String])] {
     return sections.filter { !$0.ids.isEmpty }
 }
 
+// Quick settings' tabs, as the Steam Deck's quick access menu splits its own: each holds few enough rows to need no
+// scrolling on a phone.
+enum QuickTab: Int, CaseIterable {
+    case performance, screen, controls
+
+    static let key = "quickTab"
+
+    var title: String {
+        switch self {
+        case .performance: return "Performance"
+        case .screen: return "Screen"
+        case .controls: return "Controls"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .performance: return "speedometer"
+        case .screen: return "display"
+        case .controls: return "gamecontroller.fill"
+        }
+    }
+
+    // Left and right bumpers stop at the ends.
+    func moved(by step: Int) -> QuickTab {
+        QuickTab(rawValue: min(max(rawValue + step, 0), Self.allCases.count - 1)) ?? self
+    }
+}
+
 // The share of the display's width and height a game renders, in percent: DLSS's presets.
 struct RenderPreset: Equatable {
     let title: String
     let percent: Double
 }
 
-// The names are cut to fit quick settings' selector.
-let renderPresets = [RenderPreset(title: "Ultra Quality 77%", percent: 77),
-                     RenderPreset(title: "Quality 67%", percent: 66.7),
-                     RenderPreset(title: "Balanced 58%", percent: 58),
+// From the lowest to the highest, so that right raises the resolution. The names are cut to fit quick settings'
+// selector.
+let renderPresets = [RenderPreset(title: "Ultra Perf 33%", percent: 33.3),
                      RenderPreset(title: "Performance 50%", percent: 50),
-                     RenderPreset(title: "Ultra Perf 33%", percent: 33.3)]
+                     RenderPreset(title: "Balanced 58%", percent: 58),
+                     RenderPreset(title: "Quality 67%", percent: 66.7),
+                     RenderPreset(title: "Ultra Quality 77%", percent: 77)]
 
 // The preset nearest a saved percent.
 func renderPresetIndex(_ percent: Double) -> Int {
