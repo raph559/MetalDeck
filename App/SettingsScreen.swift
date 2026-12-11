@@ -175,14 +175,7 @@ func openControllerSettings() {
 
 @MainActor
 func steamForGamesNotice(_ service: SteamService) -> Prompt {
-    Prompt(title: "Steam for games",
-           message: "MetalDeck will act as Steam for the games you start, signed in with your real account. This is "
-               + "MetalDeck's own Steam service, not Valve's Steam client, and Valve has not approved it: using it "
-               + "may put your Steam account at risk. It never bypasses DRM or fakes ownership: games only see what "
-               + "your account owns. You can turn it off at any time.",
-           choices: [PromptChoice(title: "Enable", role: .normal) { service.setSteamForGames(true) },
-                     PromptChoice(title: "Cancel", role: .cancel) {}],
-           focus: 1)
+    steamForGamesPrompt { service.setSteamForGames(true) }
 }
 
 // Settings as the mockup draws it: the Library's column with the categories, and the chosen one's settings in cards.

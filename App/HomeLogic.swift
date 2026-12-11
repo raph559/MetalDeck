@@ -553,6 +553,58 @@ enum StoreState: Equatable {
     }
 }
 
+enum SteamListState: Equatable { case waiting, read, failed }
+
+// Steam's list of the account's games, from the moment it is asked for until a library read that carries it is shown.
+// The read that carries it may start after a read already in flight, which only has what was on disk.
+struct SteamListWatch: Equatable {
+    private(set) var state = SteamListState.waiting
+    private var asks = 0
+    private var held = 0
+
+    // What a read starting now carries: the answer to the latest ask, or nothing yet.
+    var carried: Int { held }
+
+    mutating func asked() {
+        asks += 1
+        state = .waiting
+    }
+
+    mutating func answered(_ given: Bool) {
+        if given {
+            held = asks
+        } else if state == .waiting {
+            state = .failed
+        }
+    }
+
+    mutating func applied(_ carried: Int) {
+        if carried > 0 && carried == asks { state = .read }
+    }
+}
+
+// The home and the Library show that Steam's library is on its way, not an empty library, until the disk was read
+// and Steam either gave the list or can't.
+func steamLibraryLoading(filesRead: Bool, store: StoreState, list: SteamListState) -> Bool {
+    guard filesRead else { return true }
+    switch store {
+    case .connecting: return true
+    case .signedIn: return list == .waiting
+    case .notSignedIn, .error: return false
+    }
+}
+
+let steamLibraryLoadingText = "Reading your Steam library…"
+
+func steamLibraryEmptyText(store: StoreState, list: SteamListState) -> String {
+    switch store {
+    case .error: return "Steam can't be reached right now."
+    case .notSignedIn: return "Sign in to Steam to see your games."
+    case .connecting, .signedIn:
+        return list == .failed ? "Steam did not give your library." : "No games in Steam's library yet."
+    }
+}
+
 // When MetalDeck looks at its Steam session again: every few seconds, and on what may have brought the session back.
 enum SteamSessionCheck: Equatable {
     case timer, networkBack, active, gameEnded
@@ -731,12 +783,20 @@ func installPrompt(_ game: Game, space: InstallSpace, install: @escaping () -> V
 // Overrides; no app can add itself there.
 func psButtonPrompt(openSettings: @escaping () -> Void) -> Prompt {
     Prompt(title: "PS button",
-           message: "iOS opens its Games app with the PS button unless LiveContainer is in Home Button Overrides. "
-               + "In Settings, under General › Game Controller, add LiveContainer to Home Button Overrides, and PS "
-               + "opens MetalDeck's menu.",
-           choices: [PromptChoice(title: "Open Settings", role: .normal, run: openSettings),
-                     PromptChoice(title: "Later", role: .cancel, run: {})],
-           eyebrow: "Controller")
+           message: "iOS gives the PS button to its Games app. In Settings › General › Game Controller, add "
+               + "LiveContainer to Home Button Overrides.",
+           choices: [PromptChoice(title: "Later", role: .cancel, run: {}),
+                     PromptChoice(title: "Open Settings", role: .normal, run: openSettings)],
+           question: "Open MetalDeck's menu with the PS button?", eyebrow: "Controller", layout: .row,
+           symbol: "gamecontroller.fill", focus: 1)
+}
+
+// Steam lets one device play on an account at a time; Play here ends the other device's game.
+func takeOverPrompt(_ game: Game, playHere: @escaping () -> Void, cancel: @escaping () -> Void) -> Prompt {
+    Prompt(title: game.name, message: "Another device is already playing on your Steam account.",
+           choices: [PromptChoice(title: "Cancel", role: .cancel, run: cancel),
+                     PromptChoice(title: "Play here", role: .normal, launches: true, run: playHere)],
+           question: "Play \(game.name) here?", eyebrow: "Play", layout: .row, game: game, focus: 1)
 }
 
 // About's hidden console: seven taps on Version within a second and a half of each other open it.
@@ -1026,12 +1086,17 @@ struct Prompt: Identifiable {
     var layout = PromptLayout.stacked
     // The game the question is about, for its art.
     var game: Game?
+    // Drawn where a game's art stands, for a question about no game.
+    var symbol: String?
     var space: InstallSpace?
     var flag: PromptFlag?
     // The message says why the main answer can't be taken.
     var problem = false
     // The answer the controller starts on.
     var focus = 0
+
+    // The game's art or the symbol at the left, with the answers beside it.
+    var hasArt: Bool { game != nil || symbol != nil }
 
     // B and a tap outside: the cancel answer, if the question has one.
     var cancel: Int? { choices.firstIndex { $0.role == .cancel } }

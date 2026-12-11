@@ -41,6 +41,7 @@ public final class MDHome: NSObject {
         service.onLibraryChanged = { [weak state] done in
             if let state { state.reload(then: done) } else { done() }
         }
+        service.onSteamListAsked = { [weak state] in state?.steamListAsked() }
         service.onRemoteLibrary = { [weak state] games in state?.applyRemote(games) }
         state.libraryRead = { [weak service] library in service?.libraryRead(library) }
         state.log = { [weak model] line in Task { @MainActor in model?.append(line) } }

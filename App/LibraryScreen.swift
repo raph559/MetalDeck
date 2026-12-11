@@ -482,10 +482,14 @@ struct LibraryScreen: View {
     }
 
     private func emptyText(_ m: LibraryLayout) -> some View {
-        Text(libraryEmptyText(state.libraryTab, extras: state.extras, query: state.query,
-                              signedIn: service.storeState.isSignedIn))
-            .font(.system(size: m(42)))
-            .foregroundStyle(Color(hex: 0x9aa3b5))
+        let (tab, extras) = (state.libraryTab, state.extras)
+        let loading = steamLibraryLoading(filesRead: state.loaded, store: service.storeState,
+                                          list: state.steamList.state)
+        let waiting = extras.listsCollections(tab)
+            ? extras.collections == nil && service.storeState.isSignedIn && !extras.collectionsFailed : loading
+        return EmptyListLine(text: libraryEmptyText(tab, extras: extras, query: state.query, store: service.storeState,
+                                                    list: state.steamList.state, loading: loading),
+                             loading: waiting, size: m(42), color: Color(hex: 0x9aa3b5))
             .padding(.leading, m(776 - LibraryLayout.sidebar))
             .padding(.top, m.firstRow)
             .padding(.trailing, m(68))
