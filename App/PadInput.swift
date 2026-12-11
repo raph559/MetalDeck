@@ -193,7 +193,7 @@ final class InputRouter: HomeActions {
     private var menuItems: [SideMenuItem] { sideMenuItems(inGame: menuOverGame) }
     private var power: [PowerItem] { currentPowerItems(state: state, service: service, inGame: menuOverGame) }
     private var quickItems: [SettingItem] {
-        state.settings.quickItems(inGame: menuOverGame) { [weak self] in self?.showKeyboard() }
+        state.settings.quickItems(inGame: menuOverGame, tab: state.quickTab) { [weak self] in self?.showKeyboard() }
     }
 
     // Said once, the first time a controller is on the home with nothing else asked.
@@ -333,6 +333,12 @@ final class InputRouter: HomeActions {
                     Feedback.play(items[state.quickFocus].cue)
                 }
             case .b, .menu: closeQuick()
+            case .leftShoulder, .rightShoulder:
+                let tab = state.quickTab.moved(by: button == .leftShoulder ? -1 : 1)
+                guard tab != state.quickTab else { break }
+                Feedback.play(.move)
+                state.quickFocus = 0
+                state.quickTab = tab
             default: break
             }
         case .menu:

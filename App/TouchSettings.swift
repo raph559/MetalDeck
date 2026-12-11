@@ -11,7 +11,7 @@ func touchModeItem() -> SettingItem {
     let touch = TouchControls.shared
     let modes = TouchControlsMode.allCases
     return SettingItem(id: "touchControls", symbol: "hand.point.up.left.fill", title: "On-screen controls",
-                       note: "A controller drawn over the game. Automatic shows it while no controller is connected",
+                       note: "Automatic: shown while no controller is connected",
                        value: .choice(modes.map(\.title), touch.mode.rawValue, modes.map { _ in true }) {
                            touch.mode = TouchControlsMode(rawValue: $0) ?? .automatic
                        })
@@ -36,7 +36,7 @@ func touchFamilyItem() -> SettingItem? {
 @MainActor
 func touchEditItem() -> SettingItem {
     SettingItem(id: "touchEdit", symbol: "square.and.pencil", title: "Edit on-screen controls",
-                note: "Move, resize and remap them, for this game or every game like it",
+                note: "Move, resize and remap them",
                 value: .action(nil) { TouchControls.shared.editRequested?() })
 }
 

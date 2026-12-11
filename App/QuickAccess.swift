@@ -131,16 +131,25 @@ final class EngineSettings: ObservableObject {
         brightness = level
     }
 
-    func quickItems(inGame: Bool, keyboard: @escaping () -> Void) -> [SettingItem] {
-        var items = [hud, frameLimit] + scalingItems + [fullScreen] + quickGeneration + [rumbleItem, touchModeItem()]
-        if inGame, let family = touchFamilyItem() { items += [family, touchEditItem()] }
-        items.append(SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
-                                 value: .level(brightness) { [weak self] in self?.setBrightness($0) }))
-        if inGame {
-            items.append(SettingItem(id: "keyboard", symbol: "keyboard", title: "Keyboard",
-                                     note: "Types into the game", value: .action(nil, keyboard)))
+    // The rows under one tab of quick settings.
+    func quickItems(inGame: Bool, tab: QuickTab, keyboard: @escaping () -> Void) -> [SettingItem] {
+        switch tab {
+        case .performance:
+            return [hud, frameLimit] + quickGeneration
+        case .screen:
+            return scalingItems + [fullScreen,
+                                   SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
+                                               value: .level(brightness) { [weak self] in self?.setBrightness($0) })]
+        case .controls:
+            var items = [touchModeItem()]
+            if inGame, let family = touchFamilyItem() { items += [family, touchEditItem()] }
+            items.append(rumbleItem)
+            if inGame {
+                items.append(SettingItem(id: "keyboard", symbol: "keyboard", title: "Keyboard",
+                                         note: "Types into the game", value: .action(nil, keyboard)))
+            }
+            return items
         }
-        return items
     }
 
     // Settings' Games section: what each game starts with.
@@ -173,7 +182,7 @@ final class EngineSettings: ObservableObject {
 
     private var rumbleItem: SettingItem {
         SettingItem(id: "rumble", symbol: "gamecontroller.fill", title: "Rumble",
-                    note: "A game's vibration, on the controller, or on the phone without one",
+                    note: "On the controller, or the phone without one",
                     value: .toggle(rumble) { [weak self] in self?.rumble = $0 })
     }
 
@@ -187,7 +196,7 @@ final class EngineSettings: ObservableObject {
     private var fullScreen: SettingItem {
         let session = self.session
         return SettingItem(id: "fullscreen", symbol: "aspectratio", title: "Full screen",
-                           note: "The whole display, rounded corners included. Off, the game is narrower, clear of the corners",
+                           note: "Into the display's rounded corners",
                            value: .toggle(session.fullScreen) { session.fullScreen = $0 })
     }
 
@@ -293,31 +302,48 @@ struct QuickAccessPanel: View {
 
     var body: some View {
         let u = layout
-        let items = settings.quickItems(inGame: inGame) { state.actions?.showKeyboard() }
+        let tab = state.quickTab
+        let items = settings.quickItems(inGame: inGame, tab: tab) { state.actions?.showKeyboard() }
         let focus = pad.connected && items.indices.contains(state.quickFocus) ? items[state.quickFocus].id : nil
+        let side = CGFloat(state.quickTabStep) * u(140)
         VStack(alignment: .leading, spacing: 0) {
             header
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: u(7)) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                            QuickRow(item: item, focused: focus == item.id, layout: u)
-                                .anchorPreference(key: QuickRowFrames.self, value: .bounds) { [item.id: $0] }
-                                .modifier(Entrance(shown: shown, offset: CGSize(width: u(80), height: 0),
-                                                   delay: 0.05 + 0.03 * Double(min(index, 5)), calm: calm))
-                                .id(item.id)
-                                .transition(calm ? .opacity : .settingRow)
-                        }
-                    }
-                    .backgroundPreferenceValue(QuickRowFrames.self) { frames in
-                        plate(at: focus.flatMap { frames[$0] }, id: focus)
-                    }
-                    .animation(.easeInOut(duration: 0.25), value: items.map(\.id))
-                    .padding(.bottom, u(60) + u.insets.bottom)
-                }
-                .onAppear { show(state.quickFocus, of: items, with: proxy, animated: false) }
-                .onChange(of: state.quickFocus) { focus in show(focus, of: items, with: proxy, animated: true) }
+            QuickTabs(selected: tab, glyphs: pad.connected ? pad.glyphs : nil, layout: u) { chosen in
+                guard chosen != state.quickTab else { return }
+                Feedback.play(.move)
+                state.quickFocus = 0
+                state.quickTab = chosen
             }
+            .modifier(Entrance(shown: shown, offset: CGSize(width: u(80), height: 0), delay: 0.035, calm: calm))
+            ZStack(alignment: .top) {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: u(7)) {
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                QuickRow(item: item, focused: focus == item.id, layout: u)
+                                    .anchorPreference(key: QuickRowFrames.self, value: .bounds) { [item.id: $0] }
+                                    .modifier(Entrance(shown: shown, offset: CGSize(width: u(80), height: 0),
+                                                       delay: 0.05 + 0.03 * Double(min(index, 5)), calm: calm))
+                                    .id(item.id)
+                                    .transition(calm ? .opacity : .settingRow)
+                            }
+                        }
+                        .backgroundPreferenceValue(QuickRowFrames.self) { frames in
+                            plate(at: focus.flatMap { frames[$0] }, id: focus)
+                        }
+                        .animation(.easeInOut(duration: 0.25), value: items.map(\.id))
+                        .padding(.bottom, u(60) + u.insets.bottom)
+                    }
+                    .onAppear { show(state.quickFocus, of: items, with: proxy, animated: false) }
+                    .onChange(of: state.quickFocus) { focus in show(focus, of: items, with: proxy, animated: true) }
+                }
+                .id(tab)
+                // The rows leaving only fade: their transition is the one from before the change, which may have gone
+                // the other way.
+                .transition(calm ? .opacity : .asymmetric(insertion: .offset(x: side).combined(with: .opacity),
+                                                          removal: .opacity))
+            }
+            .animation(calm ? .easeOut(duration: 0.18) : .spring(response: 0.32, dampingFraction: 0.88), value: tab)
         }
         .frame(width: u(QuickRow.width))
         .padding(.leading, u(MenuMetrics.quickLeading))
@@ -390,6 +416,69 @@ struct QuickAccessPanel: View {
         guard pad.connected, items.indices.contains(focus) else { return }
         withAnimation(animated ? .easeOut(duration: 0.2) : nil) { proxy.scrollTo(items[focus].id, anchor: .center) }
     }
+}
+
+// Quick settings' tabs under the title: a tap or a bumper changes tab, and the lit plate glides to it.
+private struct QuickTabs: View {
+    let selected: QuickTab
+    // The connected controller's glyphs, for its bumpers at the ends; nil without one.
+    let glyphs: [PadButton: String]?
+    let layout: MenuLayout
+    let choose: (QuickTab) -> Void
+    @Namespace private var glide
+    @Environment(\.accessibilityReduceMotion) private var calm
+
+    var body: some View {
+        let u = layout
+        HStack(spacing: u(12)) {
+            if let glyphs { bumper(glyphs[.leftShoulder] ?? "l1.rectangle.roundedbottom") }
+            ForEach(QuickTab.allCases, id: \.self) { tab in
+                let on = tab == selected
+                Button {
+                    choose(tab)
+                } label: {
+                    HStack(spacing: u(18)) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: u(40), weight: .semibold))
+                            .foregroundStyle(Color(hex: on ? 0x8fb0ec : 0x818a9f))
+                        Text(tab.title)
+                            .font(.system(size: u(41), weight: .semibold))
+                            .foregroundStyle(on ? .white : Color(hex: 0x9fa4af))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: u(92))
+                    .background {
+                        if on {
+                            Capsule()
+                                .fill(LinearGradient(colors: FocusPlate.panel, startPoint: .leading, endPoint: .trailing))
+                                .overlay(Capsule().strokeBorder(Color(hex: 0x4f6da7, opacity: 0.55), lineWidth: u.line(2)))
+                                .matchedGeometryEffect(id: "plate", in: glide)
+                        }
+                    }
+                    .contentShape(MinimumHit())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+            if let glyphs { bumper(glyphs[.rightShoulder] ?? "r1.rectangle.roundedbottom") }
+        }
+        .frame(width: u(QuickRow.width - 46))
+        .padding(.leading, u(23))
+        .padding(.bottom, u(18))
+        .animation(calm ? .easeOut(duration: 0.18) : .spring(response: 0.32, dampingFraction: 0.86), value: selected)
+    }
+
+    private func bumper(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: u(44), weight: .medium))
+            .foregroundStyle(Color(hex: 0x9fa4af))
+            .frame(width: u(64))
+    }
+
+    private func u(_ value: CGFloat) -> CGFloat { layout(value) }
 }
 
 // A setting in quick settings: its icon, title and control, with what changing it does under them.

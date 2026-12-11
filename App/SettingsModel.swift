@@ -177,6 +177,35 @@ func performanceSections(_ ids: [String]) -> [(title: String, ids: [String])] {
     return sections.filter { !$0.ids.isEmpty }
 }
 
+// Quick settings' tabs, as the Steam Deck's quick access menu splits its own: each holds few enough rows to need no
+// scrolling on a phone.
+enum QuickTab: Int, CaseIterable {
+    case performance, screen, controls
+
+    static let key = "quickTab"
+
+    var title: String {
+        switch self {
+        case .performance: return "Performance"
+        case .screen: return "Screen"
+        case .controls: return "Controls"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .performance: return "speedometer"
+        case .screen: return "display"
+        case .controls: return "gamecontroller.fill"
+        }
+    }
+
+    // Left and right bumpers stop at the ends.
+    func moved(by step: Int) -> QuickTab {
+        QuickTab(rawValue: min(max(rawValue + step, 0), Self.allCases.count - 1)) ?? self
+    }
+}
+
 // The share of the display's width and height a game renders, in percent: DLSS's presets.
 struct RenderPreset: Equatable {
     let title: String
