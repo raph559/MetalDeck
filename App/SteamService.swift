@@ -108,6 +108,8 @@ final class SteamService: ObservableObject {
     }
     // The running game and Steam's rule for it, while the controller is offered to it or not.
     private var padGame: (id: UInt32, steam: TouchFamily)?
+    // The game the player closed, so its end isn't taken for a crash.
+    private var closeAsked: UInt32?
     private var steamRuntimeTried = false
     private var sessionWatch: Task<Void, Never>?
     private var sessionTriggers: Set<AnyCancellable> = []
@@ -561,13 +563,12 @@ final class SteamService: ObservableObject {
         session.endGameScreen()
         if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         let seconds = Date().timeIntervalSince(started)
-        log?("MetalDeck: \(game.name) ended with status \(status) after \(Int(seconds)) s")
+        let end = GameEnd(status: status, seconds: seconds, closedByPlayer: closeAsked == game.id || stopAsked)
+        closeAsked = nil
+        log?("MetalDeck: \(game.name) ended with status \(status) after \(Int(seconds)) s"
+             + (end == .quit ? "" : ", told to the player as \(end)"))
         if sessionStale { restartStaleSession() }
-        if status == -1 {
-            notice = .problem("\(game.name) didn't start. The log has the details.")
-        } else if seconds < 5 {
-            notice = .problem("\(game.name) closed right after it started. The log has the details.")
-        }
+        if let prompt = gameEndPrompt(game, end: end) { ask?(prompt) }
         endPlay(started: status != -1)
         onGameEnded?(game.id)
         queueFoundUpdates()
@@ -1036,6 +1037,7 @@ final class SteamService: ObservableObject {
     }
 
     func closeGame() {
+        closeAsked = playing ?? launching
         if !engine.stopSteamGame(done: { _ in }) {
             launching = nil
             gameRunning = false

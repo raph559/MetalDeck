@@ -721,6 +721,40 @@ func psButtonPrompt(openSettings: @escaping () -> Void) -> Prompt {
            eyebrow: "Controller")
 }
 
+// How a game ended, from its exit status (128 and a signal's number when a signal ended it, -1 when it never ran) and
+// how long it ran. Only a game the player didn't close is told about.
+enum GameEnd: Equatable {
+    case quit, didNotStart, closedAtOnce, crashed(signal: Int32)
+
+    init(status: Int32, seconds: Double, closedByPlayer: Bool) {
+        if closedByPlayer {
+            self = .quit
+        } else if status == -1 {
+            self = .didNotStart
+        } else if status > 128 && status < 128 + 65 {
+            self = .crashed(signal: status - 128)
+        } else if seconds < 5 {
+            self = .closedAtOnce
+        } else {
+            self = .quit
+        }
+    }
+}
+
+// What the player is told when a game ends on its own, over the home it came back to; nothing after a quit.
+func gameEndPrompt(_ game: Game, end: GameEnd) -> Prompt? {
+    let question: String
+    switch end {
+    case .quit: return nil
+    case .didNotStart: question = "\(game.name) didn't start."
+    case .closedAtOnce: question = "\(game.name) closed right after it started."
+    case .crashed: question = "\(game.name) crashed."
+    }
+    return Prompt(title: game.name, message: "The log has the details.",
+                  choices: [PromptChoice(title: "OK", role: .cancel, run: {})],
+                  question: question, eyebrow: "Play", layout: .row, game: game, problem: true)
+}
+
 // Cancel comes first and is where the controller starts: an uninstall is only one more press away.
 func uninstallPrompt(_ game: Game, uninstall: @escaping () -> Void) -> Prompt {
     Prompt(title: game.name, message: "The game files will be removed from this device.",
