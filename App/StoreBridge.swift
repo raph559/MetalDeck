@@ -282,9 +282,12 @@ enum StoreBridge {
     }
 
     // From a game's launch to its end every download and update waits, then goes on where it was.
-    static func setGameRunning(_ running: Bool) {
+    @MainActor static func setGameRunning(_ running: Bool) {
+        gameRunning = running
         md_stores_set_game_running(running)
     }
+
+    @MainActor static private(set) var gameRunning = false
 
     // What the downloads moved since MetalDeck opened, all of them for app 0 or one game's: the bytes read from
     // Steam's servers and the bytes written to games' files.

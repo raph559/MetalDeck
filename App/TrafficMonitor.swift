@@ -19,8 +19,14 @@ final class TrafficMonitor: ObservableObject {
         }
     }
 
+    // Downloads wait while a game runs: nothing moves, so nothing is read.
+    var paused = false {
+        didSet { if paused != oldValue { update() } }
+    }
+
     private func update() {
-        if !running.isEmpty, reading == nil {
+        let active = !running.isEmpty && !paused
+        if active, reading == nil {
             reading = Task { [weak self] in
                 while !Task.isCancelled {
                     guard let self else { return }
@@ -28,7 +34,7 @@ final class TrafficMonitor: ObservableObject {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                 }
             }
-        } else if running.isEmpty, let task = reading {
+        } else if !active, let task = reading {
             task.cancel()
             reading = nil
             // What moved up to the stop, then the graph stands still.

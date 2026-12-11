@@ -120,7 +120,6 @@ enum ScreenAwake {
 
 @MainActor
 final class HomeModel: ObservableObject {
-    @Published private(set) var lines: [String] = []
     @Published private(set) var busy = false { didSet { state?.busy = busy } }
     weak var root: RootController?
     var service: SteamService?
@@ -139,14 +138,17 @@ final class HomeModel: ObservableObject {
 
     func append(_ line: String?) {
         guard let line else { return }
-        let shown = line.replacingOccurrences(of: "PINGUIN ", with: "")
-        lines.append(shown)
-        if lines.count > 5000 { lines.removeFirst(lines.count - 4000) }
-        keep(shown)
+        keep(line.replacingOccurrences(of: "PINGUIN ", with: ""))
     }
 
     // MetalDeck's own lines in MetalDeck.log beside the engine's logs; the launch before stays as MetalDeck.previous.log.
     private var logFile: FileHandle?
+    private let stamper: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        formatter.formatOptions = [.withTime, .withColonSeparatorInTime]
+        return formatter
+    }()
 
     private func keep(_ line: String) {
         if logFile == nil {
@@ -157,9 +159,7 @@ final class HomeModel: ObservableObject {
             guard FileManager.default.createFile(atPath: current.path, contents: nil) else { return }
             logFile = FileHandle(forWritingAtPath: current.path)
         }
-        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current,
-                                                formatOptions: [.withTime, .withColonSeparatorInTime])
-        try? logFile?.write(contentsOf: Data("\(stamp) \(line)\n".utf8))
+        try? logFile?.write(contentsOf: Data("\(stamper.string(from: Date())) \(line)\n".utf8))
     }
 
     func appeared(in window: UIWindow) {

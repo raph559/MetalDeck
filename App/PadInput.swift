@@ -28,6 +28,14 @@ final class PadInput: ObservableObject {
     private var guideHeld: Task<Void, Never>?
 
     var buttonsHeld: Bool { !pressed.isEmpty }
+    // While the game has the controller, a held direction moves nothing here, so it doesn't repeat.
+    var guestOwns = false {
+        didSet {
+            guard guestOwns else { return }
+            repeating?.cancel()
+            repeating = nil
+        }
+    }
     // While a held direction repeats: the time until its next move, which the focus's scroll glides over.
     var glide: TimeInterval? { gate.repeating ? gate.nextInterval : nil }
 
@@ -107,7 +115,7 @@ final class PadInput: ObservableObject {
             step()
             repeating?.cancel()
             repeating = nil
-            if direction != nil {
+            if direction != nil, !guestOwns {
                 repeating = Task { @MainActor [weak self] in
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 16_000_000)
@@ -226,6 +234,7 @@ final class InputRouter: HomeActions {
                                          steam: game.flatMap { state.library.games[$0] }.map { TouchFamily(steam: $0) }
                                              ?? .keyboard)
         if was && !on { pad.blockDirection() }
+        pad.guestOwns = on
         guard on != guestApplied else { return }
         guestApplied = on
         pinguin_gamepad_set_guest_input(on)

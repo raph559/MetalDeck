@@ -594,7 +594,8 @@ final class HomeState: ObservableObject {
 }
 
 struct HomeScreen: View {
-    @ObservedObject var model: HomeModel
+    // Held, not observed: the model changes with every log line, which would draw the home again each time.
+    let model: HomeModel
     @ObservedObject var state: HomeState
     @ObservedObject var service: SteamService
     @ObservedObject var pad: PadInput

@@ -79,8 +79,11 @@ struct LibrarySidebar: View {
 @MainActor
 func readSpaceEvery(_ seconds: UInt64, games: () -> Int64, into reading: (SpaceReading) -> Void) async {
     while !Task.isCancelled {
-        let taken = games()
-        if let free = await deviceFreeSpace() { reading(SpaceReading(free: free, games: taken)) }
+        // Under a game the screen is hidden and downloads wait, so the space can't change from here.
+        if !StoreBridge.gameRunning {
+            let taken = games()
+            if let free = await deviceFreeSpace() { reading(SpaceReading(free: free, games: taken)) }
+        }
         try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
     }
 }

@@ -110,6 +110,7 @@ final class SteamService: ObservableObject {
         didSet {
             guard gameRunning != oldValue else { return }
             StoreBridge.setGameRunning(gameRunning)
+            traffic.paused = gameRunning
             watchDumpRequests(gameRunning)
         }
     }
@@ -536,8 +537,15 @@ final class SteamService: ObservableObject {
             var frames = FrameWatch()
             var idleWindow = IdleWindowWatch(xFrames: initialXFrames)
             var logged = -5.0
+            var shownAt: Double?
             while !Task.isCancelled {
                 guard let self, let load = self.engine.steamGameLoad() else { break }
+                // A game that stays under 20 frames a second would keep the label over it and this loop for good.
+                if self.playing == game.id {
+                    let since = shownAt ?? load.seconds
+                    shownAt = since
+                    if load.seconds - since >= 15 { break }
+                }
                 if self.launching == game.id,
                    idleWindow.ready(window: load.window, xFrames: self.session.xFrames, cores: load.cores,
                                     megabytesPerSecond: load.megabytesPerSecond,
@@ -582,7 +590,7 @@ final class SteamService: ObservableObject {
                     let folder: String? = self.engine.dumpNextFrame()
                     self.log?("MetalDeck: frame dump asked, " + (folder.map { "writing to \($0)" } ?? "one is already under way"))
                 }
-                try? await Task.sleep(nanoseconds: 500_000_000)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
     }
