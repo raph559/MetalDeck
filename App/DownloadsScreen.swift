@@ -45,6 +45,8 @@ struct DownloadsScreen: View {
     @State private var limitTyping = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var rowLight
+    // A download's large card and its row in a list are one card that grows and shrinks as it pauses and goes on.
+    @Namespace private var cardMorph
 
     // In Settings' mockup pixels: the first header's top, below where the list is cut as it scrolls under the title.
     private static let firstHeader: CGFloat = 149.3 - 112
@@ -246,9 +248,12 @@ struct DownloadsScreen: View {
                     entriesView(s, section: section, focusedID: focusedID, now: now)
                 }
                 .id("section \(section.group.title)")
+                .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: sections.flatMap(\.entries).map(\.id))
+        // A download moving between sections, as on a pause, animates too, though the list of games stays the same.
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.88),
+                   value: sections.flatMap { section in section.entries.map { "\(section.group.title) \($0.id)" } })
     }
 
     // The running download that started first stands large; the others, and the other kinds, sit in a card.
@@ -268,6 +273,7 @@ struct DownloadsScreen: View {
                              cancel: large.cancellable ? { askCancel(large) } : nil, open: { open(large) },
                              options: { options(large) })
                     .id(large.id)
+                    .modifier(CardMorph(id: large.id, space: cardMorph, enabled: !reduceMotion))
                     .transition(.opacity)
             }
             if !rest.isEmpty {
@@ -281,6 +287,7 @@ struct DownloadsScreen: View {
                                     cancel: entry.cancellable ? { askCancel(entry) } : nil, open: { open(entry) },
                                     options: { options(entry) })
                             .id(entry.id)
+                            .modifier(CardMorph(id: entry.id, space: cardMorph, enabled: !reduceMotion))
                             .transition(reduceMotion ? .opacity : .settingRow)
                         if index < rest.count - 1 {
                             Rectangle()
@@ -586,6 +593,21 @@ private struct DownloadRow: View {
     private var pillActions: some View {
         if canAct { Button(entry.action.title, action: act) }
         if let cancel { Button("Cancel download", action: cancel) }
+    }
+}
+
+// One download's frame shared by its large card and its row, so one becomes the other in place.
+private struct CardMorph: ViewModifier {
+    let id: UInt32
+    let space: Namespace.ID
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.matchedGeometryEffect(id: "download card \(id)", in: space)
+        } else {
+            content
+        }
     }
 }
 
