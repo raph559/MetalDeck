@@ -356,10 +356,11 @@ pub fn games_json(games: &[Game]) -> Value {
 }
 
 // ELicenseFlags bits where Steam no longer grants depot access: Expired, CancelledByUser,
-// CancelledByAdmin, RegionRestrictionExpired, CancelledByFriendlyFraudLock, NotActivated,
-// PendingRefund, CancelledByPartner.
+// CancelledByAdmin, CancelledByFriendlyFraudLock, NotActivated, PendingRefund,
+// CancelledByPartner. RegionRestrictionExpired (0x200) means the 90-day region lock ended,
+// so the license is still active.
 const INACTIVE_LICENSE_FLAGS: u32 =
-    0x08 | 0x10 | 0x20 | 0x200 | 0x400 | 0x800 | 0x2000 | 0x40000;
+    0x08 | 0x10 | 0x20 | 0x400 | 0x800 | 0x2000 | 0x40000;
 
 fn license_is_active(flags: u32) -> bool {
     (flags & INACTIVE_LICENSE_FLAGS) == 0
@@ -375,9 +376,11 @@ impl Library {
             .ok_or_else(|| "no license list from Steam".to_string())?;
         let mut tokens: HashMap<u32, u64> = HashMap::new();
         let mut inactive = 0usize;
+        let mut inactive_bits = 0u32;
         for license in &licenses {
             if !license_is_active(license.flags) {
                 inactive += 1;
+                inactive_bits |= license.flags & INACTIVE_LICENSE_FLAGS;
                 continue;
             }
             let entry = tokens.entry(license.package_id).or_insert(0);
@@ -433,9 +436,10 @@ impl Library {
             }
         }
         crate::steam::log(&format!(
-            "library: licenses={} inactive={} packages={} apps={}",
+            "library: licenses={} inactive={} (mask=0x{:x}) packages={} apps={}",
             licenses.len(),
             inactive,
+            inactive_bits,
             package_ids.len(),
             owned_apps.len()
         ));
@@ -688,9 +692,10 @@ mod tests {
         assert!(license_is_active(0));
         assert!(license_is_active(0x01)); // Renew
         assert!(license_is_active(0x80)); // ImportedFromSteam2
+        assert!(license_is_active(0x200)); // RegionRestrictionExpired (90-day lock elapsed)
         assert!(license_is_active(0x4000)); // Borrowed
         assert!(license_is_active(0x100000)); // PreferredOwner
-        for flag in [0x08, 0x10, 0x20, 0x200, 0x400, 0x800, 0x2000, 0x40000] {
+        for flag in [0x08, 0x10, 0x20, 0x400, 0x800, 0x2000, 0x40000] {
             assert!(!license_is_active(flag), "flag 0x{flag:x} should be inactive");
         }
     }
