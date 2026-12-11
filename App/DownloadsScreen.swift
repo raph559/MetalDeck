@@ -45,8 +45,9 @@ struct DownloadsScreen: View {
     @State private var limitTyping = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var rowLight
-    // A download's large card and its row in a list are one card that grows and shrinks as it pauses and goes on.
-    @Namespace private var cardMorph
+    // How long a card takes to roll up, and the next to unroll.
+    private static let rollTime = 0.28
+    private var rollTime: Double { Self.rollTime }
 
     // In Settings' mockup pixels: the first header's top, below where the list is cut as it scrolls under the title.
     private static let firstHeader: CGFloat = 149.3 - 112
@@ -248,11 +249,13 @@ struct DownloadsScreen: View {
                     entriesView(s, section: section, focusedID: focusedID, now: now)
                 }
                 .id("section \(section.group.title)")
-                .transition(.opacity)
+                // A section that comes or goes with its only download rolls as the card would: a removed parent's
+                // transition is the only one played.
+                .transition(reduceMotion ? .opacity : .rolled(delay: rollTime))
             }
         }
         // A download moving between sections, as on a pause, animates too, though the list of games stays the same.
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.88),
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .easeInOut(duration: Self.rollTime),
                    value: sections.flatMap { section in section.entries.map { "\(section.group.title) \($0.id)" } })
     }
 
@@ -273,8 +276,7 @@ struct DownloadsScreen: View {
                              cancel: large.cancellable ? { askCancel(large) } : nil, open: { open(large) },
                              options: { options(large) })
                     .id(large.id)
-                    .modifier(CardMorph(id: large.id, space: cardMorph, enabled: !reduceMotion))
-                    .transition(.opacity)
+                    .transition(reduceMotion ? .opacity : .rolled(delay: rollTime))
             }
             if !rest.isEmpty {
                 VStack(spacing: 0) {
@@ -287,8 +289,7 @@ struct DownloadsScreen: View {
                                     cancel: entry.cancellable ? { askCancel(entry) } : nil, open: { open(entry) },
                                     options: { options(entry) })
                             .id(entry.id)
-                            .modifier(CardMorph(id: entry.id, space: cardMorph, enabled: !reduceMotion))
-                            .transition(reduceMotion ? .opacity : .settingRow)
+                            .transition(reduceMotion ? .opacity : .rolled(delay: rollTime))
                         if index < rest.count - 1 {
                             Rectangle()
                                 .fill(Color.white.opacity(0.08))
@@ -596,18 +597,28 @@ private struct DownloadRow: View {
     }
 }
 
-// One download's frame shared by its large card and its row, so one becomes the other in place.
-private struct CardMorph: ViewModifier {
-    let id: UInt32
-    let space: Namespace.ID
-    let enabled: Bool
+// A card rolled up to its top edge: what shows of it is clipped from the bottom, nothing is squeezed.
+private struct Rolled: ViewModifier {
+    // 1 shows the whole card, 0 none of it.
+    let shown: CGFloat
 
     func body(content: Content) -> some View {
-        if enabled {
-            content.matchedGeometryEffect(id: "download card \(id)", in: space)
-        } else {
-            content
+        content.mask(alignment: .top) {
+            GeometryReader { geometry in
+                Rectangle().frame(height: geometry.size.height * shown)
+            }
         }
+    }
+}
+
+extension AnyTransition {
+    // A download changing section, as on a pause: its card rolls up to its top edge, then the card it becomes unrolls
+    // downwards, `delay` later, so the two never overlap.
+    static func rolled(delay: Double) -> AnyTransition {
+        .asymmetric(insertion: AnyTransition.modifier(active: Rolled(shown: 0), identity: Rolled(shown: 1))
+                        .animation(.easeOut(duration: delay).delay(delay)),
+                    removal: AnyTransition.modifier(active: Rolled(shown: 0), identity: Rolled(shown: 1))
+                        .animation(.easeIn(duration: delay)))
     }
 }
 
