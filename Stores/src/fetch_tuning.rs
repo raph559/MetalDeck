@@ -66,6 +66,10 @@ pub const WINDOW_PLATEAU_REARM_MAX_MS: u64 = 300_000;
 pub const WINDOW_LOG_EVERY_PROBES: u32 = 5;
 pub const SERVER_EXPLORE_EVERY: u64 = 8;
 pub const NOMINAL_CHUNK_RESERVE_BYTES: u64 = 1024 * 1024;
+// A depot of many small files (Terraria: 16099 files, chunks of ~1.6 KiB) is bound by round trips, not bandwidth:
+// 12 requests in flight at 40 ms give 300 chunks/s, under 0.5 MB/s.
+pub const SMALL_ITEM_BYTES: u64 = 128 * 1024;
+pub const SMALL_ITEMS_MAX_WORKERS: usize = 48;
 pub const RATE_LIMIT_COOLDOWN_MS: u64 = 5_000;
 
 pub const SERVER_FAULT_COOLDOWN_MS: u64 = 10_000;

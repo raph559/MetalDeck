@@ -7,7 +7,7 @@ use crate::fetch_tuning::{
     WINDOW_ERR_RATE_LOW, WINDOW_HARD_CAP, WINDOW_IMPROVE_EPS, WINDOW_LOG_EVERY_PROBES,
     WINDOW_MIN_FLOOR, WINDOW_PLATEAU_PATIENCE, WINDOW_PLATEAU_REARM_MAX_MS,
     WINDOW_PLATEAU_REARM_MS, WINDOW_PROBE_INTERVAL_MS, WINDOW_SHRINK_FACTOR,
-    WINDOW_SLOW_START_FACTOR, WINDOW_STEP_UP,
+    WINDOW_SLOW_START_FACTOR, WINDOW_STEP_UP, SMALL_ITEMS_MAX_WORKERS, SMALL_ITEM_BYTES,
 };
 use crate::pause::{Pause, GAMEPLAY};
 use crate::rate_limit::{pace, RateLimiter, DOWNLOAD_LIMIT};
@@ -151,10 +151,10 @@ pub fn run_fetch_gated(
     };
     let per_host_cap = opts.per_host_cap.max(1);
     let distinct_hosts = distinct_host_count(&hosts);
-    let (bootstrap, win_min, win_max) =
-        window_bounds(opts.max_workers, distinct_hosts, per_host_cap);
-    let budget = inflight_budget_bytes(win_max);
     let bytes_reserved: u64 = items.iter().map(reserve_bytes).sum();
+    let max_workers = workers_for_items(opts.max_workers, items.len(), bytes_reserved);
+    let (bootstrap, win_min, win_max) = window_bounds(max_workers, distinct_hosts, per_host_cap);
+    let budget = inflight_budget_bytes(win_max);
 
     log(&format!(
         "fetch-start label={label} items={} bytes_reserved={bytes_reserved} hosts={} ceiling={win_max} \
@@ -163,7 +163,7 @@ mode={}",
         items.len(),
         hosts.len(),
         budget / (1024 * 1024),
-        opts.max_workers,
+        max_workers,
         if stream { "stream" } else { "body" },
     ));
 
@@ -460,6 +460,14 @@ pub fn reserve_bytes(item: &FetchItem) -> u64 {
         NOMINAL_CHUNK_RESERVE_BYTES
     } else {
         item.reserve
+    }
+}
+
+pub fn workers_for_items(max_workers: usize, items: usize, bytes_reserved: u64) -> usize {
+    if items > 0 && bytes_reserved / (items as u64) < SMALL_ITEM_BYTES {
+        max_workers.max(SMALL_ITEMS_MAX_WORKERS)
+    } else {
+        max_workers
     }
 }
 
@@ -1967,6 +1975,14 @@ mod tests {
         assert_eq!(window_bounds(1, 1, PER_HOST_CAP), (1, 1, 1));
         assert_eq!(window_bounds(10_000, 100, 6), (8, 2, WINDOW_HARD_CAP));
         assert_eq!(window_bounds(0, 0, 0), (1, 1, 1));
+    }
+
+    #[test]
+    fn small_items_raise_the_worker_ceiling() {
+        assert_eq!(workers_for_items(12, 8192, 13_007_936), SMALL_ITEMS_MAX_WORKERS);
+        assert_eq!(workers_for_items(12, 3139, 558_942_368), 12);
+        assert_eq!(workers_for_items(64, 100, 1000), 64);
+        assert_eq!(workers_for_items(12, 0, 0), 12);
     }
 
     #[test]
