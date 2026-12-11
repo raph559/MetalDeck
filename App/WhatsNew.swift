@@ -138,6 +138,11 @@ struct WhatsNewState: Equatable {
     var line = 0
     // Opened on the notes, with no highlights before them: B closes.
     var notesOnly = false
+    // The highlight the controller is on, once it went into a list too tall for the sheet.
+    var item: Int?
+    // What the sheet's layout leaves the controller: a list taller than its room, stacked over the buttons or beside.
+    var listScrolls = false
+    var stacked = false
 }
 
 struct WhatsNewContent {

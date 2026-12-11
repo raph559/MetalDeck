@@ -56,15 +56,39 @@ extension HomeState {
         whatsNew = news
     }
 
+    // What the sheet's layout lets the controller do; a list that fits again lets go of the focus in it.
+    func whatsNewLayout(scrolls: Bool, stacked: Bool) {
+        guard var news = whatsNew, news.listScrolls != scrolls || news.stacked != stacked else { return }
+        news.listScrolls = scrolls
+        news.stacked = stacked
+        if !scrolls { news.item = nil }
+        whatsNew = news
+    }
+
     func whatsNewMove(_ direction: Direction) {
         guard var news = whatsNew else { return }
         let step = direction == .up || direction == .left ? -1 : 1
         switch news.page {
         case .highlights:
-            guard direction == .up || direction == .down else { return }
-            let next = min(max(news.focus + step, 0), 1)
-            if next != news.focus { Feedback.play(.move) }
-            news.focus = next
+            // Into the list beside the buttons by going right, or over them by going up from Continue.
+            let count = whatsNewContent.currentHighlights.count
+            if let item = news.item {
+                switch direction {
+                case .up: news.item = max(item - 1, 0)
+                case .down: news.item = item + 1 < count ? item + 1 : (news.stacked ? nil : item)
+                case .left: if !news.stacked { news.item = nil }
+                case .right: break
+                }
+                if news.item != item { Feedback.play(.move) }
+            } else if news.listScrolls, count > 0,
+                      news.stacked ? direction == .up && news.focus == 0 : direction == .right {
+                news.item = news.stacked ? count - 1 : 0
+                Feedback.play(.move)
+            } else if direction == .up || direction == .down {
+                let next = min(max(news.focus + step, 0), 1)
+                if next != news.focus { Feedback.play(.move) }
+                news.focus = next
+            }
         case .notes:
             guard direction == .up || direction == .down else { return }
             news.line = min(max(news.line + step, 0), max(whatsNewContent.rows(news.release) - 1, 0))
@@ -73,7 +97,15 @@ extension HomeState {
     }
 
     func whatsNewPress(_ button: PadButton) {
-        guard let news = whatsNew else { return }
+        guard var news = whatsNew else { return }
+        if news.page == .highlights, news.item != nil {
+            if button == .a || button == .b {
+                Feedback.play(.back)
+                news.item = nil
+                whatsNew = news
+            }
+            return
+        }
         switch (news.page, button) {
         case (.highlights, .a):
             if news.focus == 0 {
@@ -191,6 +223,11 @@ private struct FocusRing: ViewModifier {
     }
 }
 
+private struct ListHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
 // A band of light crossing what it draws once, from left to right; nothing with Reduce Motion.
 private struct Sweep<Content: View>: View {
     let delay: Double
@@ -231,13 +268,13 @@ private struct HighlightsPage: View {
     }
 
     private var content: WhatsNewContent { state.whatsNewContent }
-    private var focus: Int? { pad.connected ? state.whatsNew?.focus : nil }
+    private var focus: Int? { pad.connected && state.whatsNew?.item == nil ? state.whatsNew?.focus : nil }
 
     var body: some View {
         if narrow {
             VStack(alignment: .leading, spacing: 16 * u) {
                 heading
-                ScrollView(showsIndicators: false) { list.padding(.vertical, 4 * u) }
+                scrolling(EdgeInsets(top: 6 * u, leading: 6 * u, bottom: 6 * u, trailing: 6 * u))
                 buttons
             }
             .padding(24 * u)
@@ -255,13 +292,8 @@ private struct HighlightsPage: View {
                 .background(LinearGradient(colors: [Color.white.opacity(0.025), .clear], startPoint: .top,
                                            endPoint: .center))
                 Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1)
-                ViewThatFits(in: .vertical) {
-                    list.padding(EdgeInsets(top: 22 * u, leading: 26 * u, bottom: 20 * u, trailing: 30 * u))
-                    ScrollView(showsIndicators: false) {
-                        list.padding(EdgeInsets(top: 22 * u, leading: 26 * u, bottom: 20 * u, trailing: 30 * u))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                scrolling(EdgeInsets(top: 22 * u, leading: 26 * u, bottom: 20 * u, trailing: 30 * u))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .onAppear { entered = true }
         }
@@ -303,8 +335,39 @@ private struct HighlightsPage: View {
         }
     }
 
+    private var listFocus: Int? { pad.connected ? state.whatsNew?.item : nil }
+
+    // Centred when it fits; taller than its room it scrolls, by touch or with the controller's focus, and fades out
+    // at the bottom.
+    private func scrolling(_ padding: EdgeInsets) -> some View {
+        GeometryReader { outer in
+            ScrollViewReader { reader in
+                ScrollView(showsIndicators: false) {
+                    list
+                        .padding(padding)
+                        .background(GeometryReader { inner in
+                            Color.clear.preference(key: ListHeight.self, value: inner.size.height)
+                        })
+                        .frame(minHeight: outer.size.height)
+                }
+                .onPreferenceChange(ListHeight.self) { height in
+                    state.whatsNewLayout(scrolls: height > outer.size.height + 1, stacked: narrow)
+                }
+                .onChange(of: state.whatsNew?.item) { index in
+                    guard let index else { return }
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { reader.scrollTo(index, anchor: .center) }
+                }
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0),
+                                             .init(color: .black, location: state.whatsNew?.listScrolls == true ? 0.88 : 1),
+                                             .init(color: state.whatsNew?.listScrolls == true ? .clear : .black,
+                                                   location: 1)],
+                                     startPoint: .top, endPoint: .bottom))
+            }
+        }
+    }
+
     private var list: some View {
-        VStack(alignment: .leading, spacing: 15 * u) {
+        VStack(alignment: .leading, spacing: 3 * u) {
             ForEach(Array(content.currentHighlights.enumerated()), id: \.offset) { index, item in
                 HStack(alignment: .top, spacing: 13 * u) {
                     Image(systemName: item.symbol)
@@ -329,10 +392,13 @@ private struct HighlightsPage: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .padding(6 * u)
+                .modifier(FocusRing(shown: listFocus == index, radius: 12 * u, u: u))
+                .id(index)
                 .modifier(arrive(0.38 + 0.08 * Double(index), x: 22))
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var buttons: some View {
