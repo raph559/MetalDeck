@@ -166,6 +166,8 @@ final class InputRouter: HomeActions {
         root.onScreenChange = { [weak self] in self?.screenChanged() }
         state.actions = self
         updateGuestInput()
+        // With the startup animation off, startupEnded never comes.
+        if !state.booting { offerWhatsNew() }
     }
 
     private var screen: ScreenContent {
@@ -200,7 +202,7 @@ final class InputRouter: HomeActions {
     private func offerPSButtonHelp() {
         let key = "psButtonHelpShown"
         guard pad.connected, screen == .none, !state.booting, !state.bootFading, state.prompt == nil,
-              state.cover == nil, !UserDefaults.standard.bool(forKey: key) else { return }
+              !state.modalOpen, !UserDefaults.standard.bool(forKey: key) else { return }
         UserDefaults.standard.set(true, forKey: key)
         state.ask(psButtonPrompt { openControllerSettings() })
     }
@@ -277,7 +279,7 @@ final class InputRouter: HomeActions {
                 pad.blockDirection()
             }
         case .modal:
-            state.signInFlow?.move(direction)
+            if state.whatsNew != nil { state.whatsNewMove(direction) } else { state.signInFlow?.move(direction) }
         case .guest, .ignore, .boot, .signIn, .editor:
             break
         }
@@ -303,6 +305,8 @@ final class InputRouter: HomeActions {
         case .modal:
             if state.consoleOpen {
                 state.closeConsole()
+            } else if state.whatsNew != nil {
+                state.whatsNewPress(button)
             } else if let flow = state.signInFlow {
                 flow.press(button)
             } else if button == .b {
@@ -452,7 +456,15 @@ final class InputRouter: HomeActions {
         pad.blockDirection()
         pad.cancelGuide()
         updateGuestInput()
+        offerWhatsNew()
         offerPSButtonHelp()
+    }
+
+    // A launch before this one left its log behind: a first install has nothing new to tell.
+    func offerWhatsNew() {
+        guard screen == .none, state.prompt == nil, !state.modalOpen else { return }
+        let previous = MetalSessionController.engine.supportDirectory()?.appendingPathComponent("MetalDeck.previous.log")
+        state.offerWhatsNew(launchedBefore: previous.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
     }
 
     private func guide(_ gesture: GuideGesture) {

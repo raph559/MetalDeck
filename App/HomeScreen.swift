@@ -101,7 +101,9 @@ final class HomeState: ObservableObject {
     @Published var downloadsPlace = DownloadsPlace()
     // Sign-in, Diagnostics or Logs over the home: the controller leaves the home alone meanwhile.
     @Published var cover: HomeCover?
-    var modalOpen: Bool { cover != nil || consoleOpen }
+    var modalOpen: Bool { cover != nil || consoleOpen || whatsNew != nil }
+    // What a version brought, over the home: once after an update, or from About.
+    @Published var whatsNew: WhatsNewState?
     // About's hidden console, over everything until a tap or a button closes it.
     @Published var consoleOpen = false
     // The console closes only once it has printed everything: the taps that opened it may still be coming.
@@ -603,6 +605,11 @@ struct HomeScreen: View {
                         .transition(.opacity)
                         .zIndex(5)
                 }
+                if state.whatsNew != nil {
+                    WhatsNewSheet(state: state, pad: pad, insets: insets)
+                        .transition(.opacity)
+                        .zIndex(5.4)
+                }
                 if state.consoleOpen {
                     BootConsole(lines: consoleLines(consoleFacts(library: state.library, playedHere: service.playedHere)),
                                 insets: insets, printed: { state.consolePrinted = true }) {
@@ -621,6 +628,7 @@ struct HomeScreen: View {
             .animation(.easeInOut(duration: 0.35), value: state.section)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.menuOpen)
             .animation(.easeInOut(duration: 0.3), value: state.consoleOpen)
+            .animation(.easeInOut(duration: 0.3), value: state.whatsNew != nil)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.quickOpen)
             .animation(.easeOut(duration: 0.2), value: state.powerOpen)
             .animation(.easeOut(duration: 0.2), value: state.prompt?.id)

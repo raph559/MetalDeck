@@ -101,6 +101,7 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
         return [
             SettingsSection(title: "MetalDeck", items: [
                 SettingItem(id: "version", symbol: "info.circle", title: "Version", value: .info(appVersion())),
+            ] + whatsNewItems(state) + [
                 SettingItem(id: "source", symbol: "chevron.left.forwardslash.chevron.right", title: "Source code",
                             note: "Free software under the GPL-3.0 license",
                             value: .action("GitHub") { openLink("https://github.com/raph559/MetalDeck") }),

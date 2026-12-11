@@ -280,7 +280,8 @@ def package(version, build, mesa):
         pinguin.BUILD.mkdir(parents=True, exist_ok=True)
         pinguin.guest_root(app, mesa)
         notices(app)
-        resources = [*sorted((REPO / "App/Icon").glob("AppIcon*.png")), *sorted((REPO / "App/Sound").glob("*.caf"))]
+        resources = [*sorted((REPO / "App/Icon").glob("AppIcon*.png")), *sorted((REPO / "App/Sound").glob("*.caf")),
+                     REPO / "CHANGELOG.md", REPO / "App/WhatsNew.md"]
         for resource in resources:
             shutil.copyfile(resource, app / resource.name)
         write_info(app, version, build, digest)
