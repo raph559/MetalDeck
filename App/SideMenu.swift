@@ -690,6 +690,8 @@ struct MenusOver: View {
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: menu)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: quick)
         }
+        // The keyboard typing into the game comes up as the menu goes: the menu stays where it is under it.
+        .ignoresSafeArea(.keyboard)
         .onAppear { appeared = true }
     }
 
