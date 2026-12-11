@@ -242,7 +242,7 @@ func versionLine(_ version: String) -> String {
 // The warning before Steam for games: the controller starts on Cancel, since it may put the account at risk.
 func steamForGamesPrompt(enable: @escaping () -> Void) -> Prompt {
     Prompt(title: "Steam for games",
-           message: "MetalDeck will act as Steam for the games you start, signed in with your real account. It is "
+           message: "MetalDeck will act as Steam for the games you start, signed in with your real account. This is "
                + "MetalDeck's own Steam service, not Valve's Steam client, and Valve has not approved it: using it "
                + "may put your Steam account at risk. It never bypasses DRM or fakes ownership: games only see what "
                + "your account owns. You can turn it off at any time.",
