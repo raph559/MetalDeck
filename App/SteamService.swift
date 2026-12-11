@@ -104,8 +104,14 @@ final class SteamService: ObservableObject {
     private var steamPlaying: Task<Void, Never>?
     // Downloads wait from a game's launch to its end, as Steam's do with downloads during gameplay off.
     private var gameRunning = false {
-        didSet { if gameRunning != oldValue { StoreBridge.setGameRunning(gameRunning) } }
+        didSet {
+            guard gameRunning != oldValue else { return }
+            StoreBridge.setGameRunning(gameRunning)
+            watchDumpRequests(gameRunning)
+        }
     }
+    // A frame dump for rendering bugs is asked from outside the app, by a "dump-frame" file in the support folder.
+    private var dumpWatch: Task<Void, Never>?
     // The running game and Steam's rule for it, while the controller is offered to it or not.
     private var padGame: (id: UInt32, steam: TouchFamily)?
     // The game the player closed, so its end isn't taken for a crash.
@@ -541,6 +547,24 @@ final class SteamService: ObservableObject {
         loadWatch = nil
         loading = nil
         session.loadingText = nil
+    }
+
+    private func watchDumpRequests(_ on: Bool) {
+        dumpWatch?.cancel()
+        dumpWatch = nil
+        guard on else { return }
+        let request = engine.supportDirectory().appendingPathComponent("dump-frame")
+        dumpWatch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                if FileManager.default.fileExists(atPath: request.path) {
+                    try? FileManager.default.removeItem(at: request)
+                    guard let self else { break }
+                    let folder: String? = self.engine.dumpNextFrame()
+                    self.log?("MetalDeck: frame dump asked, " + (folder.map { "writing to \($0)" } ?? "one is already under way"))
+                }
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
     }
 
     private func reveal(_ game: Game) {
