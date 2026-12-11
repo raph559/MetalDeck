@@ -1312,15 +1312,52 @@ struct FrameWatch {
     }
 }
 
+func lineIsGraphicsRefusal(_ line: String) -> Bool {
+    line.contains("vulkan: refused ") && line.contains("KiB, room ")
+}
+
 // A launcher can draw a splash screen before starting its renderer. A failed helper alone can recover.
 struct LaunchFailureWatch {
     private var fatal: TimeInterval?
     private(set) var reason: String?
     private var blocked: TimeInterval?
+    private var wait: (pair: String, first: TimeInterval, last: TimeInterval)?
+    private var refused: TimeInterval?
+    private var textureFailed: TimeInterval?
+    private(set) var textureError = false
     private var quietSince: TimeInterval?
     private var lastFrames: UInt64?
 
-    mutating func record(_ line: String, at time: TimeInterval) {
+    mutating func record(_ line: String, at time: TimeInterval, gameName: String? = nil) {
+        guard !textureError else { return }
+        if lineIsGraphicsRefusal(line) {
+            refused = time
+        } else if let refused, time - refused <= 5, line.hasSuffix("Failed to create texture!") {
+            textureFailed = time
+        } else if let textureFailed, time - textureFailed <= 5, let gameName,
+                  line.hasSuffix("window: \(gameName): Error") {
+            textureError = true
+            fatal = time
+            blocked = time
+            quietSince = nil
+            reason = "The game ran out of graphics memory while loading a texture."
+            return
+        }
+
+        // A frozen parent can leave the renderer retrying epoll forever without a fatal log line.
+        if let match = line.range(of: "fork deadlock: pid "), line.hasSuffix(" is frozen") {
+            let pair = String(line[match.upperBound...])
+            if let wait, wait.pair == pair, time - wait.last <= 12 {
+                self.wait?.last = time
+            } else {
+                wait = (pair, time, time)
+            }
+        } else if line.hasSuffix("epoll_wait: Resource deadlock avoided"), let wait,
+                  time - wait.last <= 1, wait.last - wait.first >= 6 {
+            fatal = time
+            reason = "The launcher's processes are waiting for each other and can't finish starting."
+        }
+
         let rendererFailed = line.contains("Zygote could not fork: process_type renderer") && line.contains("child_pid -1")
         if rendererFailed || line.contains(":FATAL:") || line.contains("terminate called after throwing")
             || line.contains("Unhandled exception.") || line.contains("FATAL UNHANDLED EXCEPTION") {

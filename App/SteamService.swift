@@ -105,6 +105,7 @@ final class SteamService: ObservableObject {
     private var steamGame: UInt32?
     private var loadWatch: Task<Void, Never>?
     private var launchFailure = LaunchFailureWatch()
+    private var watchStartupUntil: TimeInterval = 0
     private var closingFailedLaunch = false
     // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
     private var steamPlaying: Task<Void, Never>?
@@ -492,6 +493,7 @@ final class SteamService: ObservableObject {
         let initialGPUFrames = session.gameFrames
         steamClientMissing = false
         launchFailure = LaunchFailureWatch()
+        watchStartupUntil = now + 60
         closeAsked = nil
         session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
@@ -540,13 +542,14 @@ final class SteamService: ObservableObject {
 
     // Until the game draws steadily, the game page and then the screen say what it does, and the log gets the
     // engine's line every 5 s.
-    private func watchLoading(_ game: Game, initialXFrames: UInt64) {
+    private func watchLoading(_ game: Game, initialXFrames: UInt64, failureOnly: Bool = false) {
         loadWatch?.cancel()
         loadWatch = Task { @MainActor [weak self] in
             var frames = FrameWatch()
             var idleWindow = IdleWindowWatch(xFrames: initialXFrames)
             var logged = -5.0
             var shownAt: Double?
+            var steadySamples = 0
             while !Task.isCancelled {
                 guard let self, let load = self.engine.steamGameLoad() else { break }
                 self.recordGameMemory()
@@ -572,20 +575,25 @@ final class SteamService: ObservableObject {
                     let since = shownAt ?? load.seconds
                     shownAt = since
                     let steady = frames.steady(frames: self.session.gameFrames + self.session.xFrames, at: load.seconds)
-                    if steady {
+                    if steady && !self.launchFailure.pending { break }
+                    // A renderer can briefly flush queued frames after its helper has failed.
+                    steadySamples = steady ? steadySamples + 1 : 0
+                    if steadySamples >= 3 {
                         self.launchFailure = LaunchFailureWatch()
                         break
                     }
-                    if load.seconds - since >= 15 && !self.launchFailure.pending { break }
+                    if (failureOnly || load.seconds - since >= 15) && !self.launchFailure.pending { break }
                 }
-                let line = loadingLine(seconds: load.seconds, megabytesPerSecond: load.megabytesPerSecond,
-                                       blocksPerSecond: load.blocksPerSecond, busiestThread: load.busiestThread,
-                                       busiestCores: load.busiestCores)
-                self.loading = line
-                self.session.loadingText = line
-                if load.seconds - logged >= 5 {
-                    logged = load.seconds
-                    self.log?("MetalDeck: loading: \(load.summary ?? "")")
+                if !failureOnly {
+                    let line = loadingLine(seconds: load.seconds, megabytesPerSecond: load.megabytesPerSecond,
+                                           blocksPerSecond: load.blocksPerSecond, busiestThread: load.busiestThread,
+                                           busiestCores: load.busiestCores)
+                    self.loading = line
+                    self.session.loadingText = line
+                    if load.seconds - logged >= 5 {
+                        logged = load.seconds
+                        self.log?("MetalDeck: loading: \(load.summary ?? "")")
+                    }
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
@@ -598,7 +606,7 @@ final class SteamService: ObservableObject {
         let detail = launchFailure.reason
         loading = "Startup failed. Closing the game…"
         session.loadingText = loading
-        log?("MetalDeck: closing \(game.name) after a fatal launch error and 5 s without progress")
+        log?("MetalDeck: closing \(game.name) after 5 s without progress. \(detail ?? "Fatal launch error.")")
         _ = engine.stopSteamGame { [weak self] ended in
             guard !ended, let self, self.closingFailedLaunch, !self.stopAsked,
                   self.launching == game.id || self.playing == game.id else { return }
@@ -645,12 +653,16 @@ final class SteamService: ObservableObject {
 
     private func handleEngineLine(_ line: String) {
         log?(line)
-        if gameRunning, line.contains("vulkan: refused "), line.contains("KiB, room "),
-           plays.recordGraphicsRefusal(at: Date()) {
+        if gameRunning, lineIsGraphicsRefusal(line), plays.recordGraphicsRefusal(at: Date()) {
             savePlays()
         }
-        if gameRunning, !closingFailedLaunch, launching != nil || loadWatch != nil {
-            launchFailure.record(line, at: now)
+        if gameRunning, !closingFailedLaunch, !stopAsked, closeAsked == nil, let id = playing ?? launching,
+           launching != nil || loadWatch != nil || now < watchStartupUntil {
+            let name = line.hasSuffix(": Error") ? lastLibrary?.games[id]?.name : nil
+            launchFailure.record(line, at: now, gameName: name)
+            if loadWatch == nil, playing == id, launchFailure.pending, let game = lastLibrary?.games[id] {
+                watchLoading(game, initialXFrames: session.xFrames, failureOnly: true)
+            }
         }
         if !steamForGames, (launching != nil || playing != nil), lineNeedsSteamClient(line) {
             steamClientMissing = true
@@ -684,7 +696,7 @@ final class SteamService: ObservableObject {
         if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         let seconds = Date().timeIntervalSince(started)
         let end: GameEnd
-        if failedStart && !silent {
+        if !silent && (failedStart || (status == 0 && launchFailure.textureError && launchDetail != nil)) {
             end = .failedLaunch
         } else {
             end = GameEnd(status: status, seconds: seconds, closedByPlayer: silent,
