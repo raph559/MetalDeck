@@ -649,6 +649,12 @@ final class InputRouter: HomeActions {
         case .shot(let index)?:
             Feedback.play(.select)
             state.viewer = index
+        case .allShots?:
+            Feedback.play(.move)
+            state.pageFocus.show(.media)
+        case .moreText?:
+            Feedback.play(.select)
+            state.aboutOpen.toggle()
         case .launch(let index)?:
             guard game.launches.indices.contains(index), service.canPlay else { return }
             Feedback.play(service.shortfall == nil ? .launch : .select)

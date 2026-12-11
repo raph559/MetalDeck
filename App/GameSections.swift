@@ -63,10 +63,36 @@ struct PageContent: View {
             }
             .frame(width: text, alignment: .leading)
             Spacer(minLength: 0)
-            grid(p, columns: columns, cell: p(422), offset: launches ? 1 : 0, tab: .info,
+            grid(p, columns: columns, cell: p(422), offset: (launches ? 1 : 0) + (store?.hasMore == true ? 1 : 0), tab: .info,
                  count: infoShotCount(shots.count, columns: columns))
                 .frame(width: gridWidth, alignment: .topLeading)
         }
+    }
+
+    // More under the summary shows the store's whole text; Less goes back to the summary.
+    private func moreButton(_ p: PageLayout, open: Bool) -> some View {
+        let lit = on(.moreText)
+        return Button {
+            Feedback.play(.select)
+            state.aboutOpen.toggle()
+        } label: {
+            HStack(spacing: p(10)) {
+                Text(open ? "Less" : "More")
+                Image(systemName: "chevron.down")
+                    .font(.system(size: p(22), weight: .semibold))
+                    .rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .font(.system(size: p(30), weight: .medium))
+            .foregroundStyle(Color(hex: 0x61cbf4))
+            .padding(.horizontal, p(14))
+            .frame(height: p(56))
+            .overlay(Capsule().strokeBorder(.white.opacity(lit ? 0.9 : 0), lineWidth: p.line(3)))
+            .animation(.easeOut(duration: 0.15), value: lit)
+            .contentShape(MinimumHit())
+        }
+        .buttonStyle(PressStyle())
+        .padding(.leading, -p(14))
+        .accessibilityLabel(open ? "Show less" : "Show the whole description")
     }
 
     private func start(_ p: PageLayout) -> some View {
@@ -103,12 +129,22 @@ struct PageContent: View {
     @ViewBuilder
     private func about(_ p: PageLayout) -> some View {
         if let store, !store.summary.isEmpty {
-            Text(store.summary)
-                .font(.system(size: p(30)))
-                .tracking(-p(0.75))
-                .foregroundStyle(Color(hex: 0xbbc2cd))
-                .lineSpacing(p(4.8))
-                .fixedSize(horizontal: false, vertical: true)
+            let open = state.aboutOpen && store.hasMore
+            VStack(alignment: .leading, spacing: p(16)) {
+                Text(open ? store.about : store.summary)
+                    .font(.system(size: p(30)))
+                    .tracking(-p(0.75))
+                    .foregroundStyle(Color(hex: 0xbbc2cd))
+                    .lineSpacing(p(4.8))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .id(open)
+                    .transition(.opacity)
+                if store.hasMore {
+                    moreButton(p, open: open)
+                        .id("page \(PageTab.info) \(game.isInstalled && game.launches.count > 1 ? 1 : 0)")
+                }
+            }
+            .animation(calm ? .easeOut(duration: 0.2) : .easeInOut(duration: 0.3), value: open)
         } else if loading {
             HStack(spacing: p(16)) {
                 ProgressView().tint(Palette.secondary)
@@ -174,9 +210,17 @@ struct PageContent: View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: p(30), alignment: .topLeading),
                                  count: columns), alignment: .leading, spacing: p(30)) {
             ForEach(0..<min(count, shots.count), id: \.self) { index in
-                ShotCell(shot: shots[index], width: cell, layout: p, focused: on(.shot(index))) {
-                    Feedback.play(.select)
-                    state.showShot(index)
+                // Game Info's last cell, when Media has more, shows how many more and opens Media.
+                let more = index == count - 1 && shots.count > count ? shots.count - index : 0
+                ShotCell(shot: shots[index], width: cell, layout: p,
+                         focused: more > 0 ? on(.allShots) : on(.shot(index)), more: more) {
+                    if more > 0 {
+                        Feedback.play(.move)
+                        state.pageFocus.show(.media)
+                    } else {
+                        Feedback.play(.select)
+                        state.showShot(index)
+                    }
                 }
                 .id("page \(tab) \(index + offset)")
             }
@@ -291,6 +335,8 @@ private struct ShotCell: View {
     let width: CGFloat
     let layout: PageLayout
     let focused: Bool
+    // The screenshots this cell stands for in Media, itself included; 0 for a plain screenshot.
+    var more = 0
     let open: () -> Void
 
     var body: some View {
@@ -298,6 +344,17 @@ private struct ShotCell: View {
         let shape = RoundedRectangle(cornerRadius: p(14), style: .continuous)
         RemoteArtView(url: shot.thumbnail, side: width)
             .frame(width: width, height: width * 9 / 16)
+            .overlay {
+                if more > 0 {
+                    ZStack {
+                        Color.black.opacity(0.58)
+                        Text("+\(more)")
+                            .font(.system(size: p(54), weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.white)
+                    }
+                }
+            }
             .clipShape(shape)
             .overlay(shape.strokeBorder(.white.opacity(focused ? 0.9 : 0.22), lineWidth: p.line(focused ? 3 : 2)))
             .scaleEffect(focused ? 1.04 : 1)
@@ -305,6 +362,7 @@ private struct ShotCell: View {
             .contentShape(shape)
             .onTapGesture(perform: open)
             .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(more > 0 ? "\(more) more screenshots in Media" : "Screenshot")
     }
 }
 

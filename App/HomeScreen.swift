@@ -49,6 +49,8 @@ final class HomeState: ObservableObject {
     private var housingRead: HousingSide?
     @Published var focus = FocusGrid(rowCounts: [0, 0, 0])
     @Published var page: UInt32? { didSet { pageChanged(from: oldValue) } }
+    // The page shows the store's whole text instead of its summary.
+    @Published var aboutOpen = false
     @Published var pageFocus = PageFocus()
     // The panel over one of the page's tools, and the option the controller is on in it.
     @Published var pageMenu: PageMenu?
@@ -413,6 +415,7 @@ final class HomeState: ObservableObject {
         guard page != old else { return }
         viewer = nil
         pageMenu = nil
+        aboutOpen = false
         pageFocus = PageFocus()
         if let page { loadStore(page) }
     }
@@ -783,6 +786,8 @@ struct HomeScreen: View {
             case .shot?: hints.append((.a, "View"))
             case .launch?: hints.append((.a, "Play"))
             case .keep?: hints.append((.a, "Switch"))
+            case .allShots?: hints.append((.a, "Media"))
+            case .moreText?: hints.append((.a, state.aboutOpen ? "Less" : "More"))
             case .tab?, nil: break
             }
             return hints + [(.b, "Back")]

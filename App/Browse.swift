@@ -246,6 +246,8 @@ struct PageItems: Equatable {
     var tabs: [PageTab] = [.info, .media]
     // Game Info's way to change how the game starts, before its screenshots.
     var change = false
+    // Game Info's More under the summary, after the way to change how the game starts.
+    var more = false
     var shots = 0
     // Launch Options' entries; the switch that keeps the choice comes after them.
     var launches = 0
@@ -261,6 +263,10 @@ enum PageZone: Equatable {
 // What A presses on a game's page.
 enum PageTarget: Equatable {
     case play, tool(PageTool), tab(PageTab), change, shot(Int), launch(Int), keep
+    // Game Info's last screenshot, when Media has more: it opens Media.
+    case allShots
+    // The button under Game Info's summary that shows the whole text, or the summary again.
+    case moreText
 }
 
 // The controller's place on a game's page: Play and the buttons beside it, then the tabs, then what the tab shows.
@@ -283,7 +289,8 @@ struct PageFocus: Equatable {
         tab = items.tabs.first ?? .info
     }
 
-    private var offset: Int { tab == .info && items.change ? 1 : 0 }
+    // Game Info's items left of its screenshots: the way to change how the game starts, then More.
+    private var offset: Int { tab == .info ? (items.change ? 1 : 0) + (items.more ? 1 : 0) : 0 }
 
     // The buttons beside Play stand over Game Info's screenshots and over Media's two right columns: what a move down
     // from them lands on, the right-hand screenshot of the first row.
@@ -301,7 +308,8 @@ struct PageFocus: Equatable {
 
     private func count(_ tab: PageTab) -> Int {
         switch tab {
-        case .info: return (items.change ? 1 : 0) + infoShotCount(items.shots, columns: rowLength(.info))
+        case .info:
+            return (items.change ? 1 : 0) + (items.more ? 1 : 0) + infoShotCount(items.shots, columns: rowLength(.info))
         case .media: return items.shots
         case .launch: return items.launches > 0 ? items.launches + 1 : 0
         }
@@ -316,7 +324,10 @@ struct PageFocus: Equatable {
             return .tab(tab)
         case .content:
             switch tab {
-            case .info: return offset == 1 && item == 0 ? .change : .shot(item - offset)
+            case .info:
+                if item < offset { return items.change && item == 0 ? .change : .moreText }
+                let shown = infoShotCount(items.shots, columns: rowLength(.info))
+                return item - offset == shown - 1 && items.shots > shown ? .allShots : .shot(item - offset)
             case .media: return .shot(item)
             case .launch: return item < items.launches ? .launch(item) : .keep
             }
@@ -413,13 +424,17 @@ struct PageFocus: Equatable {
     }
 
     private mutating func moveInGrid(_ direction: Direction) -> Bool {
-        if offset == 1 && item == 0 {
+        if item < offset {
             switch direction {
-            case .up: zone = .tabs
+            case .up:
+                if item == 0 { zone = .tabs } else { item -= 1 }
+            case .down:
+                guard item + 1 < offset else { return false }
+                item += 1
             case .right:
                 guard items.shots > 0 else { return false }
-                item = 1
-            case .left, .down: return false
+                item = offset
+            case .left: return false
             }
             return true
         }
@@ -429,8 +444,8 @@ struct PageFocus: Equatable {
         case .left:
             if column > 0 {
                 item -= 1
-            } else if offset == 1 {
-                item = 0
+            } else if offset > 0 {
+                item = offset - 1
             } else {
                 return false
             }

@@ -8,12 +8,17 @@ struct StoreScreenshot: Equatable {
 // What Steam's public store says about a game: the page's text and screenshots, which appinfo does not carry.
 struct StoreDetails: Equatable {
     var summary = ""
+    // The store page's whole "About this game", which the summary, cut short by Steam, often only begins.
+    var about = ""
     var genres: [String] = []
     var categories: [String] = []
     var screenshots: [StoreScreenshot] = []
     var released: String?
     var developers: [String] = []
     var publishers: [String] = []
+
+    // The page offers the whole text when it says clearly more than the summary.
+    var hasMore: Bool { about.count > summary.count + 40 }
 
     static func url(_ appid: UInt32) -> URL {
         URL(string: "https://store.steampowered.com/api/appdetails?appids=\(appid)&l=english")!
@@ -33,8 +38,9 @@ struct StoreDetails: Equatable {
         }
         var details = StoreDetails()
         details.summary = plainText(body["short_description"] as? String ?? "")
+        details.about = plainText(body["about_the_game"] as? String ?? "")
         if details.summary.isEmpty {
-            details.summary = String(plainText(body["about_the_game"] as? String ?? "").prefix(600))
+            details.summary = String(details.about.prefix(600))
         }
         details.genres = descriptions("genres")
         details.categories = descriptions("categories")

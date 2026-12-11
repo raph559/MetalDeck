@@ -134,7 +134,7 @@ struct GamePage: View {
         let shots = store?.screenshots.count ?? 0
         return PageItems(tools: [.controller, .manage] + (secondary != nil ? [.secondary] : []),
                          tabs: [.info] + (shots > 0 ? [.media] : []) + (launches > 0 ? [.launch] : []),
-                         change: launches > 0, shots: shots, launches: launches)
+                         change: launches > 0, more: store?.hasMore ?? false, shots: shots, launches: launches)
     }
 
     // The page scrolls to keep the controller's place in sight: back to the top for Play and the tabs.
