@@ -881,14 +881,17 @@ let supportLink = "https://ko-fi.com/raph559"
 // how long it ran. Only a game the player didn't close is told about.
 enum GameEnd: Equatable {
     case quit, didNotStart, closedAtOnce, crashed(signal: Int32)
+    case failedLaunch, stillRunning, interrupted
 
-    init(status: Int32, seconds: Double, closedByPlayer: Bool) {
+    init(status: Int32, seconds: Double, closedByPlayer: Bool, beforeFirstFrame: Bool = false) {
         if closedByPlayer {
             self = .quit
         } else if status == -1 {
             self = .didNotStart
         } else if status > 128 && status < 128 + 65 {
             self = .crashed(signal: status - 128)
+        } else if beforeFirstFrame && status != 0 {
+            self = .didNotStart
         } else if seconds < 5 {
             self = .closedAtOnce
         } else {
@@ -900,13 +903,23 @@ enum GameEnd: Equatable {
 // What the player is told when a game ends on its own, over the home it came back to; nothing after a quit.
 func gameEndPrompt(_ game: Game, end: GameEnd) -> Prompt? {
     let question: String
+    var message = "The log has the details."
     switch end {
     case .quit: return nil
     case .didNotStart: question = "\(game.name) didn't start."
     case .closedAtOnce: question = "\(game.name) closed right after it started."
     case .crashed: question = "\(game.name) crashed."
+    case .failedLaunch:
+        question = "\(game.name) couldn't start."
+        message = "MetalDeck closed the game after a startup error. The log has the details."
+    case .stillRunning:
+        question = "\(game.name) couldn't start."
+        message = "The game won't close. Restart MetalDeck before playing again."
+    case .interrupted:
+        question = "Your last session was interrupted."
+        message = "MetalDeck closed while \(game.name) was running."
     }
-    return Prompt(title: game.name, message: "The log has the details.",
+    return Prompt(title: game.name, message: message,
                   choices: [PromptChoice(title: "OK", role: .cancel, run: {})],
                   question: question, eyebrow: "Play", layout: .row, game: game, problem: true)
 }
@@ -1264,6 +1277,48 @@ struct FrameWatch {
         defer { last = (frames, time) }
         guard let last, time > last.time, frames >= last.frames else { return false }
         return Double(frames - last.frames) / (time - last.time) >= 20
+    }
+}
+
+// A helper can crash and be replaced. Only act on a fatal error paired with a failed process or crash handler,
+// before the game appears and after several consecutive seconds without progress.
+struct LaunchFailureWatch {
+    private var fatal: TimeInterval?
+    private var blocked: TimeInterval?
+    private var quietSince: TimeInterval?
+    private var lastFrames: UInt64?
+
+    mutating func record(_ line: String, at time: TimeInterval) {
+        if line.contains(":FATAL:") || line.contains("terminate called after throwing")
+            || line.contains("Unhandled exception.") || line.contains("FATAL UNHANDLED EXCEPTION") {
+            fatal = time
+        } else if line.contains("fork deadlock: pid ") || line.contains("Failed to launch child process")
+            || line.contains("ExceptionHandler::WaitForContinueSignal sys_read failed")
+            || line.contains("Zygote could not fork:") || line.contains("(core dumped)") {
+            blocked = time
+        }
+    }
+
+    var pending: Bool {
+        guard let fatal, let blocked else { return false }
+        return abs(fatal - blocked) <= 8
+    }
+
+    mutating func shouldClose(xFrames: UInt64, cores: Double, megabytesPerSecond: Double,
+                              blocksPerSecond: Double, at time: TimeInterval) -> Bool {
+        guard pending, let fatal, let blocked else { return false }
+        if time - max(fatal, blocked) > 15 || (lastFrames != nil && lastFrames != xFrames) {
+            self = LaunchFailureWatch()
+            return false
+        }
+        lastFrames = xFrames
+        if cores >= 0.5 || megabytesPerSecond >= 1 || blocksPerSecond >= 100 {
+            quietSince = nil
+            return false
+        }
+        if let quietSince { return time - quietSince >= 5 }
+        quietSince = time
+        return false
     }
 }
 

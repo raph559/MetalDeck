@@ -103,6 +103,8 @@ final class SteamService: ObservableObject {
     // The game the Steam service was prepared for, until it ends.
     private var steamGame: UInt32?
     private var loadWatch: Task<Void, Never>?
+    private var launchFailure = LaunchFailureWatch()
+    private var closingFailedLaunch = false
     // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
     private var steamPlaying: Task<Void, Never>?
     // Downloads wait from a game's launch to its end, as Steam's do with downloads during gameplay off.
@@ -141,7 +143,8 @@ final class SteamService: ObservableObject {
     private static let pausedUpdatesKey = "pausedUpdates"
     // The game session picks its x86 libraries when it starts; one started before the runtime was installed is stale.
     private var sessionStale = false
-    private var plays = SteamService.readPlays()
+    private var plays: PlayHistory
+    private var interruptedGame: UInt32?
     private var playWatch: Task<Void, Never>?
     // One writer, so an older history never lands over a newer one.
     private static let playsWriter = DispatchQueue(label: "metaldeck.plays", qos: .utility)
@@ -158,7 +161,7 @@ final class SteamService: ObservableObject {
     var registryVdfPath: String { registryVdfURL.path }
     // The account Steam's files sign in with, for its card while Steam is offline or connecting.
     var savedAccount: String? { (try? Data(contentsOf: registryVdfURL)).flatMap(autoLoginUser(registry:)) }
-    var canPlay: Bool { engineState == .ready && playing == nil && launching == nil }
+    var canPlay: Bool { engineState == .ready && !gameRunning && playing == nil && launching == nil }
     var canInstall: Bool { storeState.isSignedIn }
 
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
@@ -484,6 +487,8 @@ final class SteamService: ObservableObject {
         let initialXFrames = session.xFrames
         let initialGPUFrames = session.gameFrames
         steamClientMissing = false
+        launchFailure = LaunchFailureWatch()
+        closeAsked = nil
         session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
                                               arguments: launch.arguments, directory: launch.workingDir,
@@ -546,7 +551,15 @@ final class SteamService: ObservableObject {
                     shownAt = since
                     if load.seconds - since >= 15 { break }
                 }
-                if self.launching == game.id,
+                if self.launching == game.id, !self.stopAsked, self.closeAsked == nil,
+                   UIApplication.shared.applicationState == .active,
+                   self.launchFailure.shouldClose(xFrames: self.session.xFrames, cores: load.cores,
+                                                  megabytesPerSecond: load.megabytesPerSecond,
+                                                  blocksPerSecond: load.blocksPerSecond, at: self.now) {
+                    self.closeFailedLaunch(game)
+                    return
+                }
+                if self.launching == game.id, !self.launchFailure.pending,
                    idleWindow.ready(window: load.window, xFrames: self.session.xFrames, cores: load.cores,
                                     megabytesPerSecond: load.megabytesPerSecond,
                                     blocksPerSecond: load.blocksPerSecond, at: load.seconds) {
@@ -566,7 +579,19 @@ final class SteamService: ObservableObject {
                 }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
-            self?.stopLoadingWatch()
+            if !Task.isCancelled { self?.stopLoadingWatch() }
+        }
+    }
+
+    private func closeFailedLaunch(_ game: Game) {
+        closingFailedLaunch = true
+        loading = "Startup failed. Closing the game…"
+        log?("MetalDeck: closing \(game.name) after a fatal launch error and 5 s without progress")
+        _ = engine.stopSteamGame { [weak self] ended in
+            guard !ended, let self, self.closingFailedLaunch, self.launching == game.id, !self.stopAsked else { return }
+            self.stopLoadingWatch()
+            self.launching = nil
+            if let prompt = gameEndPrompt(game, end: .stillRunning) { self.ask?(prompt) }
         }
     }
 
@@ -596,7 +621,7 @@ final class SteamService: ObservableObject {
     }
 
     private func reveal(_ game: Game) {
-        guard launching == game.id, !stopAsked else { return }
+        guard launching == game.id, !stopAsked, !closingFailedLaunch else { return }
         launching = nil
         playing = game.id
         session.mode = .game
@@ -605,6 +630,9 @@ final class SteamService: ObservableObject {
 
     private func handleEngineLine(_ line: String) {
         log?(line)
+        if launching != nil, gameRunning, !closingFailedLaunch {
+            launchFailure.record(line, at: now)
+        }
         if !steamForGames, (launching != nil || playing != nil), lineNeedsSteamClient(line) {
             steamClientMissing = true
         }
@@ -612,9 +640,13 @@ final class SteamService: ObservableObject {
 
     private func gameExited(_ game: Game, status: Int32, started: Date, initialGPUFrames: UInt64,
                             initialXFrames: UInt64) {
+        let starting = launching == game.id
+        let failedStart = closingFailedLaunch && starting
+        let silent = stopAsked || closeAsked == game.id || (closingFailedLaunch && !starting)
+        closingFailedLaunch = false
         let drewFrames = session.gameFrames > initialGPUFrames || session.xFrames >= initialXFrames + 10
         let offerSteam = shouldOfferSteamForGames(steamForGames: steamForGames, steamMissing: steamClientMissing,
-                                                  drewFrames: drewFrames, stopping: stopAsked)
+                                                  drewFrames: drewFrames, stopping: silent)
         steamClientMissing = false
         stopLoadingWatch()
         launching = nil
@@ -627,7 +659,13 @@ final class SteamService: ObservableObject {
         session.endGameScreen()
         if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         let seconds = Date().timeIntervalSince(started)
-        let end = GameEnd(status: status, seconds: seconds, closedByPlayer: closeAsked == game.id || stopAsked)
+        let end: GameEnd
+        if failedStart && !silent {
+            end = .failedLaunch
+        } else {
+            end = GameEnd(status: status, seconds: seconds, closedByPlayer: silent,
+                          beforeFirstFrame: starting && !drewFrames)
+        }
         closeAsked = nil
         log?("MetalDeck: \(game.name) ended with status \(status) after \(Int(seconds)) s"
              + (end == .quit ? "" : ", told to the player as \(end)"))
@@ -673,14 +711,13 @@ final class SteamService: ObservableObject {
             .appendingPathComponent("MetalDeck/plays.json")
     }
 
-    // A session MetalDeck was closed during counts as far as it went.
-    private static func readPlays() -> PlayHistory {
-        var plays = PlayHistory.read(playsURL)
-        if plays.running != nil {
+    init() {
+        plays = PlayHistory.read(Self.playsURL)
+        if let session = plays.running {
+            interruptedGame = session.appid
             plays.close()
-            try? plays.write(playsURL)
+            try? plays.write(Self.playsURL)
         }
-        return plays
     }
 
     func addingPlays(to library: Library) -> Library {
@@ -968,6 +1005,13 @@ final class SteamService: ObservableObject {
     func libraryRead(_ library: Library) {
         installSteamRuntime(for: Array(library.games.values))
         lastLibrary = library
+        if let appid = interruptedGame, let game = library.games[appid] {
+            interruptedGame = nil
+            if !gameRunning, launching == nil, let prompt = gameEndPrompt(game, end: .interrupted) {
+                log?("MetalDeck: previous session interrupted while playing \(game.name)")
+                ask?(prompt)
+            }
+        }
         // Until a check is answered, each read of the library tries again, no more than every two minutes.
         if !checkedUpdates, updateAttempt.map({ Date().timeIntervalSince($0) > 120 }) ?? true { checkUpdates() }
         queueFoundUpdates()
@@ -1139,6 +1183,7 @@ final class SteamService: ObservableObject {
     }
 
     func closeGame() {
+        guard !closingFailedLaunch else { return }
         closeAsked = playing ?? launching
         if !engine.stopSteamGame(done: { _ in }) {
             launching = nil
