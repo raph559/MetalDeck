@@ -60,14 +60,40 @@ impl Drop for InstallGuard {
 struct CallbackEvents {
     cb: Option<ProgressCallback>,
     ctx: usize,
+    /// When progress was last passed on, and in which phase.
+    last: std::sync::Mutex<Option<(std::time::Instant, String)>>,
+}
+
+/// Progress goes to the app at most every `PROGRESS_EVERY`, and at once for a new phase or the end: each call redraws
+/// the screens that show the download, and a depot of tiny files reports a few hundred chunks a second.
+const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_millis(200);
+
+fn passes_progress(
+    last: Option<&(std::time::Instant, String)>,
+    now: std::time::Instant,
+    phase: &str,
+    done: u64,
+    total: u64,
+) -> bool {
+    match last {
+        None => true,
+        Some((at, was)) => was != phase || done >= total || now.duration_since(*at) >= PROGRESS_EVERY,
+    }
 }
 
 impl Events for CallbackEvents {
     fn progress(&self, done: u64, total: u64, phase: &str) {
-        if let Some(cb) = self.cb {
-            if let Ok(c_phase) = CString::new(phase) {
-                cb(done, total, c_phase.as_ptr(), self.ctx as *mut c_void);
+        let Some(cb) = self.cb else { return };
+        {
+            let now = std::time::Instant::now();
+            let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+            if !passes_progress(last.as_ref(), now, phase, done, total) {
+                return;
             }
+            *last = Some((now, phase.to_string()));
+        }
+        if let Ok(c_phase) = CString::new(phase) {
+            cb(done, total, c_phase.as_ptr(), self.ctx as *mut c_void);
         }
     }
 }
@@ -392,6 +418,7 @@ pub extern "C" fn md_stores_install_app(
     let events = CallbackEvents {
         cb: progress_cb,
         ctx: progress_ctx as usize,
+        last: std::sync::Mutex::new(None),
     };
     if !install::wait_for_game(&crate::pause::GAMEPLAY, &cancel, &events) {
         return to_c_json(json!({"ok": false, "error": "cancelled"}));
@@ -526,4 +553,21 @@ pub extern "C" fn md_stores_steam_set_playing(app_id: u32, take_over: bool) -> b
 #[no_mangle]
 pub extern "C" fn md_stores_steam_end() {
     bridge::end();
+}
+
+#[cfg(test)]
+mod progress_tests {
+    use super::passes_progress;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn progress_passes_at_most_five_times_a_second_but_never_hides_a_new_phase_or_the_end() {
+        let start = Instant::now();
+        let last = (start, "downloading".to_string());
+        assert!(passes_progress(None, start, "downloading", 1, 10));
+        assert!(!passes_progress(Some(&last), start + Duration::from_millis(50), "downloading", 2, 10));
+        assert!(passes_progress(Some(&last), start + Duration::from_millis(200), "downloading", 3, 10));
+        assert!(passes_progress(Some(&last), start + Duration::from_millis(50), "verifying", 3, 10));
+        assert!(passes_progress(Some(&last), start + Duration::from_millis(50), "downloading", 10, 10));
+    }
 }
