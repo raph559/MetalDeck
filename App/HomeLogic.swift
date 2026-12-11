@@ -594,7 +594,21 @@ func steamLibraryLoading(filesRead: Bool, store: StoreState, list: SteamListStat
     }
 }
 
-let steamLibraryLoadingText = "Reading your Steam library…"
+let steamLibraryLoadingText = "Loading your library"
+
+// The line under the loading state's title: what it waits for now.
+func steamLibraryLoadingLine(filesRead: Bool, store: StoreState) -> String {
+    guard filesRead else { return "Reading the games on this device…" }
+    return store == .connecting ? "Connecting to Steam…" : "Getting your games from Steam…"
+}
+
+func steamLibraryEmptySymbol(store: StoreState, list: SteamListState) -> String {
+    switch store {
+    case .error: return "wifi.exclamationmark"
+    case .notSignedIn: return "person.crop.circle"
+    case .connecting, .signedIn: return list == .failed ? "exclamationmark.triangle" : "square.stack"
+    }
+}
 
 func steamLibraryEmptyText(store: StoreState, list: SteamListState) -> String {
     switch store {
