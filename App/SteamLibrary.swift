@@ -37,7 +37,8 @@ struct ArtFetch: Equatable, Sendable {
     let file: String
 }
 
-// The covers first, which every screen shows, then the heroes and the logos. A path appinfo gives is used as it is,
+// The covers first, which every screen shows, then the logos, small, then the heroes, large and shown only behind the
+// game in focus. A path appinfo gives is used as it is,
 // else Steam's usual file name.
 func missingArt(_ library: Library, remote: [StoreLibraryGame]) -> [ArtFetch] {
     var covers: [ArtFetch] = [], heroes: [ArtFetch] = [], logos: [ArtFetch] = []
@@ -54,7 +55,7 @@ func missingArt(_ library: Library, remote: [StoreLibraryGame]) -> [ArtFetch] {
         if art.hero == nil, let item = fetch(entry.heroPath, "library_hero.jpg") { heroes.append(item) }
         if art.logo == nil, let item = fetch(entry.logoPath, "logo.png") { logos.append(item) }
     }
-    return covers + heroes + logos
+    return covers + logos + heroes
 }
 
 struct StoreDownload: Equatable, Sendable {

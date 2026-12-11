@@ -774,7 +774,10 @@ struct ArtView: View {
             }
         }
         .task(id: url) {
-            guard let url else { return }
+            guard let url else {
+                await LibraryArt.shared.prefer(game.id)
+                return
+            }
             let image = trimmed ? await ArtLoader.shared.trimmed(url, maxPixel: pixels)
                 : await ArtLoader.shared.image(url, maxPixel: pixels)
             guard let image else { return }
