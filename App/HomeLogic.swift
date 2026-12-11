@@ -837,6 +837,28 @@ func gameEndPrompt(_ game: Game, end: GameEnd) -> Prompt? {
                   question: question, eyebrow: "Play", layout: .row, game: game, problem: true)
 }
 
+// Lines Valve's libsteam_api.so writes when Steam is missing while Steam for games is off.
+func lineNeedsSteamClient(_ line: String) -> Bool {
+    if line.contains("steamclient.so: cannot open") { return true }
+    guard line.contains("SteamAPI_Init()") else { return false }
+    return line.contains("did not locate a running instance of Steam")
+        || line.contains("Failed to load module")
+        || line.contains("SteamAPI_IsSteamRunning() failed")
+        || line.contains("unable to locate a running instance of Steam")
+}
+
+func shouldOfferSteamForGames(steamForGames: Bool, steamMissing: Bool, drewFrames: Bool, stopping: Bool) -> Bool {
+    !steamForGames && steamMissing && !drewFrames && !stopping
+}
+
+func steamNeededPrompt(_ game: Game, enable: @escaping () -> Void) -> Prompt {
+    Prompt(title: game.name,
+           message: "Steam for games is off, so \(game.name) couldn't find Steam.",
+           choices: [PromptChoice(title: "Cancel", role: .cancel, run: {}),
+                     PromptChoice(title: "Enable Steam", role: .normal, run: enable)],
+           question: "\(game.name) needs Steam.", eyebrow: "Play", layout: .row, game: game, focus: 1)
+}
+
 // Cancel comes first and is where the controller starts: an uninstall is only one more press away.
 func uninstallPrompt(_ game: Game, uninstall: @escaping () -> Void) -> Prompt {
     Prompt(title: game.name, message: "The game files will be removed from this device.",

@@ -116,6 +116,8 @@ final class SteamService: ObservableObject {
     private var padGame: (id: UInt32, steam: TouchFamily)?
     // The game the player closed, so its end isn't taken for a crash.
     private var closeAsked: UInt32?
+    // Set while a game runs with Steam for games off if Valve's Steam API reports steamclient.so or Steam missing.
+    private var steamClientMissing = false
     private var steamRuntimesTried: Set<UInt32> = []
     private var sessionWatch: Task<Void, Never>?
     private var sessionTriggers: Set<AnyCancellable> = []
@@ -325,7 +327,7 @@ final class SteamService: ObservableObject {
         engineState = .starting
         configureSteamService()
         let current = run
-        engine.startSteamGameSession(line: { [weak self] line in self?.log?(line ?? "") },
+        engine.startSteamGameSession(line: { [weak self] line in self?.handleEngineLine(line ?? "") },
                                      attach: { [weak self] fd in
             guard let self, self.run == current, !self.stopAsked else {
                 close(fd)
@@ -473,11 +475,14 @@ final class SteamService: ObservableObject {
         padGame = (game.id, TouchFamily(steam: game))
         offerPad()
         let initialXFrames = session.xFrames
+        let initialGPUFrames = session.gameFrames
+        steamClientMissing = false
         session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
                                               arguments: launch.arguments, directory: launch.workingDir,
                                               exit: { [weak self] status in
-            self?.gameExited(game, status: status, started: started)
+            self?.gameExited(game, status: status, started: started, initialGPUFrames: initialGPUFrames,
+                             initialXFrames: initialXFrames)
         })
         guard accepted else {
             launching = nil
@@ -584,7 +589,19 @@ final class SteamService: ObservableObject {
         root?.showScreen(true, animated: true)
     }
 
-    private func gameExited(_ game: Game, status: Int32, started: Date) {
+    private func handleEngineLine(_ line: String) {
+        log?(line)
+        if !steamForGames, (launching != nil || playing != nil), lineNeedsSteamClient(line) {
+            steamClientMissing = true
+        }
+    }
+
+    private func gameExited(_ game: Game, status: Int32, started: Date, initialGPUFrames: UInt64,
+                            initialXFrames: UInt64) {
+        let drewFrames = session.gameFrames > initialGPUFrames || session.xFrames >= initialXFrames + 10
+        let offerSteam = shouldOfferSteamForGames(steamForGames: steamForGames, steamMissing: steamClientMissing,
+                                                  drewFrames: drewFrames, stopping: stopAsked)
+        steamClientMissing = false
         stopLoadingWatch()
         launching = nil
         playing = nil
@@ -601,7 +618,15 @@ final class SteamService: ObservableObject {
         log?("MetalDeck: \(game.name) ended with status \(status) after \(Int(seconds)) s"
              + (end == .quit ? "" : ", told to the player as \(end)"))
         if sessionStale { restartStaleSession() }
-        if let prompt = gameEndPrompt(game, end: end) { ask?(prompt) }
+        if offerSteam {
+            log?("MetalDeck: \(game.name) asked for Steam while Steam for games is off")
+            ask?(steamNeededPrompt(game) { [weak self] in
+                guard let self else { return }
+                self.ask?(steamForGamesNotice(self))
+            })
+        } else if let prompt = gameEndPrompt(game, end: end) {
+            ask?(prompt)
+        }
         endPlay(started: status != -1)
         onGameEnded?(game.id)
         queueFoundUpdates()
