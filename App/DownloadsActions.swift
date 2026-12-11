@@ -64,18 +64,29 @@ extension InputRouter {
             }
             return
         }
+        let focused = shown.first { $0.id == state.downloadsFocus.id }
         switch direction {
         case .up:
+            state.downloadsPlace.leavePill()
             // Above the first entry is the speed limit.
             if !state.downloadsFocus.move(by: -1, in: shown.map(\.id)) { state.downloadsPlace.toLimit() }
             Feedback.play(.move)
         case .down:
+            state.downloadsPlace.leavePill()
             if state.downloadsFocus.move(by: 1, in: shown.map(\.id)) { Feedback.play(.move) }
         case .left:
-            state.downloadsPlace.toColumn()
-            Feedback.play(.move)
+            if let focused, state.downloadsPlace.movePill(.left, canAct: focused.canAct(service),
+                                                          cancellable: focused.cancellable) {
+                Feedback.play(.move)
+            } else {
+                state.downloadsPlace.toColumn()
+                Feedback.play(.move)
+            }
         case .right:
-            break
+            if let focused, state.downloadsPlace.movePill(.right, canAct: focused.canAct(service),
+                                                          cancellable: focused.cancellable) {
+                Feedback.play(.move)
+            }
         }
     }
 
@@ -103,6 +114,15 @@ extension InputRouter {
                     // Nothing downloads anywhere: A goes where games are installed from.
                     Feedback.play(.select)
                     state.openLibrary()
+                }
+            } else if let focused, let pill = state.downloadsPlace.pill {
+                switch pill {
+                case .action:
+                    downloadAction(focused.id)
+                case .cancel:
+                    guard focused.cancellable else { return }
+                    Feedback.play(.select)
+                    state.askCancelDownload(focused, service: service)
                 }
             } else if let focused, focused.hasPage {
                 Feedback.play(.select)

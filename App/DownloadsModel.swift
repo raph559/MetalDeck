@@ -105,9 +105,16 @@ func downloadSections(_ entries: [DownloadEntry], _ filter: DownloadsFilter)
 
 // Where the controller is on Downloads: the column or the list. Which entry of the list it is on is HomeState's
 // downloadsFocus, kept by id while entries come and go.
+// A download's buttons the controller can stand on, as on its card: what it does (Pause, Resume, ...), then Cancel.
+enum DownloadPill: Equatable {
+    case action, cancel
+}
+
 struct DownloadsPlace: Equatable {
     private(set) var filter = DownloadsFilter.all
     private(set) var inColumn = false
+    // On the focused download's buttons rather than on its card.
+    private(set) var pill: DownloadPill?
     // On the speed limit beside the graph, over the list: its switch or its value.
     private(set) var limit: LimitStop?
     // The value typed with the controller, while it is.
@@ -136,6 +143,35 @@ struct DownloadsPlace: Equatable {
     mutating func toColumn() {
         inColumn = true
         limit = nil
+        pill = nil
+    }
+
+    mutating func leavePill() {
+        pill = nil
+    }
+
+    // Right from a download goes onto its buttons in their order, left back to the card; a button it lacks is passed
+    // over. False where there is nothing further that way.
+    @discardableResult
+    mutating func movePill(_ direction: Direction, canAct: Bool, cancellable: Bool) -> Bool {
+        let order: [DownloadPill] = (canAct ? [.action] : []) + (cancellable ? [.cancel] : [])
+        let index = pill.flatMap { order.firstIndex(of: $0) }
+        switch direction {
+        case .right:
+            let next = index.map { $0 + 1 } ?? 0
+            guard next < order.count else { return false }
+            pill = order[next]
+        case .left:
+            guard let index else {
+                guard pill != nil else { return false }
+                pill = nil
+                return true
+            }
+            pill = index > 0 ? order[index - 1] : nil
+        case .up, .down:
+            return false
+        }
+        return true
     }
 
     // Into the list, when it has anything.
@@ -144,12 +180,14 @@ struct DownloadsPlace: Equatable {
         guard count > 0 else { return false }
         inColumn = false
         limit = nil
+        pill = nil
         return true
     }
 
     mutating func toLimit() {
         inColumn = false
         limit = .toggle
+        pill = nil
     }
 
     // On the limit, right goes from the switch to the value while it shows, left back and on to the column, and down

@@ -271,7 +271,8 @@ struct DownloadsScreen: View {
                              lines: downloadLines(large, rate: service.rate(of: large.id, at: now),
                                                   unit: service.speedUnit),
                              traffic: service.traffic, left: timeLeft(large, now: now), unit: service.speedUnit,
-                             canAct: large.canAct(service), focused: focusedID == large.id, layout: s,
+                             canAct: large.canAct(service), focused: focusedID == large.id,
+                             pill: focusedID == large.id ? state.downloadsPlace.pill : nil, layout: s,
                              light: rowLight, act: { act(large) },
                              cancel: large.cancellable ? { askCancel(large) } : nil, open: { open(large) },
                              options: { options(large) })
@@ -284,7 +285,8 @@ struct DownloadsScreen: View {
                         DownloadRow(entry: entry,
                                     lines: downloadLines(entry, rate: service.rate(of: entry.id, at: now),
                                                          unit: service.speedUnit),
-                                    canAct: entry.canAct(service), focused: focusedID == entry.id, layout: s,
+                                    canAct: entry.canAct(service), focused: focusedID == entry.id,
+                                    pill: focusedID == entry.id ? state.downloadsPlace.pill : nil, layout: s,
                                     light: rowLight, act: { act(entry) },
                                     cancel: entry.cancellable ? { askCancel(entry) } : nil, open: { open(entry) },
                                     options: { options(entry) })
@@ -369,6 +371,9 @@ struct DownloadsScreen: View {
             }
             return (shown.isEmpty ? [] : [PadHint(buttons: [.a], label: "Select")]) + [back, filter]
         }
+        if let pill = place.pill {
+            return [PadHint(buttons: [.a], label: pill == .cancel ? "Cancel" : entry.action.title), back, filter]
+        }
         var hints: [PadHint] = entry.hasPage ? [PadHint(buttons: [.a], label: "Details")] : []
         if entry.canAct(service) { hints.append(PadHint(buttons: [.x], label: entry.action.title)) }
         if entry.cancellable { hints.append(PadHint(buttons: [.y], label: "Cancel")) }
@@ -407,6 +412,8 @@ private struct DownloadHero: View {
     let unit: SpeedUnit
     let canAct: Bool
     let focused: Bool
+    // The button the controller is on, when it is on one.
+    var pill: DownloadPill? = nil
     let layout: SettingsLayout
     let light: Namespace.ID
     let act: () -> Void
@@ -491,7 +498,7 @@ private struct DownloadHero: View {
     }
 
     private var pills: some View {
-        DownloadPills(action: entry.action, canAct: canAct, layout: layout, act: act, cancel: cancel)
+        DownloadPills(action: entry.action, canAct: canAct, lit: pill, layout: layout, act: act, cancel: cancel)
     }
 
     @ViewBuilder
@@ -507,6 +514,8 @@ private struct DownloadRow: View {
     let lines: DownloadLines
     let canAct: Bool
     let focused: Bool
+    // The button the controller is on, when it is on one.
+    var pill: DownloadPill? = nil
     let layout: SettingsLayout
     let light: Namespace.ID
     let act: () -> Void
@@ -587,7 +596,7 @@ private struct DownloadRow: View {
     }
 
     private var pills: some View {
-        DownloadPills(action: entry.action, canAct: canAct, layout: layout, act: act, cancel: cancel)
+        DownloadPills(action: entry.action, canAct: canAct, lit: pill, layout: layout, act: act, cancel: cancel)
     }
 
     @ViewBuilder
@@ -597,15 +606,19 @@ private struct DownloadRow: View {
     }
 }
 
-// A card rolled up to its top edge: what shows of it is clipped from the bottom, nothing is squeezed.
+// A card rolled up to its top edge: what shows of it is clipped from the bottom, nothing is squeezed. Unrolled, the
+// mask reaches `outset` past the card, so the controller's light drawn around it is not cut.
 private struct Rolled: ViewModifier {
     // 1 shows the whole card, 0 none of it.
     let shown: CGFloat
+    private let outset: CGFloat = 40
 
     func body(content: Content) -> some View {
         content.mask(alignment: .top) {
             GeometryReader { geometry in
-                Rectangle().frame(height: geometry.size.height * shown)
+                Rectangle()
+                    .frame(width: geometry.size.width + 2 * outset, height: (geometry.size.height + 2 * outset) * shown)
+                    .offset(x: -outset, y: -outset)
             }
         }
     }
@@ -626,15 +639,18 @@ extension AnyTransition {
 private struct DownloadPills: View {
     let action: (title: String, symbol: String)
     let canAct: Bool
+    let lit: DownloadPill?
     let layout: SettingsLayout
     let act: () -> Void
     let cancel: (() -> Void)?
 
     var body: some View {
         HStack(spacing: layout(16)) {
-            ActionPill(title: action.title, symbol: action.symbol, enabled: canAct, layout: layout, act: act)
+            ActionPill(title: action.title, symbol: action.symbol, enabled: canAct, lit: lit == .action, layout: layout,
+                       act: act)
             if let cancel {
-                ActionPill(title: "Cancel", symbol: "xmark", enabled: true, layout: layout, act: cancel)
+                ActionPill(title: "Cancel", symbol: "xmark", enabled: true, lit: lit == .cancel, layout: layout,
+                           act: cancel)
                     .transition(.opacity)
             }
         }
@@ -646,6 +662,8 @@ private struct ActionPill: View {
     let title: String
     let symbol: String
     let enabled: Bool
+    // The controller is on it.
+    var lit = false
     let layout: SettingsLayout
     let act: () -> Void
 
@@ -661,6 +679,9 @@ private struct ActionPill: View {
                     .contentTransition(.opacity)
             }
             .opacity(enabled ? 1 : 0.45)
+            .overlay(Capsule().strokeBorder(.white.opacity(lit ? 0.9 : 0), lineWidth: s.line(3)).padding(-s(5)))
+            .scaleEffect(lit ? 1.05 : 1)
+            .animation(.spring(response: 0.3, dampingFraction: 0.86), value: lit)
             .contentShape(MinimumHit())
         }
         .buttonStyle(PressStyle())
