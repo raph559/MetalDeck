@@ -95,6 +95,8 @@ One shared speed limit applies to every download at once. Turn Limit download sp
 
 MetalDeck checks Steam for updates once signed in and every 30 minutes while no game runs. Games with an update show Update in place of Play; updates run one at a time in Downloads, skip re-reading the parts of a game they leave unchanged, and wait while a game is being played. Updates can be paused, not cancelled, and Update games automatically is on by default in Settings.
 
+![Downloads screen with All Downloads selected in the side column (All Downloads 1, Downloading 1, Paused 0, Completed 0, and 1.3 GB / 25.9 GB storage with 3 installed), showing Network and Disk speed graphs at 11.0 MB/s and 10.8 MB/s with the Limit download speed switch off, and Rocket League downloading at 1% (176 MB of 10.8 GB, about 16 min left) with Pause and Cancel buttons](docs/screenshots/downloads.jpg)
+
 ### Running games
 
 Games render at your display's full resolution by default, or at a lower preset scaled up, either filling the whole screen or inset clear of the rounded corners.
@@ -114,6 +116,11 @@ Quick settings has three tabs, switched with a tap or LB/RB, and reopens on the 
 - **Performance:** Performance HUD (frame rate, frame times, and memory), Frame limit (the screen's highest rate, or 80, 60, or 30 fps when under that rate), and Frame generation (Performance, Balanced, or Quality preset with x2, x3, x4, or Auto multiplier).
 - **Screen:** Scaling (Native, or MetalFX, Linear, Sharp, and FSR 1.0), Resolution when below native (Ultra Perf 33%, Performance 50%, Balanced 58%, Quality 67%, or Ultra Quality 77%), Full screen, and Brightness.
 - **Controls:** On-screen controls (Automatic, On, or Off), Layout (switching the running game between Controller and Keyboard and mouse at once), Edit on-screen controls, Rumble, and Keyboard.
+
+<p>
+  <img src="docs/screenshots/menu.jpg" width="49%" alt="In-game menu over RimWorld showing Now Playing RimWorld with Resume, Quick settings, Close game, Power, a bottom status strip (Generation x2, Thermal Nominal, Memory left 4.0 GB), and the account capsule with the Keyboard button under it at the top right">
+  <img src="docs/screenshots/quick-settings.jpg" width="49%" alt="Quick settings over RimWorld on the Controls tab beside Performance and Screen tabs, showing On-screen controls set to Automatic, Layout set to Controller, Edit on-screen controls, Rumble on, and Keyboard">
+</p>
 
 Switching Resolution or Full screen resizes the game's screen at once. Games that draw their interface in fixed pixels show it larger at lower resolutions, and a game that keeps the size it started with stays cropped until you change its resolution in its own options or restart it.
 
