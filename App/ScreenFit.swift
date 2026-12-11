@@ -69,6 +69,9 @@ func pageHeroHeight(width: Double, height: Double) -> Double { 874 / 3.1 * scree
 // Game Info's screenshots stand two to a row beside the text, one when two would leave the text under 600 units.
 func infoShotColumns(width: Double) -> Int { width - 2 * 422 - 30 - 48 >= 600 ? 2 : 1 }
 
+// Game Info shows three rows of screenshots at most, about as tall as the text beside them; Media has them all.
+func infoShotCount(_ shots: Int, columns: Int) -> Int { min(shots, max(columns, 1) * 3) }
+
 // Media's screenshots: four to a row on the iPhone 16 Pro, 413 units wide; a wider page gets more of them rather than
 // larger ones, at most 430 units each, never fewer than three.
 func mediaColumns(width: Double) -> Int { max(3, Int(((width + 30) / 460).rounded(.up))) }

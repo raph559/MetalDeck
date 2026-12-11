@@ -63,7 +63,8 @@ struct PageContent: View {
             }
             .frame(width: text, alignment: .leading)
             Spacer(minLength: 0)
-            grid(p, columns: columns, cell: p(422), offset: launches ? 1 : 0, tab: .info)
+            grid(p, columns: columns, cell: p(422), offset: launches ? 1 : 0, tab: .info,
+                 count: infoShotCount(shots.count, columns: columns))
                 .frame(width: gridWidth, alignment: .topLeading)
         }
     }
@@ -165,14 +166,14 @@ struct PageContent: View {
         } else {
             let columns = mediaColumns(width: Double(p.contentWidth))
             grid(p, columns: columns, cell: (p.right - p.left - CGFloat(columns - 1) * p(30)) / CGFloat(columns),
-                 offset: 0, tab: .media)
+                 offset: 0, tab: .media, count: shots.count)
         }
     }
 
-    private func grid(_ p: PageLayout, columns: Int, cell: CGFloat, offset: Int, tab: PageTab) -> some View {
+    private func grid(_ p: PageLayout, columns: Int, cell: CGFloat, offset: Int, tab: PageTab, count: Int) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(cell), spacing: p(30), alignment: .topLeading),
                                  count: columns), alignment: .leading, spacing: p(30)) {
-            ForEach(shots.indices, id: \.self) { index in
+            ForEach(0..<min(count, shots.count), id: \.self) { index in
                 ShotCell(shot: shots[index], width: cell, layout: p, focused: on(.shot(index))) {
                     Feedback.play(.select)
                     state.showShot(index)

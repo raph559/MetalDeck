@@ -289,7 +289,9 @@ struct PageFocus: Equatable {
     // from them lands on, the right-hand screenshot of the first row.
     private var underTools: Int? {
         switch tab {
-        case .info: return items.shots > 0 ? offset + min(rowLength(.info) - 1, items.shots - 1) : nil
+        case .info:
+            let shots = infoShotCount(items.shots, columns: rowLength(.info))
+            return shots > 0 ? offset + min(rowLength(.info) - 1, shots - 1) : nil
         case .media:
             let last = min(rowLength(.media), items.shots) - 1
             return last >= 2 ? last : nil
@@ -299,7 +301,7 @@ struct PageFocus: Equatable {
 
     private func count(_ tab: PageTab) -> Int {
         switch tab {
-        case .info: return (items.change ? 1 : 0) + items.shots
+        case .info: return (items.change ? 1 : 0) + infoShotCount(items.shots, columns: rowLength(.info))
         case .media: return items.shots
         case .launch: return items.launches > 0 ? items.launches + 1 : 0
         }
