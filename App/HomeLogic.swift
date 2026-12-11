@@ -553,6 +553,58 @@ enum StoreState: Equatable {
     }
 }
 
+enum SteamListState: Equatable { case waiting, read, failed }
+
+// Steam's list of the account's games, from the moment it is asked for until a library read that carries it is shown.
+// The read that carries it may start after a read already in flight, which only has what was on disk.
+struct SteamListWatch: Equatable {
+    private(set) var state = SteamListState.waiting
+    private var asks = 0
+    private var held = 0
+
+    // What a read starting now carries: the answer to the latest ask, or nothing yet.
+    var carried: Int { held }
+
+    mutating func asked() {
+        asks += 1
+        state = .waiting
+    }
+
+    mutating func answered(_ given: Bool) {
+        if given {
+            held = asks
+        } else if state == .waiting {
+            state = .failed
+        }
+    }
+
+    mutating func applied(_ carried: Int) {
+        if carried > 0 && carried == asks { state = .read }
+    }
+}
+
+// The home and the Library show that Steam's library is on its way, not an empty library, until the disk was read
+// and Steam either gave the list or can't.
+func steamLibraryLoading(filesRead: Bool, store: StoreState, list: SteamListState) -> Bool {
+    guard filesRead else { return true }
+    switch store {
+    case .connecting: return true
+    case .signedIn: return list == .waiting
+    case .notSignedIn, .error: return false
+    }
+}
+
+let steamLibraryLoadingText = "Reading your Steam library…"
+
+func steamLibraryEmptyText(store: StoreState, list: SteamListState) -> String {
+    switch store {
+    case .error: return "Steam can't be reached right now."
+    case .notSignedIn: return "Sign in to Steam to see your games."
+    case .connecting, .signedIn:
+        return list == .failed ? "Steam did not give your library." : "No games in Steam's library yet."
+    }
+}
+
 // When MetalDeck looks at its Steam session again: every few seconds, and on what may have brought the session back.
 enum SteamSessionCheck: Equatable {
     case timer, networkBack, active, gameEnded

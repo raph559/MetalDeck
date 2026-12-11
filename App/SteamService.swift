@@ -61,7 +61,9 @@ final class SteamService: ObservableObject {
     var onGameEnded: ((UInt32) -> Void)?
     // Re-reads the library, then calls back once the home shows what is on disk.
     var onLibraryChanged: ((@escaping () -> Void) -> Void)?
-    var onRemoteLibrary: (([StoreLibraryGame]) -> Void)?
+    // Steam's list of the account's games is asked for, then given, or nil when Steam doesn't give it.
+    var onSteamListAsked: (() -> Void)?
+    var onRemoteLibrary: (([StoreLibraryGame]?) -> Void)?
     // What was played changed; true when a game just started.
     var onPlaysChanged: ((Bool) -> Void)?
     // Puts a question over the home.
@@ -288,10 +290,16 @@ final class SteamService: ObservableObject {
     func refreshLibrary() {
         guard storeState.isSignedIn else { return }
         refreshPlayTimes()
+        onSteamListAsked?()
         Task { [weak self] in
-            guard let games = await StoreBridge.loadLibrary(), let self else { return }
+            let games = await StoreBridge.loadLibrary()
+            guard let self else { return }
             self.onRemoteLibrary?(games)
-            self.libraryChanged {}
+            if games == nil {
+                self.log?("MetalDeck: Steam did not give the library")
+            } else {
+                self.libraryChanged {}
+            }
         }
     }
 

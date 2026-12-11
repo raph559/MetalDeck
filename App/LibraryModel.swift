@@ -142,8 +142,12 @@ func libraryOptionsPrompt(_ game: Game, primary: (title: String, symbol: String)
                   game: game)
 }
 
-func libraryEmptyText(_ tab: LibraryTab, extras: LibraryExtras, query: String, signedIn: Bool) -> String {
+// While Steam's library is on its way every tab says so, except the list of collections, which says it on its own.
+func libraryEmptyText(_ tab: LibraryTab, extras: LibraryExtras, query: String, store: StoreState,
+                      list: SteamListState, loading: Bool) -> String {
     let place = tab == .collections ? extras.opened?.name ?? tab.title : tab.title
+    let signedIn = store.isSignedIn
+    if loading && !extras.listsCollections(tab) { return steamLibraryLoadingText }
     if !query.trimmingCharacters(in: .whitespaces).isEmpty {
         return "No game in \(place) matches \u{201C}\(query)\u{201D}."
     }
@@ -154,7 +158,7 @@ func libraryEmptyText(_ tab: LibraryTab, extras: LibraryExtras, query: String, s
     }
     if extras.controllerOnly { return "No game in \(place) has full controller support." }
     switch tab {
-    case .all: return "No games in Steam's library yet."
+    case .all: return steamLibraryEmptyText(store: store, list: list)
     case .installed: return "No game is installed yet. Install one from Runs Here."
     case .runsHere: return "None of your games has a Linux build yet."
     case .favorites: return "No favorites yet. Add one from a game's Options."

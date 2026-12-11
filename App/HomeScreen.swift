@@ -145,6 +145,7 @@ final class HomeState: ObservableObject {
     // A check or a test session runs (HomeModel.busy).
     @Published var busy = false
     @Published private(set) var loaded = false
+    @Published private(set) var steamList = SteamListWatch()
     weak var actions: HomeActions?
     let settings = EngineSettings()
     var libraryOpen: Bool { section == .library }
@@ -345,24 +346,32 @@ final class HomeState: ObservableObject {
     }
 
     private func read() {
-        let (steam, guest, remote) = (steamRoot, guestRoot, remoteGames)
+        let (steam, guest, remote, carried) = (steamRoot, guestRoot, remoteGames, steamList.carried)
         Task.detached(priority: .utility) { [weak self] in
             let local = (try? SteamLibrary.load(steamRoot: steam, guestRoot: guest)) ?? Library()
             let merged = SteamLibrary.merge(local: local, remote: remote, steamRoot: steam, guestRoot: guest)
-            await self?.apply(merged)
+            await self?.apply(merged, carried: carried)
         }
     }
 
-    func applyRemote(_ games: [StoreLibraryGame]) {
+    func steamListAsked() {
+        steamList.asked()
+    }
+
+    // Nil when Steam did not give the list.
+    func applyRemote(_ games: [StoreLibraryGame]?) {
+        steamList.answered(games != nil)
+        guard let games else { return }
         remoteGames = games
         reload()
     }
 
-    private func apply(_ fresh: Library) {
+    private func apply(_ fresh: Library, carried: Int) {
         filesLibrary = fresh
         let shown = withPlays?(fresh) ?? fresh
         replace(with: shown)
         loaded = true
+        steamList.applied(carried)
         libraryRead?(shown)
         fetchMissingArt(fresh)
         let next = reloads.finished()
@@ -1072,6 +1081,8 @@ private struct LibraryRows: View {
         let blurHeight = u(RowHeight.above) + u.top
         let blurSolid = (barFoot + (u.barTop - u.top) / 2) / blurHeight
         let lowerRow = state.focus.row > (rows.firstIndex { !$0.isEmpty } ?? 0)
+        let loading = steamLibraryLoading(filesRead: state.loaded, store: service.storeState,
+                                          list: state.steamList.state)
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1084,15 +1095,17 @@ private struct LibraryRows: View {
                                 .id("row\(index)")
                         }
                     }
-                    if state.loaded && rows.allSatisfy(\.isEmpty) {
-                        Text("No games in Steam's library yet.")
-                            .font(.system(size: u(30)))
-                            .foregroundStyle(Palette.secondary)
+                    if rows.allSatisfy(\.isEmpty) {
+                        EmptyListLine(text: loading ? steamLibraryLoadingText
+                                          : steamLibraryEmptyText(store: service.storeState, list: state.steamList.state),
+                                      loading: loading, size: u(30), color: Palette.secondary)
                             .padding(.leading, u.column)
+                            .transition(.opacity)
                     }
                     Color.clear.frame(height: max(u.size.height - u(RowHeight.above + RowHeight.open) - u.top, 0))
                 }
                 .animation(.spring(response: 0.4, dampingFraction: 0.9), value: state.focus.row)
+                .animation(.easeInOut(duration: 0.3), value: loading)
             }
             .modifier(TracksRise(risen: $risen, threshold: u(24)))
             .onAppear { show(state.focus.row, with: proxy, animation: nil) }
