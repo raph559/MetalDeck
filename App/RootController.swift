@@ -9,7 +9,9 @@ final class RootController: UIViewController {
     var onAppear: ((UIWindow) -> Void)?
     var onScreenChange: (() -> Void)?
     var onHousing: ((HousingSide?, String) -> Void)?
+    var log: ((String) -> Void)?
     private var appeared = false
+    private var landscapeAsked = false
     private var housingRead: UIInterfaceOrientation?
     private var housingSide: HousingSide?
     private var geometryWatch: NSKeyValueObservation?
@@ -72,6 +74,7 @@ final class RootController: UIViewController {
     private func reportHousing() {
         guard let scene = view.window?.windowScene else { return }
         let interface = scene.effectiveGeometry.interfaceOrientation
+        holdLandscape(scene, interface)
         let device = UIDevice.current.orientation
         let safe = view.safeAreaInsets
         let side: HousingSide?
@@ -98,6 +101,21 @@ final class RootController: UIViewController {
         housingSide = side
         onHousing?(side, "interface \(interface.rawValue), device \(device.rawValue), view \(view.bounds.size), "
                    + "safe area left \(safe.left), right \(safe.right), top \(safe.top), bottom \(safe.bottom)")
+    }
+
+    // On an iPad, LiveContainer's scene can come up in portrait whatever MetalDeck supports: ask for landscape then.
+    // A portrait scene drawn in landscape (seen at LiveContainer starts) is left alone.
+    private func holdLandscape(_ scene: UIWindowScene, _ interface: UIInterfaceOrientation) {
+        if interface.isLandscape { landscapeAsked = false }
+        guard interface.isPortrait, view.bounds.height > view.bounds.width, !landscapeAsked else { return }
+        landscapeAsked = true
+        log?("MetalDeck: the scene is in portrait (view \(view.bounds.size)), asking for landscape")
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { [weak self] error in
+            Task { @MainActor [weak self] in
+                self?.log?("MetalDeck: landscape refused: \(error.localizedDescription)")
+            }
+        }
     }
 
     // The safe area comes once the view is in its window, and the housing is read from it.

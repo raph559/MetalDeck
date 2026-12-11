@@ -61,6 +61,7 @@ public final class MDHome: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { state?.reload() }
         }
         root.onAppear = { [weak model] window in model?.appeared(in: window) }
+        root.log = { [weak model] line in model?.append(line) }
         root.onHousing = { [weak state, weak model] side, read in
             model?.append("MetalDeck: sensor housing \(side.map { "\($0)" } ?? "none") (\(read))")
             state?.moveHousing(to: side)
