@@ -472,6 +472,7 @@ final class SteamService: ObservableObject {
         let started = Date()
         padGame = (game.id, TouchFamily(steam: game))
         offerPad()
+        let initialXFrames = session.xFrames
         session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
                                               arguments: launch.arguments, directory: launch.workingDir,
@@ -494,7 +495,7 @@ final class SteamService: ObservableObject {
         playsChanged(starting: true)
         watchPlay()
         session.whenGameShows(within: 300) { [weak self] in self?.reveal(game) }
-        watchLoading(game)
+        watchLoading(game, initialXFrames: initialXFrames)
     }
 
     // The running game's family chosen, in Settings or over the game: the engine gives the game the controller or
@@ -518,15 +519,23 @@ final class SteamService: ObservableObject {
 
     // Until the game draws steadily, the game page and then the screen say what it does, and the log gets the
     // engine's line every 5 s.
-    private func watchLoading(_ game: Game) {
+    private func watchLoading(_ game: Game, initialXFrames: UInt64) {
         loadWatch?.cancel()
         loadWatch = Task { @MainActor [weak self] in
             var frames = FrameWatch()
+            var idleWindow = IdleWindowWatch(xFrames: initialXFrames)
             var logged = -5.0
             while !Task.isCancelled {
                 guard let self, let load = self.engine.steamGameLoad() else { break }
+                if self.launching == game.id,
+                   idleWindow.ready(window: load.window, xFrames: self.session.xFrames, cores: load.cores,
+                                    megabytesPerSecond: load.megabytesPerSecond,
+                                    blocksPerSecond: load.blocksPerSecond, at: load.seconds) {
+                    self.session.revealWaitingGame("an idle X window")
+                    break
+                }
                 if self.playing == game.id,
-                   frames.steady(frames: self.session.gameFrames, at: load.seconds) { break }
+                   frames.steady(frames: self.session.gameFrames + self.session.xFrames, at: load.seconds) { break }
                 let line = loadingLine(seconds: load.seconds, megabytesPerSecond: load.megabytesPerSecond,
                                        blocksPerSecond: load.blocksPerSecond, busiestThread: load.busiestThread,
                                        busiestCores: load.busiestCores)

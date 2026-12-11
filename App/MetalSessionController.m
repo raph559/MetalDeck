@@ -296,6 +296,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 
 - (void)endGameScreen {
     _gameOnScreen = NO;
+    _showRequest++;
+    _shown = nil;
+    atomic_store(&x_frames_wanted, 0);
     if (_screen.generating) [_screen generateFrames:NO screenRate:PinguinShownRate() cycle:NO];
     self.loadingText = nil;
     // A resize the X server did not answer in time under the game gets another try.
@@ -311,6 +314,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 
 - (uint64_t)gameFrames {
     return _screen.gpuFrames;
+}
+
+- (uint64_t)xFrames {
+    return atomic_load(&frames_received);
 }
 
 - (void)steamSessionEnded {
@@ -335,6 +342,10 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 
 - (void)xFramesCame {
     [self gameShown:_showRequest from:"X"];
+}
+
+- (void)revealWaitingGame:(NSString *)from {
+    [self gameShown:_showRequest from:from.UTF8String];
 }
 
 - (void)gameShown:(unsigned)request from:(const char *)from {

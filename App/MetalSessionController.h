@@ -84,6 +84,8 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // ready runs once on the main queue when the game shows an image: its first frame from the GPU, or X frames that keep
 // coming from a program drawing through X, or after limit seconds. A Unity game can take minutes before its first frame.
 - (void)whenGameShowsWithin:(NSTimeInterval)limit ready:(void (^)(void))ready;
+// Triggers whenGameShowsWithin: early when a static X11 window is waiting for input.
+- (void)revealWaitingGame:(NSString *)from;
 // After the engine stopped the Steam session.
 - (void)steamSessionEnded;
 // Before a Steam game starts: frame generation as the settings say now, since the engine paces each game from them
@@ -92,8 +94,9 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 - (void)endGameScreen;
 // A line over the bottom of the game while it loads; nil hides it.
 @property(nonatomic, copy, nullable) NSString *loadingText;
-// Frames the game presented from the GPU so far.
+// Frames the game presented from the GPU so far, and X11 frames received from the X server.
 @property(nonatomic, readonly) uint64_t gameFrames;
+@property(nonatomic, readonly) uint64_t xFrames;
 // Steam's X screen: the display's landscape pixels, at renderScale.
 - (NSString *)steamGeometryForWindow:(UIWindow *)window;
 

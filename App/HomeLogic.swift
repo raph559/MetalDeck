@@ -1166,6 +1166,33 @@ struct FrameWatch {
     }
 }
 
+// A static X11 window (an error dialog, launcher or prompt) sends only a few X frames and then waits for input without
+// drawing from the GPU; reveal it after 3 quiet seconds once its window exists and at least one X frame arrived.
+struct IdleWindowWatch {
+    private let initialXFrames: UInt64
+    private var idleSince: Double?
+
+    init(xFrames: UInt64) {
+        self.initialXFrames = xFrames
+    }
+
+    mutating func ready(window: String?, xFrames: UInt64, cores: Double, megabytesPerSecond: Double,
+                        blocksPerSecond: Double, at seconds: Double) -> Bool {
+        let hasWindow = window.map { !$0.isEmpty } ?? false
+        let hasFrame = xFrames > initialXFrames
+        let idle = cores < 0.1 && megabytesPerSecond < 1 && blocksPerSecond < 50
+        guard hasWindow && hasFrame && idle else {
+            idleSince = nil
+            return false
+        }
+        guard let since = idleSince else {
+            idleSince = seconds
+            return false
+        }
+        return seconds - since >= 3
+    }
+}
+
 // How Play names a launch entry when it asks which one: Steam's label, or plain Play for the default one.
 func launchChoiceTitle(_ entry: LaunchEntry, game: String) -> String {
     entry.description.isEmpty ? "Play \(game)" : entry.description
