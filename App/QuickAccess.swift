@@ -16,6 +16,7 @@ struct SettingItem: Identifiable {
     let title: String
     var note: String?
     let value: SettingValue
+    var expanded: Bool?
 
     // Left turns a toggle off and right on; a choice moves past the ones that can't be taken; a level by a tenth.
     @discardableResult
@@ -78,6 +79,7 @@ final class EngineSettings: ObservableObject {
     private let session = MetalSessionController.shared
     @Published private var revision = 0
     @Published private(set) var brightness = 0.5
+    @Published var overlayExpanded = false
 
     init() {
         session.settingsChanged = { [weak self] in self?.revision += 1 }
@@ -135,7 +137,7 @@ final class EngineSettings: ObservableObject {
     func quickItems(inGame: Bool, tab: QuickTab, keyboard: @escaping () -> Void) -> [SettingItem] {
         switch tab {
         case .performance:
-            return [hud, frameLimit] + quickGeneration
+            return [hud] + overlayItems + [frameLimit] + quickGeneration
         case .screen:
             return scalingItems + [fullScreen,
                                    SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
@@ -188,9 +190,27 @@ final class EngineSettings: ObservableObject {
 
     private var hud: SettingItem {
         let session = self.session
-        return SettingItem(id: "hud", symbol: "speedometer", title: "Performance HUD",
-                           note: "Frame rate and memory over the game",
+        return SettingItem(id: "hud", symbol: "speedometer", title: "Performance overlay",
                            value: .toggle(session.hudShown) { session.hudShown = $0 })
+    }
+
+    private var overlayItems: [SettingItem] {
+        let session = self.session
+        let names = MetalSessionController.hudMetricNames
+        let enabled = names.indices.map { session.hudMetricEnabled(at: $0) }
+        let count = enabled.filter { $0 }.count
+        let customize = SettingItem(id: "overlay", symbol: "slider.horizontal.3", title: "Customize overlay",
+                                    value: .action("\(count)/\(names.count)") { [weak self] in
+                                        self?.overlayExpanded.toggle()
+                                    }, expanded: overlayExpanded)
+        guard overlayExpanded else { return [customize] }
+        let metrics = names.indices.map { index in
+            SettingItem(id: "metric-\(index)", symbol: "chart.bar", title: names[index],
+                        value: .toggle(enabled[index]) { session.setHudMetric(at: index, enabled: $0) })
+        }
+        let reset = SettingItem(id: "resetMetrics", symbol: "arrow.counterclockwise", title: "Restore default metrics",
+                                value: .action(nil) { session.resetHudMetrics() })
+        return [customize] + metrics + [reset]
     }
 
     private var fullScreen: SettingItem {
@@ -336,6 +356,9 @@ struct QuickAccessPanel: View {
                     }
                     .onAppear { show(state.quickFocus, of: items, with: proxy, animated: false) }
                     .onChange(of: state.quickFocus) { focus in show(focus, of: items, with: proxy, animated: true) }
+                    .onChange(of: settings.overlayExpanded) { _ in
+                        if let index = items.firstIndex(where: { $0.expanded != nil }) { state.quickFocus = index }
+                    }
                 }
                 .id(tab)
                 // The rows leaving only fade: their transition is the one from before the change, which may have gone
@@ -563,6 +586,7 @@ private struct QuickRow: View {
                     Text(text).font(.system(size: u(45)).monospacedDigit())
                 }
                 Image(systemName: "chevron.right").font(.system(size: u(44), weight: .bold))
+                    .rotationEffect(.degrees(item.expanded == true ? 90 : 0))
             }
             .foregroundStyle(Color(hex: 0x898e9a))
             .padding(.trailing, u(68))

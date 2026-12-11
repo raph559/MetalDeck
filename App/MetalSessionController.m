@@ -15,6 +15,10 @@ static NSString *const FullScreenKey = @"fullScreen";
 static NSString *const FullScreenInGameNote = @"At once. A game that stays cut needs its resolution set in its options, or a restart";
 static const PerformanceHUDMetrics HUDDefaultMetrics =
     PerformanceHUDFPS | PerformanceHUDFrameInterval | PerformanceHUDMemory | PerformanceHUDMemoryGraph;
+static const PerformanceHUDMetrics HUDFlags[] = {
+    PerformanceHUDFPS, PerformanceHUDFrameInterval, PerformanceHUDFrameGraph, PerformanceHUDMemory,
+    PerformanceHUDMemoryGraph, PerformanceHUDMemoryHeadroom, PerformanceHUDGPU, PerformanceHUDThermal,
+};
 
 static _Atomic unsigned frames_received;
 // The X frame count at which a waiting game counts as shown (0: none waits). A game that draws with Vulkan or OpenGL
@@ -571,10 +575,42 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     else [_screen becomeFirstResponder];
 }
 
-- (BOOL)hudShown { return [NSUserDefaults.standardUserDefaults boolForKey:HUDEnabledKey]; }
++ (NSArray<NSString *> *)hudMetricNames {
+    return @[@"Displayed FPS", @"Frame time", @"Frame time graph (30 s)", @"RAM used",
+             @"RAM graph (30 s)", @"Available RAM", @"GPU time per frame", @"Thermal state"];
+}
+
+- (BOOL)hudMetricEnabledAtIndex:(NSInteger)index {
+    if ((NSUInteger)index >= sizeof(HUDFlags) / sizeof(*HUDFlags)) return NO;
+    return ([NSUserDefaults.standardUserDefaults integerForKey:HUDMetricsKey] & HUDFlags[index]) != 0;
+}
+
+- (void)setHudMetricAtIndex:(NSInteger)index enabled:(BOOL)enabled {
+    if ((NSUInteger)index >= sizeof(HUDFlags) / sizeof(*HUDFlags)) return;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    PerformanceHUDMetrics metrics = [defaults integerForKey:HUDMetricsKey];
+    metrics = enabled ? metrics | HUDFlags[index] : metrics & ~HUDFlags[index];
+    [defaults setInteger:metrics forKey:HUDMetricsKey];
+    if (!metrics) [defaults setBool:NO forKey:HUDEnabledKey];
+    [self updateMenu];
+    [self updateHUDVisibility];
+}
+
+- (void)resetHudMetrics {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:HUDMetricsKey];
+    [self updateMenu];
+    [self updateHUDVisibility];
+}
+
+- (BOOL)hudShown {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    return [defaults boolForKey:HUDEnabledKey] && [defaults integerForKey:HUDMetricsKey] != 0;
+}
 
 - (void)setHudShown:(BOOL)shown {
-    [NSUserDefaults.standardUserDefaults setBool:shown forKey:HUDEnabledKey];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if (shown && ![defaults integerForKey:HUDMetricsKey]) [defaults removeObjectForKey:HUDMetricsKey];
+    [defaults setBool:shown forKey:HUDEnabledKey];
     [self updateMenu];
     [self updateHUDVisibility];
 }
@@ -716,34 +752,22 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
 // A test session's menu: keyboard, the HUD and what it shows, frame generation, the frame limit, scaling, the full
 // screen, the guest's state and stop.
 - (UIMenu *)sessionMenu {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     __weak MetalSessionController *weak = self;
     Screen *screen = _screen;
     UIAction *keyboard = [UIAction actionWithTitle:@"Keyboard" image:[UIImage systemImageNamed:@"keyboard"] identifier:nil
                                            handler:^(UIAction *action) { [weak toggleKeyboard]; }];
 
     UIAction *toggle = [UIAction actionWithTitle:@"Show HUD" image:nil identifier:nil handler:^(UIAction *action) {
-        [weak setHudShown:![defaults boolForKey:HUDEnabledKey]];
+        [weak setHudShown:!weak.hudShown];
     }];
-    toggle.state = [defaults boolForKey:HUDEnabledKey] ? UIMenuElementStateOn : UIMenuElementStateOff;
-    static NSString *const titles[] = {
-        @"Displayed FPS", @"Frame interval", @"Frame interval graph (30 s)", @"Process RAM",
-        @"RAM graph (30 s)", @"RAM headroom", @"GPU busy time per displayed frame", @"Thermal state",
-    };
-    static const PerformanceHUDMetrics flags[] = {
-        PerformanceHUDFPS, PerformanceHUDFrameInterval, PerformanceHUDFrameGraph, PerformanceHUDMemory,
-        PerformanceHUDMemoryGraph, PerformanceHUDMemoryHeadroom, PerformanceHUDGPU, PerformanceHUDThermal,
-    };
-    PerformanceHUDMetrics metrics = [defaults integerForKey:HUDMetricsKey];
+    toggle.state = self.hudShown ? UIMenuElementStateOn : UIMenuElementStateOff;
+    NSArray<NSString *> *titles = MetalSessionController.hudMetricNames;
     NSMutableArray<UIMenuElement *> *metricActions = [NSMutableArray arrayWithObject:toggle];
-    for (NSUInteger index = 0; index < sizeof(flags) / sizeof(*flags); index++) {
-        PerformanceHUDMetrics flag = flags[index];
+    for (NSUInteger index = 0; index < titles.count; index++) {
         UIAction *metric = [UIAction actionWithTitle:titles[index] image:nil identifier:nil handler:^(UIAction *action) {
-            [defaults setInteger:[defaults integerForKey:HUDMetricsKey] ^ flag forKey:HUDMetricsKey];
-            [weak updateMenu];
-            [weak updateHUDVisibility];
+            [weak setHudMetricAtIndex:index enabled:![weak hudMetricEnabledAtIndex:index]];
         }];
-        metric.state = metrics & flag ? UIMenuElementStateOn : UIMenuElementStateOff;
+        metric.state = [self hudMetricEnabledAtIndex:index] ? UIMenuElementStateOn : UIMenuElementStateOff;
         [metricActions addObject:metric];
     }
     UIMenu *hud = [UIMenu menuWithTitle:@"Performance HUD" image:[UIImage systemImageNamed:@"speedometer"]

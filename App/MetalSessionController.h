@@ -46,6 +46,10 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // The session menu's settings, for the home's quick access. Each is saved, applied to the screen at once where the
 // screen can take it, and shown in the session menu, so the two never disagree.
 @property(nonatomic) BOOL hudShown;
+@property(class, nonatomic, readonly) NSArray<NSString *> *hudMetricNames;
+- (BOOL)hudMetricEnabledAtIndex:(NSInteger)index NS_SWIFT_NAME(hudMetricEnabled(at:));
+- (void)setHudMetricAtIndex:(NSInteger)index enabled:(BOOL)enabled NS_SWIFT_NAME(setHudMetric(at:enabled:));
+- (void)resetHudMetrics;
 // The game over the whole display, rounded corners included; off, the full height between the safe area's sides,
 // with the X screen resized to that shape. At once.
 @property(nonatomic) BOOL fullScreen;

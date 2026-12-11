@@ -345,6 +345,10 @@ final class InputRouter: HomeActions {
                     items[state.quickFocus].activate()
                     Feedback.play(items[state.quickFocus].cue)
                 }
+            case .b where state.quickTab == .performance && state.settings.overlayExpanded:
+                Feedback.play(.back)
+                state.settings.overlayExpanded = false
+                state.quickFocus = quickItems.firstIndex { $0.expanded != nil } ?? 0
             case .b, .menu: closeQuick()
             case .leftShoulder, .rightShoulder:
                 let tab = state.quickTab.moved(by: button == .leftShoulder ? -1 : 1)
@@ -536,6 +540,7 @@ final class InputRouter: HomeActions {
         Feedback.play(.panel(open: true))
         state.menuOpen = false
         state.powerOpen = false
+        state.settings.overlayExpanded = false
         state.quickFocus = 0
         state.quickOpen = true
     }
