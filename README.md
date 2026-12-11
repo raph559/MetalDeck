@@ -22,7 +22,7 @@
   <a href="#support">Support</a>
 </p>
 
-![RimWorld running at 120 frames per second with the performance HUD in the top-left corner and the keyboard and mouse on-screen controls over the game](docs/screenshots/in-game.jpg)
+![RimWorld running at 120 frames per second with the performance HUD in the top-left corner and the keyboard and mouse on-screen controls over the game](docs/screenshots/in-game.webp)
 
 MetalDeck signs in to your Steam account, downloads the Linux versions of your games straight from Steam's servers, and runs them inside a Steam Deck-style interface without Valve's Steam client. Games run on [Pinguin](https://github.com/raph559/pinguin), an engine that executes Linux binaries inside an iOS app: FEX translates x86-64 code, ARM64 code runs directly, and Metal renders Vulkan and OpenGL.
 
@@ -35,8 +35,8 @@ MetalDeck is not on the App Store. You install it through [LiveContainer](https:
 **In-game Quick settings and upscaling.** Open Quick settings mid-game (long press on the PS button, or from the `...` menu) for a performance HUD, frame limits, MetalFX, FSR 1.0, Linear, or Sharp scaling with five render resolution presets (33% to 77%), and in-game frame generation up to x4.
 
 <p>
-  <img src="docs/screenshots/home.jpg" width="49%" alt="MetalDeck home screen with RimWorld selected in Recent, showing its Play button and details under a top bar with the menu button, MetalDeck logo, Search, Library, and account capsule">
-  <img src="docs/screenshots/library.jpg" width="49%" alt="Library screen on the Runs Here tab sorted by Most played, showing the side column with All Games, Installed, Runs Here, Favorites, Collections, Settings, and storage beside a grid of covers">
+  <img src="docs/screenshots/home.webp" width="49%" alt="MetalDeck home screen with RimWorld selected in Recent, showing its Play button and details under a top bar with the menu button, MetalDeck logo, Search, Library, and account capsule">
+  <img src="docs/screenshots/library.webp" width="49%" alt="Library screen on the Runs Here tab sorted by Most played, showing the side column with All Games, Installed, Runs Here, Favorites, Collections, Settings, and storage beside a grid of covers">
 </p>
 
 **Controllers, mouse touch, and customizable on-screen controls.** Use an Xbox, PlayStation, or MFi controller across every menu and game, control mouse-driven games by touch (tap, drag, long-press right-click, two-finger pan, and pinch zoom), or customize on-screen buttons, triggers, sticks, and d-pads per game in the layout editor.
@@ -44,8 +44,8 @@ MetalDeck is not on the App Store. You install it through [LiveContainer](https:
 **Built for large games on iPhone and iPad.** When memory runs low, MetalDeck moves part of a game's memory into files that iOS doesn't count against the app's limit. Every screen fits any iPhone or iPad, including narrow iPad windows.
 
 <p>
-  <img src="docs/screenshots/editor.jpg" width="49%" alt="Layout editor showing RimWorld's controller layout with triggers, bumpers, Back, Guide, Start, sticks, d-pad, and face buttons, and the draggable editor bar at the bottom">
-  <img src="docs/screenshots/controller-settings.jpg" width="49%" alt="Settings on the Controller category scrolled to the Games card, showing Hearts of Iron IV, People Playground, and Upload Labs on Keyboard and mouse and RimWorld on Controller, each with an Edit button">
+  <img src="docs/screenshots/editor.webp" width="49%" alt="Layout editor showing RimWorld's controller layout with triggers, bumpers, Back, Guide, Start, sticks, d-pad, and face buttons, and the draggable editor bar at the bottom">
+  <img src="docs/screenshots/controller-settings.webp" width="49%" alt="Settings on the Controller category scrolled to the Games card, showing Hearts of Iron IV, People Playground, and Upload Labs on Keyboard and mouse and RimWorld on Controller, each with an Edit button">
 </p>
 
 ## Install
@@ -83,7 +83,7 @@ A game page puts Play (or Install, Update, or Resume) beside buttons for control
 
 Three tabs cover Game Info (how the game starts, description, game details, and screenshots), Media (a full-screen screenshot viewer), and Launch Options (each way the game can start, with "Always start this way"). Descriptions and screenshots stay cached offline for three days. If a game has several launch entries and none is kept, MetalDeck opens a launch options screen showing each command.
 
-![RimWorld game page with Play, last played date, play time, size, controller, settings, and uninstall buttons, the Game Info and Media tabs, and the description with screenshots](docs/screenshots/game-page.jpg)
+![RimWorld game page with Play, last played date, play time, size, controller, settings, and uninstall buttons, the Game Info and Media tabs, and the description with screenshots](docs/screenshots/game-page.webp)
 
 ### Downloads and updates
 
@@ -95,7 +95,7 @@ One shared speed limit applies to every download at once. Turn Limit download sp
 
 MetalDeck checks Steam for updates once signed in and every 30 minutes while no game runs. Games with an update show Update in place of Play; updates run one at a time in Downloads, skip re-reading the parts of a game they leave unchanged, and wait while a game is being played. Updates can be paused, not cancelled, and Update games automatically is on by default in Settings.
 
-![Downloads screen with All Downloads selected in the side column (All Downloads 1, Downloading 1, Paused 0, Completed 0, and 1.3 GB / 25.9 GB storage with 3 installed), showing Network and Disk speed graphs at 11.0 MB/s and 10.8 MB/s with the Limit download speed switch off, and Rocket League downloading at 1% (176 MB of 10.8 GB, about 16 min left) with Pause and Cancel buttons](docs/screenshots/downloads.jpg)
+![Downloads screen with All Downloads selected in the side column (All Downloads 1, Downloading 1, Paused 0, Completed 0, and 1.3 GB / 25.9 GB storage with 3 installed), showing Network and Disk speed graphs at 11.0 MB/s and 10.8 MB/s with the Limit download speed switch off, and Rocket League downloading at 1% (176 MB of 10.8 GB, about 16 min left) with Pause and Cancel buttons](docs/screenshots/downloads.webp)
 
 ### Running games
 
@@ -118,8 +118,8 @@ Quick settings has three tabs, switched with a tap or LB/RB, and reopens on the 
 - **Controls:** On-screen controls (Automatic, On, or Off), Layout (switching the running game between Controller and Keyboard and mouse at once), Edit on-screen controls, Rumble, and Keyboard.
 
 <p>
-  <img src="docs/screenshots/menu.jpg" width="49%" alt="In-game menu over RimWorld showing Now Playing RimWorld with Resume, Quick settings, Close game, Power, a bottom status strip (Generation x2, Thermal Nominal, Memory left 4.0 GB), and the account capsule with the Keyboard button under it at the top right">
-  <img src="docs/screenshots/quick-settings.jpg" width="49%" alt="Quick settings over RimWorld on the Controls tab beside Performance and Screen tabs, showing On-screen controls set to Automatic, Layout set to Controller, Edit on-screen controls, Rumble on, and Keyboard">
+  <img src="docs/screenshots/menu.webp" width="49%" alt="In-game menu over RimWorld showing Now Playing RimWorld with Resume, Quick settings, Close game, Power, a bottom status strip (Generation x2, Thermal Nominal, Memory left 4.0 GB), and the account capsule with the Keyboard button under it at the top right">
+  <img src="docs/screenshots/quick-settings.webp" width="49%" alt="Quick settings over RimWorld on the Controls tab beside Performance and Screen tabs, showing On-screen controls set to Automatic, Layout set to Controller, Edit on-screen controls, Rumble on, and Keyboard">
 </p>
 
 Switching Resolution or Full screen resizes the game's screen at once. Games that draw their interface in fixed pixels show it larger at lower resolutions, and a game that keeps the size it started with stays cropped until you change its resolution in its own options or restart it.
