@@ -4,6 +4,13 @@ import Foundation
 func homeUnit(width: Double, height: Double) -> Double { mockupUnit(width: width, height: height, designHeight: 1125) }
 func pageUnit(width: Double, height: Double) -> Double { mockupUnit(width: width, height: height, designHeight: 920) }
 
+// A status alone in the middle of a screen has nothing more to show on a larger one, so it grows past screenScale's
+// 1.25: with the screen's size to the power 0.7, in the home's 1125-high units.
+func statusUnit(width: Double, height: Double) -> Double {
+    let scale = max(min(height / 402, width / narrowestScreen), 0.9)
+    return 402 / 1125 * pow(scale, 0.7)
+}
+
 // Apple's smallest comfortable tap is 44 points across: a target drawn smaller reaches past its drawing on each side,
 // at least `reach` points.
 func hitPad(_ length: Double, reach: Double = 0) -> Double { max(reach, (44 - length) / 2) }

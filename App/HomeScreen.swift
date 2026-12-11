@@ -1084,8 +1084,9 @@ private struct LibraryRows: View {
         let blurHeight = u(RowHeight.above) + u.top
         let blurSolid = (barFoot + (u.barTop - u.top) / 2) / blurHeight
         let lowerRow = state.focus.row > (rows.firstIndex { !$0.isEmpty } ?? 0)
-        let loading = steamLibraryLoading(filesRead: state.loaded, store: service.storeState,
-                                          list: state.steamList.state)
+        let (store, list) = (service.storeState, state.steamList.state)
+        let loading = steamLibraryLoading(filesRead: state.loaded, store: store, list: list)
+        let empty = rows.allSatisfy(\.isEmpty)
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -1098,22 +1099,35 @@ private struct LibraryRows: View {
                                 .id("row\(index)")
                         }
                     }
-                    if rows.allSatisfy(\.isEmpty) {
-                        EmptyListLine(text: loading ? steamLibraryLoadingText
-                                          : steamLibraryEmptyText(store: service.storeState, list: state.steamList.state),
-                                      loading: loading, size: u(30), color: Palette.secondary)
-                            .padding(.leading, u.column)
-                            .transition(.opacity)
-                    }
                     Color.clear.frame(height: max(u.size.height - u(RowHeight.above + RowHeight.open) - u.top, 0))
                 }
                 .animation(.spring(response: 0.4, dampingFraction: 0.9), value: state.focus.row)
-                .animation(.easeInOut(duration: 0.3), value: loading)
             }
             .modifier(TracksRise(risen: $risen, threshold: u(24)))
             .onAppear { show(state.focus.row, with: proxy, animation: nil) }
             .onChange(of: state.focus.row) { row in
                 show(row, with: proxy, animation: .spring(response: 0.4, dampingFraction: 0.9))
+            }
+        }
+        // Nothing to show yet, or nothing at all: the state in the middle of the room under the bar.
+        .overlay {
+            if empty {
+                ZStack {
+                    if loading {
+                        HomeSkeleton(layout: u)
+                            .transition(.opacity)
+                    }
+                    LibraryStatus(loading: loading, symbol: steamLibraryEmptySymbol(store: store, list: list),
+                                  title: loading ? steamLibraryLoadingText
+                                      : steamLibraryEmptyText(store: store, list: list),
+                                  line: loading ? steamLibraryLoadingLine(filesRead: state.loaded, store: store) : nil,
+                                  unit: CGFloat(statusUnit(width: Double(u.size.width), height: Double(u.size.height))))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.top, barFoot)
+                }
+                .animation(.easeInOut(duration: 0.35), value: loading)
+                .allowsHitTesting(false)
+                .transition(.opacity.animation(.easeInOut(duration: 0.35)))
             }
         }
         .overlay(alignment: .top) {
@@ -1128,6 +1142,45 @@ private struct LibraryRows: View {
         let u = layout
         let anchor = (u(RowHeight.above) + u.top) / max(u.size.height - u(RowHeight.open), 1)
         withAnimation(animation) { proxy.scrollTo("row\(row)", anchor: UnitPoint(x: 0.5, y: anchor)) }
+    }
+}
+
+// The home's rows while the library loads: an open row of cover plates where the first row stands, and a smaller one
+// under it, the light running along them.
+private struct HomeSkeleton: View {
+    let layout: HomeLayout
+
+    var body: some View {
+        let u = layout
+        VStack(alignment: .leading, spacing: 0) {
+            row(open: true, u)
+            row(open: false, u)
+                .opacity(0.5)
+                .padding(.top, u(RowHeight.open - RowHeight.title - CoverSize.focused.height))
+        }
+        .padding(.leading, u.column)
+        .padding(.top, u(RowHeight.above) + u.top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .accessibilityHidden(true)
+    }
+
+    private func row(open: Bool, _ u: HomeLayout) -> some View {
+        let gap = u(34)
+        let size = u(open ? CoverSize.beside : CoverSize.other)
+        let count = max(Int((u.size.width - u.column) / (size.width + gap)) + 1, 3)
+        return VStack(alignment: .leading, spacing: u(30)) {
+            Capsule()
+                .fill(Color.white.opacity(0.09))
+                .frame(width: u(open ? 230 : 190), height: u(26))
+                .frame(height: u(RowHeight.title) - u(30), alignment: .leading)
+            HStack(alignment: .top, spacing: gap) {
+                ForEach(0..<count, id: \.self) { index in
+                    let cover = open && index == 0 ? u(CoverSize.focused) : size
+                    SkeletonCover(size: cover, corner: cover.width * 0.075, rim: u.line(2),
+                                  index: index + (open ? 0 : 2))
+                }
+            }
+        }
     }
 }
 

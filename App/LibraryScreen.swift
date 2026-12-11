@@ -339,9 +339,17 @@ struct LibraryScreen: View {
         let listing = state.extras.listsCollections(state.libraryTab)
         let listed = listing ? state.extras.shownCollections(query: state.query) : []
         let empty = listing ? listed.isEmpty : state.shelf.isEmpty
+        let loading = steamLibraryLoading(filesRead: state.loaded, store: service.storeState,
+                                          list: state.steamList.state)
+        let waiting = listing
+            ? state.extras.collections == nil && service.storeState.isSignedIn && !state.extras.collectionsFailed
+            : loading
         ZStack(alignment: .topLeading) {
-            if empty {
-                emptyText(m)
+            if empty && waiting {
+                loadingState(area, collections: listing)
+                    .transition(.opacity)
+            } else if empty {
+                emptyText(m, loading: loading)
                     .transition(.opacity)
             } else if listing {
                 shelf(listed, in: area, focused: focused) { index, collection in
@@ -386,6 +394,55 @@ struct LibraryScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeInOut(duration: 0.2), value: empty)
+        .animation(.easeInOut(duration: 0.35), value: waiting)
+    }
+
+    // While the library or the collections load: the grid's covers as plates, the light running across them, and the
+    // state in the middle of the shelf's room.
+    private func loadingState(_ area: ShelfArea, collections: Bool) -> some View {
+        let m = area.layout
+        let grid = m.shelfGrid(width: area.width, fit: area.fit)
+        let rows = max(Int((area.height - grid.top) / grid.rowPitch) + 1, 1)
+        let name = CGSize(width: grid.cover.width * 0.62, height: m(24) * area.fit)
+        let store = service.storeState
+        return ZStack(alignment: .topLeading) {
+            if !collections {
+                VStack(alignment: .leading, spacing: grid.rowPitch - grid.cellHeight) {
+                    ForEach(0..<rows, id: \.self) { row in
+                        HStack(alignment: .top, spacing: grid.spacing) {
+                            ForEach(0..<grid.columns, id: \.self) { column in
+                                VStack(alignment: .leading, spacing: m(19) * area.fit) {
+                                    SkeletonCover(size: grid.cover, corner: m(LibraryLayout.coverCorner) * area.fit,
+                                                  rim: m.line(2), index: row + column)
+                                    Capsule()
+                                        .fill(Color.white.opacity(0.07))
+                                        .frame(width: name.width, height: name.height)
+                                }
+                                .frame(width: grid.cover.width, height: grid.cellHeight, alignment: .topLeading)
+                            }
+                        }
+                        .opacity(row == 0 ? 1 : 0.55)
+                    }
+                }
+                .padding(.leading, grid.leading)
+                .padding(.top, grid.top)
+                .frame(width: area.width, height: area.height, alignment: .topLeading)
+                .clipped()
+                .accessibilityHidden(true)
+            }
+            LibraryStatus(loading: true, symbol: "",
+                          title: collections ? "Loading your collections" : steamLibraryLoadingText,
+                          line: collections ? "Getting them from Steam…"
+                              : steamLibraryLoadingLine(filesRead: state.loaded, store: store),
+                          unit: CGFloat(statusUnit(width: Double(m.size.width), height: Double(m.size.height))))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.leading, grid.leading)
+                .padding(.trailing, m(68))
+                .padding(.top, grid.top)
+                .padding(.bottom, m(LibraryLayout.hintBar + 40))
+        }
+        .frame(width: area.width, height: area.height, alignment: .topLeading)
+        .allowsHitTesting(false)
     }
 
     // A first tap picks a cover; a tap on the picked one opens its page.
@@ -481,15 +538,11 @@ struct LibraryScreen: View {
         }
     }
 
-    private func emptyText(_ m: LibraryLayout) -> some View {
-        let (tab, extras) = (state.libraryTab, state.extras)
-        let loading = steamLibraryLoading(filesRead: state.loaded, store: service.storeState,
-                                          list: state.steamList.state)
-        let waiting = extras.listsCollections(tab)
-            ? extras.collections == nil && service.storeState.isSignedIn && !extras.collectionsFailed : loading
-        return EmptyListLine(text: libraryEmptyText(tab, extras: extras, query: state.query, store: service.storeState,
-                                                    list: state.steamList.state, loading: loading),
-                             loading: waiting, size: m(42), color: Color(hex: 0x9aa3b5))
+    private func emptyText(_ m: LibraryLayout, loading: Bool) -> some View {
+        Text(libraryEmptyText(state.libraryTab, extras: state.extras, query: state.query, store: service.storeState,
+                              list: state.steamList.state, loading: loading))
+            .font(.system(size: m(42)))
+            .foregroundStyle(Color(hex: 0x9aa3b5))
             .padding(.leading, m(776 - LibraryLayout.sidebar))
             .padding(.top, m.firstRow)
             .padding(.trailing, m(68))

@@ -64,32 +64,6 @@ extension AnyTransition {
     }
 }
 
-// The line where a list stands empty, after a turning wheel while what fills the list is still on its way.
-struct EmptyListLine: View {
-    let text: String
-    let loading: Bool
-    let size: CGFloat
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: size * 0.55) {
-            if loading {
-                ProgressView()
-                    .tint(color)
-                    .scaleEffect(size / 20)
-                    .frame(width: size, height: size)
-                    .transition(.opacity)
-            }
-            Text(text)
-                .font(.system(size: size))
-                .foregroundStyle(color)
-                .id(text)
-                .transition(.opacity)
-        }
-        .animation(.easeInOut(duration: 0.3), value: text)
-    }
-}
-
 // The controller's buttons and what they do, on a dark pill, as the mockups draw them. `unit` is the screen's
 // mockup unit, for mockups 920 high.
 struct HintPill: View {
