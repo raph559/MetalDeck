@@ -466,6 +466,10 @@ final class TouchEditorController: UIViewController {
     // The screen and safe area the chrome was last framed for, and its sizes there.
     private var framedFor: (bounds: CGRect, insets: UIEdgeInsets)?
     private var metrics: EditorMetrics?
+    // Where the player put the bar, kept for every layout; and, while it is dragged, its frame when the drag began.
+    private static let barPlaceKey = "touchEditorBarPlace"
+    private var barPlace = TouchEditorController.savedBarPlace
+    private var dragStart: CGRect?
 
     init(model: TouchEditorModel) {
         self.model = model
@@ -502,6 +506,8 @@ final class TouchEditorController: UIViewController {
             host.didMove(toParent: self)
         }
 
+        // The bar goes where it is dragged; a drag on it never presses its buttons.
+        bar.view.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragBar(_:))))
         for hidden in [palette.view!, panel.view!] {
             hidden.alpha = 0
             hidden.isHidden = true
@@ -572,8 +578,47 @@ final class TouchEditorController: UIViewController {
         }
     }
 
-    // The bar stays at the bottom in the middle, over any control there, with the controls to add over it; the panel of
-    // the control picked takes the side of the screen away from that control, down to above the bar.
+    private static var savedBarPlace: EditorBarPlace {
+        guard let saved = UserDefaults.standard.array(forKey: barPlaceKey) as? [Double], saved.count == 2 else {
+            return EditorBarPlace()
+        }
+        return EditorBarPlace(x: saved[0], y: saved[1]).clamped
+    }
+
+    // The bar follows the finger inside the safe area; dropped, it keeps that place and the panel and the controls to
+    // add make room around it.
+    @objc private func dragBar(_ drag: UIPanGestureRecognizer) {
+        let area = model.screen.area
+        switch drag.state {
+        case .began:
+            dragStart = CGRect(origin: CGPoint(x: bar.view.center.x - bar.view.bounds.width / 2,
+                                               y: bar.view.center.y - bar.view.bounds.height / 2),
+                               size: bar.view.bounds.size)
+            UIView.animate(withDuration: 0.15) { self.bar.view.transform = CGAffineTransform(scaleX: 1.04, y: 1.04) }
+        case .changed:
+            guard let start = dragStart else { return }
+            let moved = drag.translation(in: view)
+            let place = editorBarPlace(frame: start.offsetBy(dx: moved.x, dy: moved.y), area: area)
+            let frame = editorBarFrame(size: start.size, area: area, place: place)
+            bar.view.center = CGPoint(x: frame.midX, y: frame.midY)
+        case .ended, .cancelled, .failed:
+            guard let start = dragStart else { return }
+            dragStart = nil
+            let frame = CGRect(origin: CGPoint(x: bar.view.center.x - start.width / 2,
+                                               y: bar.view.center.y - start.height / 2), size: start.size)
+            barPlace = editorBarPlace(frame: frame, area: area)
+            UserDefaults.standard.set([barPlace.x, barPlace.y], forKey: Self.barPlaceKey)
+            model.note?(String(format: "bar moved to %.2f across, %.2f down", barPlace.x, barPlace.y))
+            UIView.animate(withDuration: 0.2) { self.bar.view.transform = .identity }
+            refresh(animated: true)
+        default:
+            break
+        }
+    }
+
+    // The bar stands where the player put it, the bottom's middle at first, over any control there, with the controls
+    // to add over or under it; the panel of the control picked takes the side of the screen away from that control,
+    // clear of the bar.
     private func refresh(animated: Bool) {
         let screen = model.screen, bounds = screen.bounds
         guard bounds.width > 0, bounds.height > 0, let metrics else { return }
@@ -582,8 +627,10 @@ final class TouchEditorController: UIViewController {
             self?.act(action)
         }
         let size = bar.sizeThatFits(in: CGSize(width: editorBarRoom(area: area), height: 200))
-        let barFrame = editorBarFrame(size: size, area: area)
-        place(bar.view, barFrame, animated: animated && !bar.view.isHidden && bar.view.alpha > 0)
+        let barFrame = editorBarFrame(size: size, area: area, place: barPlace)
+        if dragStart == nil {
+            place(bar.view, barFrame, animated: animated && !bar.view.isHidden && bar.view.alpha > 0)
+        }
         if !laidOutLogged {
             laidOutLogged = true
             let insets = screen.insets
@@ -596,15 +643,16 @@ final class TouchEditorController: UIViewController {
         reveal(bar.view, true, from: .zero, scale: 0.96, animated: animated)
         if model.adding {
             let size = palette.sizeThatFits(in: CGSize(width: bounds.width - 20, height: 400))
-            let center = paletteCenter(bar: barFrame, size: size)
+            let center = paletteCenter(bar: barFrame, size: size, area: area)
             place(palette.view, CGRect(x: Double(center.x - size.width / 2), y: Double(center.y - size.height / 2),
-                                       width: Double(size.width), height: Double(size.height)), animated: false)
+                                       width: Double(size.width), height: Double(size.height)),
+                  animated: animated && !palette.view.isHidden)
         }
         reveal(palette.view, model.adding, from: CGPoint(x: 0, y: 12), animated: animated)
         if let control = model.control {
             let controlFrame = control.frame(on: screen)
             let leading = controlFrame.midX > bounds.midX
-            let frame = editorPanelFrame(control: controlFrame, screen: screen)
+            let frame = editorPanelFrame(control: controlFrame, screen: screen, bar: barFrame)
             if panelLeading != nil && panelLeading != leading && !panel.view.isHidden {
                 // To the other side: out where it was, in where it goes.
                 panelLeading = leading
@@ -615,7 +663,7 @@ final class TouchEditorController: UIViewController {
                 }
             } else {
                 panelLeading = leading
-                place(panel.view, frame, animated: false)
+                place(panel.view, frame, animated: animated && !panel.view.isHidden)
                 reveal(panel.view, true, from: CGPoint(x: leading ? -40 : 40, y: 0), animated: animated)
             }
         } else {

@@ -69,6 +69,12 @@ struct TouchEditorBar: View {
     @ViewBuilder
     private var tools: some View {
         let m = metrics
+        // The bar is dragged by any part of it; the grip says so.
+        Image(systemName: "line.3.horizontal")
+            .font(.system(size: m.size(15), weight: .semibold))
+            .foregroundStyle(Color.white.opacity(0.4))
+            .padding(.leading, m.size(6))
+            .accessibilityHidden(true)
         if state.overGame {
             Chips(titles: ["This game", "All games"], chosen: state.forGame ? 0 : 1, metrics: m) { act(.scope($0 == 0)) }
                 .accessibilityLabel("Keep for")
