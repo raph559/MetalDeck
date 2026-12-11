@@ -1,7 +1,12 @@
 #pragma once
 #include <stdint.h>
 
-enum md_kind { K_ZERO, K_STR, K_MEM };
+enum md_kind { K_ZERO, K_STR, K_FLOAT, K_REG_STRUCT, K_MEM };
+
+// Returned in rax on x86-64 and via hidden sret + ret $4 on i386, matching C++ CSteamID / CGameID.
+typedef struct {
+    uint64_t raw;
+} md_steam_id;
 
 struct md_return {
     enum md_kind kind;

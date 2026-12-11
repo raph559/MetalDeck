@@ -1,9 +1,9 @@
 # SteamClient: provenance
 
-`steamclient.so` is MetalDeck's own x86-64 Linux library. A game's `libsteam_api.so` loads it from `~/.steam/sdk64`
-the way it loads Valve's Steam client library. It answers from the account and licenses that MetalDeck's Steam
-service (`Stores/src/steam/bridge.rs`) prepares before a launch. It is written in C from scratch and contains no
-Valve code. MetalDeck distributes it under GPL-3.0-or-later.
+`steamclient.so` is MetalDeck's own x86-64 and i386 Linux library. A game's `libsteam_api.so` loads it from
+`~/.steam/sdk64` or `~/.steam/sdk32` the way it loads Valve's Steam client library. It answers from the account and
+licenses that MetalDeck's Steam service (`Stores/src/steam/bridge.rs`) prepares before a launch. It is written in C
+from scratch and contains no Valve code. MetalDeck distributes it under GPL-3.0-or-later.
 
 ## Interface tables
 

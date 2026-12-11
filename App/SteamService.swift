@@ -81,6 +81,7 @@ final class SteamService: ObservableObject {
     private static let launchChoicesKey = "launchChoices"
     // Where the session finds steamclient.so in the guest, and where games reach MetalDeck's Steam service.
     private static let steamClientGuestDirectory = "/opt/metaldeck/steam/linux64"
+    private static let steamClientGuestDirectory32 = "/opt/metaldeck/steam/linux32"
     private static let steamServiceGuestPath = "/tmp/metaldeck-steam.sock"
 
     private let engine = MetalSessionController.engine
@@ -1217,14 +1218,16 @@ final class SteamService: ObservableObject {
     private func configureSteamService() {
         if steamForGames && stageSteamClient() {
             engine.steamClientDirectory = Self.steamClientGuestDirectory
+            engine.steamClientDirectory32 = Self.steamClientGuestDirectory32
             if !steamServing {
                 steamServing = engine.listenGuestUnixPath(Self.steamServiceGuestPath, accept: Self.steamAcceptor())
-                log?(steamServing ? "MetalDeck: Steam for games on: steamclient.so in \(Self.steamClientGuestDirectory), "
-                                    + "service at \(Self.steamServiceGuestPath)"
+                log?(steamServing ? "MetalDeck: Steam for games on: steamclient.so in \(Self.steamClientGuestDirectory) "
+                                    + "and \(Self.steamClientGuestDirectory32), service at \(Self.steamServiceGuestPath)"
                                   : "MetalDeck: the Steam service could not listen in the guest")
             }
         } else {
             engine.steamClientDirectory = nil
+            engine.steamClientDirectory32 = nil
             if steamServing {
                 engine.stopGuestUnixPath(Self.steamServiceGuestPath)
                 steamServing = false
@@ -1239,14 +1242,20 @@ final class SteamService: ObservableObject {
         }
     }
 
-    // The bundle's steamclient.so in the guest root, rewritten only when it changed.
+    // The bundle's 64-bit and 32-bit steamclient.so in the guest root, rewritten only when changed.
     private func stageSteamClient() -> Bool {
-        guard let source = Bundle.main.url(forResource: "steamclient", withExtension: "so"),
+        let ok64 = stageSteamClient(resource: "steamclient", into: Self.steamClientGuestDirectory)
+        let ok32 = stageSteamClient(resource: "steamclient32", into: Self.steamClientGuestDirectory32)
+        return ok64 && ok32
+    }
+
+    private func stageSteamClient(resource: String, into guestDirectory: String) -> Bool {
+        guard let source = Bundle.main.url(forResource: resource, withExtension: "so"),
               let bytes = try? Data(contentsOf: source) else {
-            log?("MetalDeck: steamclient.so is missing from the app")
+            log?("MetalDeck: \(resource).so is missing from the app")
             return false
         }
-        let folder = guestRoot.appendingPathComponent(String(Self.steamClientGuestDirectory.dropFirst()))
+        let folder = guestRoot.appendingPathComponent(String(guestDirectory.dropFirst()))
         let target = folder.appendingPathComponent("steamclient.so")
         if (try? Data(contentsOf: target)) == bytes { return true }
         do {
@@ -1259,7 +1268,7 @@ final class SteamService: ObservableObject {
             }
             return true
         } catch {
-            log?("MetalDeck: steamclient.so could not be placed in the guest: \(error.localizedDescription)")
+            log?("MetalDeck: \(resource).so could not be placed in the guest: \(error.localizedDescription)")
             return false
         }
     }

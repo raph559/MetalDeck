@@ -198,6 +198,19 @@ STEAMCLIENT = REPO / "SteamClient/src"
 STEAMCLIENT_GLIBC = (2, 17)
 
 
+def verify_steamclient(output):
+    dynamic = subprocess.run(["readelf", "-dW", str(output)], capture_output=True, text=True, check=True).stdout
+    needed = re.findall(r"\(NEEDED\)\s+Shared library: \[(.+?)\]", dynamic)
+    has_textrel = "(TEXTREL)" in dynamic or "TEXTREL" in re.findall(r"\(FLAGS\)\s+(.+)", dynamic)
+    symbols = subprocess.run(["readelf", "-VW", str(output)], capture_output=True, text=True, check=True).stdout
+    versions = {tuple(int(part) for part in found.split(".")) for found in re.findall(r"GLIBC_([0-9.]+)", symbols)}
+    too_new = sorted(version for version in versions if version > STEAMCLIENT_GLIBC)
+    if set(needed) - {"libc.so.6", "libpthread.so.0"} or too_new or has_textrel:
+        output.unlink(missing_ok=True)
+        raise SystemExit(f"{output.name} needs {needed}, glibc {too_new}, textrel={has_textrel}; only PIC libc up to "
+                         f"{'.'.join(map(str, STEAMCLIENT_GLIBC))} is allowed.")
+
+
 def compile_steamclient():
     """Builds build/steamclient.so, MetalDeck's x86-64 Linux library that games load as Steam's, unless current.
     Fails on any compiler output, on a library beyond libc, or on a glibc symbol newer than STEAMCLIENT_GLIBC."""
@@ -216,15 +229,38 @@ def compile_steamclient():
         output.unlink(missing_ok=True)
         print(result.stderr, file=sys.stderr)
         raise SystemExit("steamclient.so failed to build or printed warnings.")
-    dynamic = subprocess.run(["readelf", "-dW", str(output)], capture_output=True, text=True, check=True).stdout
-    needed = re.findall(r"\(NEEDED\)\s+Shared library: \[(.+?)\]", dynamic)
-    symbols = subprocess.run(["readelf", "-VW", str(output)], capture_output=True, text=True, check=True).stdout
-    versions = {tuple(int(part) for part in found.split(".")) for found in re.findall(r"GLIBC_([0-9.]+)", symbols)}
-    too_new = sorted(version for version in versions if version > STEAMCLIENT_GLIBC)
-    if set(needed) - {"libc.so.6", "libpthread.so.0"} or too_new:
+    verify_steamclient(output)
+    stamp.write_text(key)
+    return output
+
+
+def compile_steamclient32():
+    """Builds build/steamclient32.so, MetalDeck's i386 Linux library for 32-bit games (~/.steam/sdk32/steamclient.so)."""
+    output, stamp = BUILD / "steamclient32.so", BUILD / "steamclient32.cmd"
+    sources = sorted(STEAMCLIENT.glob("*.c"))
+    libc32 = Path("/usr/lib32/libc.so.6")
+    if not libc32.exists():
+        raise SystemExit(f"Missing {libc32} (install libc6-i386 to build 32-bit steamclient.so).")
+    inc32 = BUILD / "inc32"
+    (inc32 / "gnu").mkdir(parents=True, exist_ok=True)
+    (inc32 / "gnu/stubs-32.h").touch()
+    # Ubuntu's x86_64 multiarch headers guard 32/64-bit types by __x86_64__; -nostdlib links directly against
+    # /usr/lib32/libc.so.6 without needing gcc-multilib's crti.o/libgcc.a.
+    command = ["gcc", "-m32", "-isystem", str(inc32), "-isystem", "/usr/include/x86_64-linux-gnu",
+               "-std=gnu11", "-O2", "-fPIC", "-shared", "-nostdlib", "-fvisibility=hidden", "-D_FORTIFY_SOURCE=0",
+               "-Wall", "-Wextra", "-Werror", "-Wl,--no-undefined", "-Wl,-z,relro,-z,now", "-Wl,--hash-style=both",
+               "-Wl,-soname,steamclient.so", "-o", str(output), *map(str, sources), str(libc32)]
+    key = shlex.join(command)
+    if unchanged(output, stamp, key, [*sources, *STEAMCLIENT.glob("*.h")]):
+        return output
+    BUILD.mkdir(parents=True, exist_ok=True)
+    stamp.unlink(missing_ok=True)
+    result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+    if result.returncode or result.stderr.strip():
         output.unlink(missing_ok=True)
-        raise SystemExit(f"steamclient.so needs {needed} and glibc {too_new}; only libc up to "
-                         f"{'.'.join(map(str, STEAMCLIENT_GLIBC))} is allowed.")
+        print(result.stderr, file=sys.stderr)
+        raise SystemExit("steamclient32.so failed to build or printed warnings.")
+    verify_steamclient(output)
     stamp.write_text(key)
     return output
 
@@ -260,6 +296,7 @@ def notices(app):
 
 def check():
     compile_steamclient()
+    compile_steamclient32()
     compile_app(BUILD / "MetalDeck")
     print(BUILD / "MetalDeck")
 
@@ -276,6 +313,7 @@ def package(version, build, mesa):
         compile_app(app / "MetalDeck")
         # Staged into the guest root by the app before a session starts, so the root archive stays as it is.
         shutil.copyfile(compile_steamclient(), app / "steamclient.so")
+        shutil.copyfile(compile_steamclient32(), app / "steamclient32.so")
         pinguin.embed_graphics(app)
         pinguin.BUILD.mkdir(parents=True, exist_ok=True)
         pinguin.guest_root(app, mesa)

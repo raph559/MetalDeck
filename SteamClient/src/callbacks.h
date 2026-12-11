@@ -12,7 +12,11 @@ struct md_callback_message {
     uint8_t *data;
     int32_t size;
 };
+#ifdef __i386__
+_Static_assert(sizeof(struct md_callback_message) == 16, "CallbackMsg_t is 16 bytes on i386");
+#else
 _Static_assert(sizeof(struct md_callback_message) == 24, "CallbackMsg_t is 24 bytes on x86-64");
+#endif
 
 // Queues a callback for the game's next Steam_BGetCallback.
 void md_post_callback(int32_t callback, const void *data, uint32_t size);

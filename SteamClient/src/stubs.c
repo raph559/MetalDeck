@@ -6,6 +6,36 @@
 
 #include "account.h"
 
+#ifdef __i386__
+// Entered from a slot's stub with the slot in ecx; on entry esp % 16 == 12, [esp+4] is `this` (or the sret buffer
+// for struct returns, with `this` at [esp+8]). i386 System V pops the hidden sret pointer with `ret $4`.
+__asm__(".text\n"
+        ".globl md_stub_common\n.hidden md_stub_common\n.type md_stub_common,@function\n"
+        "md_stub_common:\n"
+        " sub $4, %esp\n"
+        " push %ecx\n"
+        " push 12(%esp)\n"
+        " call md_stub_answer\n"
+        " add $12, %esp\n"
+        " ret\n"
+        ".globl md_stub_common_flt\n.hidden md_stub_common_flt\n.type md_stub_common_flt,@function\n"
+        "md_stub_common_flt:\n"
+        " sub $4, %esp\n"
+        " push %ecx\n"
+        " push 12(%esp)\n"
+        " call md_stub_answer\n"
+        " add $12, %esp\n"
+        " fldz\n"
+        " ret\n"
+        ".globl md_stub_common_mem\n.hidden md_stub_common_mem\n.type md_stub_common_mem,@function\n"
+        "md_stub_common_mem:\n"
+        " push %ecx\n"
+        " push 12(%esp)\n"
+        " push 12(%esp)\n"
+        " call md_stub_answer_mem\n"
+        " add $12, %esp\n"
+        " ret $4\n");
+#else
 // Entered from a slot's stub with `this` in rdi and the slot in esi (or, for a method returning a struct through
 // memory, the buffer in rdi, `this` in rsi and the slot in edx). Every return register a caller may read is zeroed.
 __asm__(".text\n"
@@ -24,6 +54,7 @@ __asm__(".text\n"
         " call md_stub_answer_mem\n"
         " add $8, %rsp\n"
         " ret\n");
+#endif
 
 static const char empty[1];
 

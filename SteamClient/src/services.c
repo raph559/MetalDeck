@@ -53,9 +53,9 @@ int8_t user_BLoggedOn(void *self) {
     return md_connected() && md_account.online;
 }
 
-uint64_t user_GetSteamID(void *self) {
+md_steam_id user_GetSteamID(void *self) {
     (void)self;
-    return md_account.steam_id;
+    return (md_steam_id){md_account.steam_id};
 }
 
 int8_t user_GetUserDataFolder(void *self, char *buffer, int32_t size) {
@@ -254,9 +254,9 @@ int8_t apps_BIsAppInstalled(void *self, uint32_t app) {
     return md_installed_app(app) != NULL;
 }
 
-uint64_t apps_GetAppOwner(void *self) {
+md_steam_id apps_GetAppOwner(void *self) {
     (void)self;
-    return md_account.steam_id;
+    return (md_steam_id){md_account.steam_id};
 }
 
 int32_t apps_GetAppBuildId(void *self) {
