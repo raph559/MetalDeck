@@ -233,6 +233,10 @@ func downloadLines(_ entry: DownloadEntry, rate: Double?, unit: SpeedUnit = .meg
         switch download.phase {
         case "preparing":
             return DownloadLines(state: "Preparing", done: "Connecting to Steam's servers", pace: "")
+        case resumingPhase:
+            let state = entry.update ? "Resuming update" : "Resuming download"
+            return DownloadLines(state: state, done: download.total > 0 ? part(download.done, of: download.total) : "",
+                                 pace: state)
         case "registering":
             return DownloadLines(state: "Finishing", done: "Adding the game to the library", pace: "")
         case queuedPhase:

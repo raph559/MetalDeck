@@ -48,6 +48,12 @@ func formatSize(bytes: Int64) -> String {
 // `update` says the running download is an update, and `outdated` that an installed game has one to install.
 func installStatus(_ game: Game, download: StoreDownload?, update: Bool = false, outdated: Bool = false) -> String {
     if let download {
+        if download.phase == resumingPhase {
+            let state = update ? "Resuming update" : "Resuming download"
+            return download.total > 0
+                ? "\(state) \(Int(min(download.done, download.total) * 100 / download.total))%"
+                : state
+        }
         return download.total > 0
             ? "\(update ? "Updating" : "Downloading") \(Int(min(download.done, download.total) * 100 / download.total))%"
             : "Preparing \(update ? "update" : "download")"
@@ -882,6 +888,8 @@ func downloadEntries(games: [UInt32: Game], downloads: [UInt32: StoreDownload], 
 
 // The phase a queued update lists with: no download is running for it yet.
 let queuedPhase = "queued"
+// The phase Stores reports while checking files already on disk before resuming a stopped download.
+let resumingPhase = "resuming"
 
 struct DownloadSummary: Equatable {
     let count: Int

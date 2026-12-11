@@ -611,7 +611,11 @@ final class SteamService: ObservableObject {
         var pending = game
         pending.install = .downloading(done: 0, total: game.details.disk)
         installSteamRuntime(for: [pending])
-        download(game.id, name: game.name, total: game.details.disk, listedWhenDone: true)
+        let resuming: (Int64, Int64)? = {
+            if case .downloading(let done, let total) = game.install, done > 0, total > 0 { return (done, total) }
+            return nil
+        }()
+        download(game.id, name: game.name, total: game.details.disk, listedWhenDone: true, resuming: resuming)
     }
 
     // MARK: Play history
@@ -817,7 +821,13 @@ final class SteamService: ObservableObject {
             return
         }
         updateRuns.insert(next)
-        download(next, name: game.name, total: game.details.disk, listedWhenDone: true, update: true)
+        let resuming: (Int64, Int64)? = {
+            if game.updating, case .downloading(let done, let total) = game.install, done > 0, total > 0 {
+                return (done, total)
+            }
+            return nil
+        }()
+        download(next, name: game.name, total: game.details.disk, listedWhenDone: true, update: true, resuming: resuming)
     }
 
     func keptLaunch(for game: Game) -> LaunchEntry? {
@@ -917,12 +927,21 @@ final class SteamService: ObservableObject {
         let runtime = SteamLibrary.installState(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
         guard steamRuntimeNeeded(runtime, games: games) else { return }
         steamRuntimeTried = true
-        download(steamRuntimeAppID, name: steamRuntimeName, total: 0, listedWhenDone: false)
+        let resuming: (Int64, Int64)? = {
+            if case .downloading(let done, let total) = runtime, done > 0, total > 0 { return (done, total) }
+            return nil
+        }()
+        download(steamRuntimeAppID, name: steamRuntimeName, total: 0, listedWhenDone: false, resuming: resuming)
     }
 
-    private func download(_ appid: UInt32, name: String, total: Int64, listedWhenDone: Bool, update: Bool = false) {
+    private func download(_ appid: UInt32, name: String, total: Int64, listedWhenDone: Bool, update: Bool = false,
+                          resuming: (done: Int64, total: Int64)? = nil) {
         let free = freeSpace()
-        downloads[appid] = StoreDownload(done: 0, total: total, phase: "preparing")
+        if let resuming, resuming.done > 0, resuming.total > 0 {
+            downloads[appid] = StoreDownload(done: resuming.done, total: resuming.total, phase: resumingPhase)
+        } else {
+            downloads[appid] = StoreDownload(done: 0, total: total, phase: "preparing")
+        }
         downloadOrder.removeAll { $0 == appid }
         downloadOrder.append(appid)
         completed.removeAll { $0 == appid }

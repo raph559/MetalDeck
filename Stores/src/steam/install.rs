@@ -20,6 +20,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const PHASE_PREPARING: &str = "preparing";
+pub const PHASE_RESUMING: &str = "resuming";
 pub const PHASE_DOWNLOADING: &str = "downloading";
 pub const PHASE_SHARED: &str = "shared";
 pub const PHASE_REGISTERING: &str = "registering";
@@ -203,6 +204,16 @@ impl<'a> Progress<'a> {
         self.emit(self.base.load(Ordering::Relaxed), true);
     }
 
+    fn resume(&self, done: u64, total: u64) {
+        self.total.store(total, Ordering::Relaxed);
+        *self.phase.lock().expect("phase poisoned") = PHASE_RESUMING;
+        self.emit(done, true);
+    }
+
+    fn is_resuming(&self) -> bool {
+        *self.phase.lock().expect("phase poisoned") == PHASE_RESUMING
+    }
+
     /// One report at a time, so the last one says whether a game holds the download.
     fn emit(&self, done: u64, force: bool) {
         let mut last = self.last.lock().expect("progress poisoned");
@@ -257,15 +268,21 @@ impl<'a> Progress<'a> {
         self.base.fetch_add(bytes, Ordering::Relaxed);
     }
 
-    fn on_disk(&self, bytes: u64) {
-        if bytes == 0 {
+    fn on_disk(&self, bytes: u64, next: &'static str) {
+        let was_resuming = self.is_resuming();
+        if !was_resuming && bytes == 0 {
             return;
         }
         let done = self.base.load(Ordering::Relaxed) + bytes;
-        let phase = std::mem::replace(&mut *self.phase.lock().expect("phase poisoned"), PHASE_VERIFYING);
-        self.emit(done, true);
-        *self.phase.lock().expect("phase poisoned") = phase;
-        self.emit(done, true);
+        if was_resuming {
+            *self.phase.lock().expect("phase poisoned") = next;
+            self.emit(done, true);
+        } else {
+            let phase = std::mem::replace(&mut *self.phase.lock().expect("phase poisoned"), PHASE_VERIFYING);
+            self.emit(done, true);
+            *self.phase.lock().expect("phase poisoned") = phase;
+            self.emit(done, true);
+        }
         self.save(done, true);
     }
 }
@@ -279,11 +296,11 @@ fn share(done: u64, total: u64, of: u64) -> u64 {
 }
 
 /// A depot's progress: `write_depot` first reports the bytes it found correct on disk, then the bytes it fetches.
-fn depot_reporter<'p, 'a>(progress: &'p Progress<'a>) -> impl Fn(u64) + Sync + use<'p, 'a> {
+fn depot_reporter<'p, 'a>(progress: &'p Progress<'a>, phase: &'static str) -> impl Fn(u64) + Sync + use<'p, 'a> {
     let first = AtomicBool::new(true);
     move |done| {
         if first.swap(false, Ordering::Relaxed) {
-            progress.on_disk(done);
+            progress.on_disk(done, phase);
         } else {
             progress.depot(done);
         }
@@ -304,9 +321,9 @@ fn servers_for(
 /// A download asked for while a game runs waits for the game's end before anything else, the Steam session it would
 /// use included: the end of the game may reopen the session. False when it was stopped meanwhile. Once a download has
 /// its depots prepared it needs only the CDN, so it waits between depots and inside the writer (`pause`).
-pub fn wait_for_game(pause: &Pause, cancel: &AtomicBool, events: &dyn Events) -> bool {
+pub fn wait_for_game(pause: &Pause, cancel: &AtomicBool, events: &dyn Events, saved: (u64, u64)) -> bool {
     if pause.held() {
-        events.progress(0, 0, PHASE_WAITING);
+        events.progress(saved.0, saved.1, PHASE_WAITING);
         pause.wait(cancel);
     }
     !cancel.load(Ordering::Relaxed)
@@ -329,7 +346,11 @@ pub fn run(
 }
 
 fn run_with(session: &Session, req: &StartRequest, cancel: &AtomicBool, progress: &Progress<'_>) -> Value {
-    progress.phase(PHASE_PREPARING);
+    if let Some((done, total)) = register::saved_progress(&req.game_library, req.app_id) {
+        progress.resume(done, total);
+    } else {
+        progress.phase(PHASE_PREPARING);
+    }
     let log = |line: &str| crate::steam::log(line);
     let cancelled = || cancel.load(Ordering::Relaxed);
 
@@ -480,7 +501,6 @@ fn run_with(session: &Session, req: &StartRequest, cancel: &AtomicBool, progress
         |p: &PreparedDepot| crate::steam::depot_writer::depot_total_bytes(&p.manifest);
     let total: u64 = game_depots.iter().map(|(p, _)| depot_bytes(p)).sum::<u64>()
         + shared_jobs.iter().map(|(p, _)| depot_bytes(p)).sum::<u64>();
-    progress.total.store(total, Ordering::Relaxed);
     if let Some(free) = req.free_bytes {
         let present = folder_bytes(&req.game_library.common_dir(&plan.install_dir));
         if let Some(needed) = space_shortfall(total, present, free) {
@@ -545,7 +565,18 @@ installed_manifests={} contested_paths={}",
             progress.credit(depot_bytes(prepared));
         }
     }
-    progress.phase(PHASE_DOWNLOADING);
+    let saved_bytes = register::saved_progress(&req.game_library, req.app_id)
+        .map(|(done, of)| share(done, of, total))
+        .unwrap_or(0);
+    let credited = progress.base.load(Ordering::Relaxed);
+    if saved_bytes > 0 || (!updating && credited > 0) {
+        let resumed = saved_bytes.max(credited);
+        progress.latest.store(resumed, Ordering::Relaxed);
+        progress.resume(resumed, total);
+    } else {
+        progress.total.store(total, Ordering::Relaxed);
+        progress.phase(PHASE_DOWNLOADING);
+    }
     let game_dir = req.game_library.common_dir(&plan.install_dir);
     for (prepared, _) in &game_depots {
         if journal.is_installed(prepared.depot_id, prepared.manifest_id) {
@@ -557,7 +588,7 @@ installed_manifests={} contested_paths={}",
             return fail("cancelled");
         }
         journal.begin_depot(prepared.depot_id);
-        let report = depot_reporter(progress);
+        let report = depot_reporter(progress, PHASE_DOWNLOADING);
         let installed = installed_before
             .iter()
             .find(|old| holds_installed && old.depot_id == prepared.depot_id)
@@ -605,7 +636,9 @@ installed_manifests={} contested_paths={}",
             progress.credit(depot_bytes(prepared));
         }
     }
-    progress.phase(PHASE_SHARED);
+    if recorded.iter().any(|&done| !done) && !progress.is_resuming() {
+        progress.phase(PHASE_SHARED);
+    }
     for ((prepared, install), &done) in shared_jobs.iter().zip(&recorded) {
         if !done {
             progress.pause.wait(cancel);
@@ -620,7 +653,7 @@ installed_manifests={} contested_paths={}",
         let servers = servers_for(&all_servers, install.from_app_id);
         let target = install.library.common_dir(&install.from_install_dir);
         journal.begin_depot(prepared.depot_id);
-        let report = depot_reporter(progress);
+        let report = depot_reporter(progress, PHASE_SHARED);
         let outcome = download_prepared(
             prepared,
             &servers,
@@ -778,7 +811,7 @@ mod tests {
         progress.total.store(1000, Ordering::Relaxed);
         progress.credit(400);
         progress.phase(PHASE_DOWNLOADING);
-        progress.on_disk(100);
+        progress.on_disk(100, PHASE_DOWNLOADING);
         assert_eq!(
             seen(&recorder),
             vec![
@@ -787,6 +820,52 @@ mod tests {
                 (500, 1000, PHASE_DOWNLOADING.to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn resuming_holds_saved_progress_until_files_on_disk_are_verified() {
+        let recorder = Recorder(Mutex::new(Vec::new()));
+        let saved = Mutex::new(Vec::new());
+        let progress = Progress::new(&recorder);
+        let _ = progress.save.set(Box::new(|done| saved.lock().unwrap().push(done)));
+        progress.resume(830, 1000);
+        progress.latest.store(830, Ordering::Relaxed);
+        progress.on_disk(830, PHASE_DOWNLOADING);
+        assert_eq!(
+            seen(&recorder),
+            vec![
+                (830, 1000, PHASE_RESUMING.to_string()),
+                (830, 1000, PHASE_DOWNLOADING.to_string()),
+            ]
+        );
+        assert_eq!(*saved.lock().unwrap(), vec![830]);
+    }
+
+    #[test]
+    fn resuming_leaves_resuming_even_when_nothing_verifies_on_disk() {
+        let recorder = Recorder(Mutex::new(Vec::new()));
+        let progress = Progress::new(&recorder);
+        progress.resume(500, 1000);
+        progress.on_disk(0, PHASE_DOWNLOADING);
+        assert_eq!(
+            seen(&recorder),
+            vec![
+                (500, 1000, PHASE_RESUMING.to_string()),
+                (0, 1000, PHASE_DOWNLOADING.to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn stopping_while_resuming_keeps_the_saved_progress() {
+        let recorder = Recorder(Mutex::new(Vec::new()));
+        let saved = Mutex::new(Vec::new());
+        let progress = Progress::new(&recorder);
+        let _ = progress.save.set(Box::new(|done| saved.lock().unwrap().push(done)));
+        progress.latest.store(830, Ordering::Relaxed);
+        progress.resume(830, 1000);
+        progress.stopped();
+        assert_eq!(*saved.lock().unwrap(), vec![830]);
     }
 
     #[test]
@@ -896,7 +975,7 @@ mod tests {
     fn a_download_asked_for_during_a_game_says_so_and_starts_when_it_ends() {
         let recorder = Recorder(Mutex::new(Vec::new()));
         let pause = own_pause();
-        assert!(wait_for_game(pause, &AtomicBool::new(false), &recorder));
+        assert!(wait_for_game(pause, &AtomicBool::new(false), &recorder, (0, 0)));
         assert!(seen(&recorder).is_empty(), "no game: nothing to say");
         pause.set(true);
         let ender = std::thread::spawn(move || {
@@ -904,10 +983,10 @@ mod tests {
             pause.set(false);
         });
         let started = Instant::now();
-        assert!(wait_for_game(pause, &AtomicBool::new(false), &recorder));
+        assert!(wait_for_game(pause, &AtomicBool::new(false), &recorder, (400, 1000)));
         ender.join().unwrap();
         assert!(started.elapsed() >= Duration::from_millis(250), "{:?}", started.elapsed());
-        assert_eq!(seen(&recorder), vec![(0, 0, PHASE_WAITING.to_string())]);
+        assert_eq!(seen(&recorder), vec![(400, 1000, PHASE_WAITING.to_string())]);
     }
 
     #[test]
@@ -921,7 +1000,7 @@ mod tests {
             cancel.store(true, Ordering::Relaxed);
         });
         let started = Instant::now();
-        assert!(!wait_for_game(pause, cancel, &recorder));
+        assert!(!wait_for_game(pause, cancel, &recorder, (0, 0)));
         stopper.join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
     }
@@ -932,7 +1011,7 @@ mod tests {
         let progress = Progress::new(&recorder);
         progress.total.store(1000, Ordering::Relaxed);
         progress.phase(PHASE_SHARED);
-        progress.on_disk(0);
+        progress.on_disk(0, PHASE_SHARED);
         assert!(seen(&recorder).iter().all(|(_, _, phase)| phase == PHASE_SHARED));
     }
 }

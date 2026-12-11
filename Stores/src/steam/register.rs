@@ -627,6 +627,22 @@ pub fn record_downloaded(library: &LibraryRoot, app_id: u32, bytes: u64) -> Resu
     kv::write_file(&path, &acf)
 }
 
+/// Saved progress of an interrupted install or started update; None for a fresh or finished one.
+pub fn saved_progress(library: &LibraryRoot, app_id: u32) -> Option<(u64, u64)> {
+    let acf = kv::parse_file(&library.acf_path(app_id))?;
+    let flags = kv::get_u64(&acf, "StateFlags");
+    if state_is_finished(flags) {
+        return None;
+    }
+    // An installed game flagged only as needing an update still holds the old build's byte counts.
+    if flags & STATE_FULLY_INSTALLED != 0 && flags & STATE_UPDATE_STARTED == 0 {
+        return None;
+    }
+    let done = kv::get_u64(&acf, "BytesDownloaded");
+    let total = kv::get_u64(&acf, "BytesToDownload");
+    (done > 0 && total > 0).then(|| (done.min(total), total))
+}
+
 /// Adds (`add = true`) or removes `"<appid>"` in the `apps` block of the entry whose `path` is
 /// `guest_path`, in both copies. Returns how many copies had that entry.
 /// Serializes the read-modify-write of `libraryfolders.vdf` between installs and uninstalls.
@@ -1431,6 +1447,44 @@ mod tests {
         fs::write(staging.join("c.bin"), b"client").unwrap();
         fs::write(library.acf_path(42), "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"6\"\n}\n").unwrap();
         assert_eq!(adopt_staged(&library, 42, "Game"), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_progress_reads_only_interrupted_installs_and_started_updates() {
+        let dir = std::env::temp_dir().join(format!("dd-saved-progress-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let library = LibraryRoot { host: dir.clone(), guest: "/lib".to_string() };
+        assert_eq!(saved_progress(&library, 42), None);
+        let plan = AppPlan {
+            app_id: 42,
+            name: "Game".to_string(),
+            install_dir: "Game".to_string(),
+            depots: vec![crate::steam::plan::PlannedDepot { download: 1000, ..Default::default() }],
+            ..Default::default()
+        };
+        write_started_acf(&library, &plan, 1, 2).unwrap();
+        assert_eq!(saved_progress(&library, 42), None, "zero bytes downloaded yet");
+        record_downloaded(&library, 42, 400).unwrap();
+        assert_eq!(saved_progress(&library, 42), Some((400, 1000)));
+        fs::write(
+            library.acf_path(42),
+            "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"4\"\n\t\"BytesDownloaded\"\t\t\"1000\"\n\t\"BytesToDownload\"\t\t\"1000\"\n}\n",
+        )
+        .unwrap();
+        assert_eq!(saved_progress(&library, 42), None, "finished install");
+        fs::write(
+            library.acf_path(42),
+            "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"6\"\n\t\"BytesDownloaded\"\t\t\"1000\"\n\t\"BytesToDownload\"\t\t\"1000\"\n}\n",
+        )
+        .unwrap();
+        assert_eq!(saved_progress(&library, 42), None, "update required but not started");
+        fs::write(
+            library.acf_path(42),
+            "\"AppState\"\n{\n\t\"StateFlags\"\t\t\"1030\"\n\t\"BytesDownloaded\"\t\t\"650\"\n\t\"BytesToDownload\"\t\t\"1000\"\n}\n",
+        )
+        .unwrap();
+        assert_eq!(saved_progress(&library, 42), Some((650, 1000)));
         let _ = fs::remove_dir_all(&dir);
     }
 }

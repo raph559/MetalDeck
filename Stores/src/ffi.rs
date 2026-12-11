@@ -420,7 +420,8 @@ pub extern "C" fn md_stores_install_app(
         ctx: progress_ctx as usize,
         last: std::sync::Mutex::new(None),
     };
-    if !install::wait_for_game(&crate::pause::GAMEPLAY, &cancel, &events) {
+    let saved = crate::steam::register::saved_progress(&req.game_library, req.app_id).unwrap_or((0, 0));
+    if !install::wait_for_game(&crate::pause::GAMEPLAY, &cancel, &events, saved) {
         return to_c_json(json!({"ok": false, "error": "cancelled"}));
     }
     let Some(live) = session::current() else {
