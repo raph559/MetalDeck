@@ -99,7 +99,20 @@ final class HomeState: ObservableObject {
     @Published var downloadsPlace = DownloadsPlace()
     // Sign-in, Diagnostics or Logs over the home: the controller leaves the home alone meanwhile.
     @Published var cover: HomeCover?
-    var modalOpen: Bool { cover != nil }
+    var modalOpen: Bool { cover != nil || consoleOpen }
+    // About's hidden console, over everything until a tap or a button closes it.
+    @Published var consoleOpen = false
+    private var versionTaps = VersionTaps()
+
+    // From the fourth tap on Version each one ticks; the seventh opens the console.
+    func versionTapped() {
+        if versionTaps.tap(at: Date()) {
+            Feedback.play(.select)
+            consoleOpen = true
+        } else if versionTaps.count >= 4 {
+            Feedback.play(.move)
+        }
+    }
     // The sign-in page's work while the page is up, for the controller.
     weak var signInFlow: SignInFlow?
     // A question over everything on the home, and the answer the controller is on.
@@ -564,6 +577,15 @@ struct HomeScreen: View {
                         .transition(.opacity)
                         .zIndex(5)
                 }
+                if state.consoleOpen {
+                    BootConsole(lines: consoleLines(consoleFacts(library: state.library, playedHere: service.playedHere)),
+                                insets: insets) {
+                        Feedback.play(.back)
+                        state.consoleOpen = false
+                    }
+                    .transition(.opacity)
+                    .zIndex(5.5)
+                }
                 if state.quitting {
                     QuittingView().zIndex(6)
                 }
@@ -573,6 +595,7 @@ struct HomeScreen: View {
             .animation(.easeInOut(duration: 0.35), value: state.page)
             .animation(.easeInOut(duration: 0.35), value: state.section)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.menuOpen)
+            .animation(.easeInOut(duration: 0.3), value: state.consoleOpen)
             .animation(.spring(response: 0.35, dampingFraction: 0.9), value: state.quickOpen)
             .animation(.easeOut(duration: 0.2), value: state.powerOpen)
             .animation(.easeOut(duration: 0.2), value: state.prompt?.id)

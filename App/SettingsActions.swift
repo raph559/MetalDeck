@@ -56,6 +56,10 @@ extension InputRouter {
             }
             state.settingsPlace.fit(rows: rows.count)
             let row = state.settingsPlace.row
+            if rows.indices.contains(row), rows[row].id == "version" {
+                state.versionTapped()
+                return
+            }
             guard rows.indices.contains(row), settingsRowKind(rows[row]) != .info else { return }
             if rows[row].id == limitSettingID {
                 // A value turned off by touch is gone: the controller is on the switch.

@@ -721,6 +721,70 @@ func psButtonPrompt(openSettings: @escaping () -> Void) -> Prompt {
            eyebrow: "Controller")
 }
 
+// About's hidden console: seven taps on Version within a second and a half of each other open it.
+struct VersionTaps {
+    static let needed = 7
+    static let gap: TimeInterval = 1.5
+    private(set) var count = 0
+    private var last: Date?
+
+    // True on the tap that opens the console; the count starts over then, or after a pause.
+    mutating func tap(at now: Date) -> Bool {
+        count = last.map { now.timeIntervalSince($0) <= Self.gap } == true ? count + 1 : 1
+        last = now
+        guard count >= Self.needed else { return false }
+        count = 0
+        last = nil
+        return true
+    }
+}
+
+// What the console prints, from what MetalDeck knows; a figure it doesn't have leaves its line out.
+struct ConsoleFacts {
+    var version: String
+    var device: String
+    var system: String
+    var memoryGB: Int
+    var pinguin: String?
+    var games: Int
+    var installed: Int
+    var playedSeconds: Int
+    var mostPlayed: (name: String, minutes: Int)?
+}
+
+struct ConsoleLine: Equatable {
+    enum Kind: Equatable { case kernel(String), ok, support }
+    let kind: Kind
+    let text: String
+}
+
+func consoleLines(_ facts: ConsoleFacts) -> [ConsoleLine] {
+    var lines = [ConsoleLine(kind: .kernel("0.000000"),
+                             text: "MetalDeck \(facts.version) on \(facts.device), iOS \(facts.system), \(facts.memoryGB) GB")]
+    lines.append(ConsoleLine(kind: .kernel("0.000412"),
+                             text: "Pinguin\(facts.pinguin.map { " " + $0 } ?? ""): x86-64 through FEX, Vulkan and OpenGL on Metal"))
+    lines.append(ConsoleLine(kind: .ok, text: "Reached target Steam library: \(facts.games) games, \(facts.installed) installed."))
+    if facts.playedSeconds >= 60 {
+        lines.append(ConsoleLine(kind: .ok, text: "Played on MetalDeck: \(formatPlaytime(minutes: facts.playedSeconds / 60))."))
+    }
+    if let most = facts.mostPlayed, most.minutes > 0 {
+        lines.append(ConsoleLine(kind: .ok, text: "Most played: \(most.name), \(formatPlaytime(minutes: most.minutes))."))
+    }
+    lines.append(ConsoleLine(kind: .support, text: "Made with ♥ by raph559."))
+    return lines
+}
+
+// The banner under the lines, in figlet's standard font.
+let consoleBanner = [
+    #" __  __      _        _ ____            _    "#,
+    #"|  \/  | ___| |_ __ _| |  _ \  ___  ___| | __"#,
+    #"| |\/| |/ _ \ __/ _` | | | | |/ _ \/ __| |/ /"#,
+    #"| |  | |  __/ || (_| | | |_| |  __/ (__|   < "#,
+    #"|_|  |_|\___|\__\__,_|_|____/ \___|\___|_|\_\"#,
+]
+
+let supportLink = "https://ko-fi.com/raph559"
+
 // How a game ended, from its exit status (128 and a signal's number when a signal ended it, -1 when it never ran) and
 // how long it ran. Only a game the player didn't close is told about.
 enum GameEnd: Equatable {

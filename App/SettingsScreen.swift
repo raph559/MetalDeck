@@ -114,6 +114,10 @@ func settingsSections(_ category: SettingsCategory, state: HomeState, service: S
                 SettingItem(id: "device", symbol: "iphone", title: deviceModel(),
                             note: "iOS \(UIDevice.current.systemVersion)", value: .info(memorySize())),
             ]),
+            SettingsSection(title: "Support", items: [
+                SettingItem(id: supportSettingID, symbol: "heart.fill", title: "Made with love by raph559",
+                            value: .action("Buy me a coffee") { openLink(supportLink) }),
+            ]),
         ]
     }
 }
@@ -133,7 +137,7 @@ private func connectedController() -> SettingItem {
 }
 
 // The model as iOS names it, like iPhone17,1.
-private func deviceModel() -> String {
+func deviceModel() -> String {
     var info = utsname()
     uname(&info)
     let machine = withUnsafeBytes(of: &info.machine) { raw in
@@ -147,8 +151,10 @@ private func memorySize() -> String {
     "\(Int((Double(ProcessInfo.processInfo.physicalMemory) / 1e9).rounded())) GB of memory"
 }
 
+let supportSettingID = "support"
+
 @MainActor
-private func openLink(_ address: String) {
+func openLink(_ address: String) {
     guard let url = URL(string: address) else { return }
     UIApplication.shared.open(url)
 }
@@ -422,6 +428,10 @@ struct SettingsScreen: View {
     // A tap changes the setting as A does, and puts the controller there.
     private func tap(_ item: SettingItem, in items: [SettingItem]) {
         if let index = items.firstIndex(where: { $0.id == item.id }) { state.settingsPlace.focusRow(index) }
+        if item.id == "version" {
+            state.versionTapped()
+            return
+        }
         guard settingsRowKind(item) != .info, item.id != limitSettingID else { return }
         Feedback.play(item.cue)
         item.activate()
@@ -584,7 +594,7 @@ private struct SettingsRow: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: s(42), height: s(42))
-                .foregroundStyle(Color(hex: 0x40a6f3))
+                .foregroundStyle(Color(hex: item.id == supportSettingID ? 0xff4d6d : 0x40a6f3))
                 .padding(.leading, s(37))
                 .padding(.trailing, s(29))
         }
@@ -656,6 +666,19 @@ struct SettingsControl: View {
                     forward: stepChoice(index, by: 1, enabled: enabled) != index)
         case .level(let level, _):
             stepper("\(Int((level * 100).rounded()))%", back: level > 0, forward: level < 1)
+        case .action(let text, _) where item.id == supportSettingID:
+            HStack(spacing: s(14)) {
+                Image(systemName: "cup.and.saucer.fill")
+                Text(text ?? "").lineLimit(1)
+            }
+            .font(.system(size: s(30), weight: .bold))
+            .tracking(s.closing(30))
+            .foregroundStyle(Color(hex: 0x2a1a0c))
+            .padding(.leading, s(22))
+            .padding(.trailing, s(26))
+            .frame(height: s(63))
+            .background(Capsule().fill(LinearGradient(colors: [Color(hex: 0xffd54a), Color(hex: 0xffb21f)],
+                                                      startPoint: .top, endPoint: .bottom)))
         case .action(let text, _):
             if let text {
                 ValuePill(layout: s, leading: 27, trailing: 26, spacing: 20) {

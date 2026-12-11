@@ -301,7 +301,10 @@ final class InputRouter: HomeActions {
         case .boot:
             state.endBoot()
         case .modal:
-            if let flow = state.signInFlow {
+            if state.consoleOpen {
+                Feedback.play(.back)
+                state.consoleOpen = false
+            } else if let flow = state.signInFlow {
                 flow.press(button)
             } else if button == .b {
                 state.cover = nil

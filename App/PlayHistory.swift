@@ -47,6 +47,9 @@ struct PlayHistory: Codable, Equatable {
     private(set) var accounts: [String: Account] = [:]
     private(set) var running: PlaySession?
 
+    // Everything the account signed in played on this device, in seconds.
+    var secondsHere: Int { accounts[account]?.here.values.reduce(0) { $0 + $1.seconds } ?? 0 }
+
     // A longer gap between two sightings of the game is MetalDeck suspended, not the game played.
     static let longestGap: TimeInterval = 60
     // How long after a session ends Steam has had time to count it in its figure, when it was told about it.

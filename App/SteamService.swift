@@ -611,6 +611,8 @@ final class SteamService: ObservableObject {
         library.adding(plays)
     }
 
+    var playedHere: Int { plays.secondsHere }
+
     // Written before going on: MetalDeck may be closed right after.
     private func savePlays() {
         let (kept, url) = (plays, Self.playsURL)
