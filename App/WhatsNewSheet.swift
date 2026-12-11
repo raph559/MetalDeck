@@ -5,7 +5,7 @@ extension HomeState {
 
     // After an update, once the home is in front.
     func offerWhatsNew(launchedBefore: Bool) {
-        let content = whatsNewContent, defaults = UserDefaults.standard, key = "whatsNewSeen"
+        let content = whatsNewContent, defaults = UserDefaults.standard, key = "whatsNewShown"
         switch whatsNewOffer(current: content.current, seen: defaults.string(forKey: key), launchedBefore: launchedBefore,
                              hasHighlights: !content.currentHighlights.isEmpty) {
         case .none:
@@ -124,18 +124,22 @@ struct WhatsNewSheet: View {
             let top = max(insets.top, 18 * u), bottom = max(insets.bottom, 18 * u)
             let width = min(size.width - left - right, 761 * u), height = min(size.height - top - bottom, 461 * u)
             ZStack {
-                MenuBlur(shown: true, delay: 0, strength: 0.3)
+                MenuBlur(shown: entered, delay: 0, strength: 0.3)
                     .allowsHitTesting(false)
                 Color(hex: 0x080a10, opacity: 0.45)
+                    .opacity(entered ? 1 : 0)
+                    .animation(.easeOut(duration: 0.35), value: entered)
                     .contentShape(Rectangle())
                     .onTapGesture { state.closeWhatsNew() }
+                // The sheet rises out of the home, settles, and a light runs along its rim.
                 sheet(u: u, width: width, height: height)
                     .frame(width: width, height: height)
-                    .position(x: left + (size.width - left - right) / 2, y: top + (size.height - top - bottom) / 2)
-                    .scaleEffect(entered || calm ? 1 : 0.96)
+                    .scaleEffect(entered || calm ? 1 : 0.9)
+                    .offset(y: entered || calm ? 0 : 40 * u)
                     .opacity(entered ? 1 : 0)
-                    .animation(calm ? .easeOut(duration: 0.25) : .spring(response: 0.45, dampingFraction: 0.86),
+                    .animation(calm ? .easeOut(duration: 0.25) : .spring(response: 0.6, dampingFraction: 0.78).delay(0.05),
                                value: entered)
+                    .position(x: left + (size.width - left - right) / 2, y: top + (size.height - top - bottom) / 2)
             }
             .frame(width: size.width, height: size.height)
         }
@@ -162,6 +166,7 @@ struct WhatsNewSheet: View {
         .frame(width: width, height: height)
         .background(shape.fill(Color(hex: 0x10141d, opacity: 0.9)))
         .overlay(shape.strokeBorder(Color.white.opacity(0.12), lineWidth: 1))
+        .overlay(Sweep(delay: 0.4, length: 1.2) { shape.strokeBorder(Color(hex: 0xa8dcff, opacity: 0.9), lineWidth: 1.5 * u) })
         .clipShape(shape)
         .shadow(color: .black.opacity(0.6), radius: 32 * u, y: 24 * u)
     }
@@ -186,11 +191,44 @@ private struct FocusRing: ViewModifier {
     }
 }
 
+// A band of light crossing what it draws once, from left to right; nothing with Reduce Motion.
+private struct Sweep<Content: View>: View {
+    let delay: Double
+    var length: Double = 0.9
+    @ViewBuilder let content: Content
+    @State private var phase: CGFloat = -0.5
+    @Environment(\.accessibilityReduceMotion) private var calm
+
+    var body: some View {
+        content
+            .mask {
+                GeometryReader { geometry in
+                    LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: geometry.size.width * 0.4)
+                        .offset(x: phase * geometry.size.width)
+                }
+            }
+            .opacity(calm || phase >= 1.1 ? 0 : 1)
+            .allowsHitTesting(false)
+            .onAppear {
+                guard !calm else { return }
+                withAnimation(.easeInOut(duration: length).delay(delay)) { phase = 1.1 }
+            }
+    }
+}
+
+// The highlights come in one after another as the sheet settles: the logo, the title, each line, then the buttons.
 private struct HighlightsPage: View {
     @ObservedObject var state: HomeState
     @ObservedObject var pad: PadInput
     let u: CGFloat
     let narrow: Bool
+    @State private var entered = false
+    @Environment(\.accessibilityReduceMotion) private var calm
+
+    private func arrive(_ delay: Double, x: CGFloat = 0, y: CGFloat = 0) -> Entrance {
+        Entrance(shown: entered, offset: CGSize(width: x * u, height: y * u), delay: delay, calm: calm)
+    }
 
     private var content: WhatsNewContent { state.whatsNewContent }
     private var focus: Int? { pad.connected ? state.whatsNew?.focus : nil }
@@ -203,6 +241,7 @@ private struct HighlightsPage: View {
                 buttons
             }
             .padding(24 * u)
+            .onAppear { entered = true }
         } else {
             HStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -224,33 +263,49 @@ private struct HighlightsPage: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .onAppear { entered = true }
         }
     }
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: 0) {
-            BrandMark().frame(width: 26 * u, height: 28 * u).padding(.bottom, 16 * u)
+            BrandMark()
+                .frame(width: 26 * u, height: 28 * u)
+                .scaleEffect(entered || calm ? 1 : 0.4)
+                .animation(calm ? nil : .spring(response: 0.5, dampingFraction: 0.6).delay(0.2), value: entered)
+                .modifier(arrive(0.2))
+                .padding(.bottom, 16 * u)
             HStack(spacing: 6 * u) {
                 Image(systemName: "sparkle").font(.system(size: 10.5 * u, weight: .semibold))
+                    .rotationEffect(.degrees(entered || calm ? 0 : -140))
+                    .scaleEffect(entered || calm ? 1 : 0.1)
+                    .animation(calm ? nil : .spring(response: 0.7, dampingFraction: 0.55).delay(0.3), value: entered)
                 Text("WHAT'S NEW").font(.system(size: 10.5 * u, weight: .semibold)).tracking(2 * u)
+                    .overlay(Sweep(delay: 0.75) {
+                        Text("WHAT'S NEW").font(.system(size: 10.5 * u, weight: .semibold)).tracking(2 * u)
+                            .foregroundStyle(.white)
+                    })
             }
             .foregroundStyle(WhatsNewSheet.blue)
+            .modifier(arrive(0.26, y: 8))
             Text("MetalDeck \(releaseName(content.current))")
                 .font(.system(size: 31 * u, weight: .bold))
                 .tracking(-0.7 * u)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .padding(.top, 5 * u)
+                .modifier(arrive(0.3, y: 12))
             Text("Version \(content.current)")
                 .font(.system(size: 11.8 * u, weight: .medium))
                 .foregroundStyle(Color(hex: 0x7f8a9e))
                 .padding(.top, 8 * u)
+                .modifier(arrive(0.36, y: 8))
         }
     }
 
     private var list: some View {
         VStack(alignment: .leading, spacing: 15 * u) {
-            ForEach(Array(content.currentHighlights.enumerated()), id: \.offset) { _, item in
+            ForEach(Array(content.currentHighlights.enumerated()), id: \.offset) { index, item in
                 HStack(alignment: .top, spacing: 13 * u) {
                     Image(systemName: item.symbol)
                         .font(.system(size: 15 * u, weight: .medium))
@@ -260,6 +315,9 @@ private struct HighlightsPage: View {
                             .fill(Color(hex: 0x40a6f3, opacity: 0.12)))
                         .overlay(RoundedRectangle(cornerRadius: 9 * u, style: .continuous)
                             .strokeBorder(Color(hex: 0x6ec3ff, opacity: 0.18), lineWidth: 1))
+                        .scaleEffect(entered || calm ? 1 : 0.5)
+                        .animation(calm ? nil : .spring(response: 0.45, dampingFraction: 0.6).delay(0.4 + 0.08 * Double(index)),
+                                   value: entered)
                     VStack(alignment: .leading, spacing: 2.5 * u) {
                         Text(item.title)
                             .font(.system(size: 13.8 * u, weight: .semibold))
@@ -271,6 +329,7 @@ private struct HighlightsPage: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .modifier(arrive(0.38 + 0.08 * Double(index), x: 22))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -292,6 +351,9 @@ private struct HighlightsPage: View {
                 .background(RoundedRectangle(cornerRadius: 11 * u, style: .continuous)
                     .fill(LinearGradient(colors: [Color(hex: 0x3ec0fa), Color(hex: 0x2786f0)], startPoint: .leading,
                                          endPoint: .trailing)))
+                .overlay(Sweep(delay: 1.05, length: 0.7) {
+                    RoundedRectangle(cornerRadius: 11 * u, style: .continuous).fill(Color.white.opacity(0.4))
+                })
                 .modifier(FocusRing(shown: focus == 0, radius: 11 * u, u: u))
                 .contentShape(Rectangle())
             }
@@ -314,6 +376,7 @@ private struct HighlightsPage: View {
             }
             .buttonStyle(PressStyle())
         }
+        .modifier(arrive(0.6, y: 14))
     }
 }
 

@@ -166,8 +166,6 @@ final class InputRouter: HomeActions {
         root.onScreenChange = { [weak self] in self?.screenChanged() }
         state.actions = self
         updateGuestInput()
-        // With the startup animation off, startupEnded never comes.
-        if !state.booting { offerWhatsNew() }
     }
 
     private var screen: ScreenContent {
@@ -460,11 +458,16 @@ final class InputRouter: HomeActions {
         offerPSButtonHelp()
     }
 
-    // A launch before this one left its log behind: a first install has nothing new to tell.
+    // Once the home is in front, a moment after the startup has faded. A launch before this one left its log behind:
+    // a first install has nothing new to tell.
     func offerWhatsNew() {
-        guard screen == .none, state.prompt == nil, !state.modalOpen else { return }
-        let previous = MetalSessionController.engine.supportDirectory()?.appendingPathComponent("MetalDeck.previous.log")
-        state.offerWhatsNew(launchedBefore: previous.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            guard let self, self.screen == .none, !self.state.booting, !self.state.bootFading, self.state.prompt == nil,
+                  !self.state.modalOpen, self.state.section == .home, self.state.page == nil else { return }
+            let support = MetalSessionController.engine.supportDirectory()
+            let previous = support?.appendingPathComponent("MetalDeck.previous.log")
+            self.state.offerWhatsNew(launchedBefore: previous.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
+        }
     }
 
     private func guide(_ gesture: GuideGesture) {

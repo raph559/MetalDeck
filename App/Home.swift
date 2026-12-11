@@ -67,6 +67,8 @@ public final class MDHome: NSObject {
         Feedback.prepare()
         StartupClock.mark("sounds")
         state.startBoot()
+        // With the startup animation off, the home is the first thing shown.
+        if !state.booting { DispatchQueue.main.async { [weak state] in state?.actions?.startupEnded() } }
         StartupClock.mark("built")
         return root
     }
