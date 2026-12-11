@@ -55,8 +55,8 @@ extension DownloadEntry {
         }
     }
 
-    // Steam's runtime is not a game of the library: it has no page.
-    var hasPage: Bool { game.id != steamRuntimeAppID }
+    // Steam's runtimes are not games of the library: they have no page.
+    var hasPage: Bool { !isSteamRuntime(game.id) }
 
     // An update waiting its turn: X takes it out of the queue.
     var queued: Bool {

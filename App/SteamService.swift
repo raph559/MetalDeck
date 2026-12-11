@@ -116,7 +116,7 @@ final class SteamService: ObservableObject {
     private var padGame: (id: UInt32, steam: TouchFamily)?
     // The game the player closed, so its end isn't taken for a crash.
     private var closeAsked: UInt32?
-    private var steamRuntimeTried = false
+    private var steamRuntimesTried: Set<UInt32> = []
     private var sessionWatch: Task<Void, Never>?
     private var sessionTriggers: Set<AnyCancellable> = []
     // When the session was last opened again by itself, on the uptime clock.
@@ -400,8 +400,8 @@ final class SteamService: ObservableObject {
               !updateInProgress(game.id)
         else { return false }
         // A session started now would find the runtime half written.
-        if downloads[steamRuntimeAppID] != nil {
-            notice = .problem("\(steamRuntimeName) is still downloading. \(game.name) can start once it is installed.")
+        if let running = steamRuntimes.first(where: { downloads[$0.id] != nil }) {
+            notice = .problem("\(running.name) is still downloading. \(game.name) can start once it is installed.")
             return false
         }
         return true
@@ -888,14 +888,17 @@ final class SteamService: ObservableObject {
         return (state, build, !(entries ?? []).isEmpty)
     }
 
-    // The space installing the game takes, with the runtime when it comes too, and the space left for it.
+    // The space installing the game takes, with the runtimes when they come too, and the space left for it.
     func installSpace(for game: Game) -> InstallSpace {
         var pending = game
         pending.install = .downloading(done: 0, total: game.details.disk)
-        let runtime = SteamLibrary.installState(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
-        let withRuntime = storeState.isSignedIn && !steamRuntimeTried && steamRuntimeNeeded(runtime, games: [pending])
+        let runtimeBytes: Int64 = storeState.isSignedIn ? steamRuntimes.reduce(0) { sum, runtime in
+            guard !steamRuntimesTried.contains(runtime.id) else { return sum }
+            let state = SteamLibrary.installState(appid: runtime.id, steamRoot: steamRootURL, guestRoot: guestRoot)
+            return sum + (steamRuntimeNeeded(state, games: [pending]) ? runtime.disk : 0)
+        } : 0
         let total = (try? guestRoot.resourceValues(forKeys: [.volumeTotalCapacityKey]))?.volumeTotalCapacity
-        return InstallSpace(game: game.details.disk, runtime: withRuntime ? steamRuntimeDisk : 0, free: freeSpace(),
+        return InstallSpace(game: game.details.disk, runtime: runtimeBytes, free: freeSpace(),
                             total: total.flatMap { $0 > 0 ? Int64($0) : nil })
     }
 
@@ -906,7 +909,8 @@ final class SteamService: ObservableObject {
               free > 0 else { return nil }
         let pending = downloads.reduce(Int64(0)) { sum, entry in
             let (appid, download) = entry
-            let total = download.total > 0 ? download.total : appid == steamRuntimeAppID ? steamRuntimeDisk : 0
+            let fallback = steamRuntimes.first { $0.id == appid }?.disk ?? 0
+            let total = download.total > 0 ? download.total : fallback
             return sum + max(0, total - download.done)
         }
         return max(0, free - pending)
@@ -921,17 +925,21 @@ final class SteamService: ObservableObject {
         queueFoundUpdates()
     }
 
-    // Once each time MetalDeck opens: a failed or cancelled runtime download is not started again behind the player.
+    // Once per runtime each time MetalDeck opens: a failed or cancelled runtime download is not started again behind
+    // the player.
     private func installSteamRuntime(for games: [Game]) {
-        guard storeState.isSignedIn, !steamRuntimeTried else { return }
-        let runtime = SteamLibrary.installState(appid: steamRuntimeAppID, steamRoot: steamRootURL, guestRoot: guestRoot)
-        guard steamRuntimeNeeded(runtime, games: games) else { return }
-        steamRuntimeTried = true
-        let resuming: (Int64, Int64)? = {
-            if case .downloading(let done, let total) = runtime, done > 0, total > 0 { return (done, total) }
-            return nil
-        }()
-        download(steamRuntimeAppID, name: steamRuntimeName, total: 0, listedWhenDone: false, resuming: resuming)
+        guard storeState.isSignedIn else { return }
+        for runtime in steamRuntimes {
+            guard !steamRuntimesTried.contains(runtime.id), downloads[runtime.id] == nil else { continue }
+            let state = SteamLibrary.installState(appid: runtime.id, steamRoot: steamRootURL, guestRoot: guestRoot)
+            guard steamRuntimeNeeded(state, games: games) else { continue }
+            steamRuntimesTried.insert(runtime.id)
+            let resuming: (Int64, Int64)? = {
+                if case .downloading(let done, let total) = state, done > 0, total > 0 { return (done, total) }
+                return nil
+            }()
+            download(runtime.id, name: runtime.name, total: 0, listedWhenDone: false, resuming: resuming)
+        }
     }
 
     private func download(_ appid: UInt32, name: String, total: Int64, listedWhenDone: Bool, update: Bool = false,
@@ -996,11 +1004,12 @@ final class SteamService: ObservableObject {
                 switch outcome {
                 case .ok:
                     if listedWhenDone { self.completed.insert(appid, at: 0) }
-                    if appid == steamRuntimeAppID { self.restartStaleSession() }
+                    if isSteamRuntime(appid) { self.restartStaleSession() }
                     if self.notice?.kind != .problem { self.notice = .done("\(name) is \(update ? "updated" : "installed")") }
                 case .cancelled:
-                    break
+                    if isSteamRuntime(appid), self.sessionStale { self.restartStaleSession() }
                 case .failed(let err):
+                    if isSteamRuntime(appid), self.sessionStale { self.restartStaleSession() }
                     self.notice = .problem(installErrorText(err, name: name, updating: update))
                 }
                 self.startNextUpdate()
@@ -1026,7 +1035,7 @@ final class SteamService: ObservableObject {
     // Cancel: a game's download stops if it runs, then its files go as an uninstalled game's do.
     func cancelDownload(_ game: Game) {
         let appid = game.id
-        guard appid != steamRuntimeAppID, !cancelling.contains(appid), !uninstalling.contains(appid) else { return }
+        guard !isSteamRuntime(appid), !cancelling.contains(appid), !uninstalling.contains(appid) else { return }
         // An update only stops: the game stays installed at the build it has, and the update waits to be resumed.
         if game.updating || updateInProgress(appid) {
             cancelInstall(appid)
@@ -1223,9 +1232,10 @@ final class SteamService: ObservableObject {
 
     private func restartStaleSession() {
         sessionStale = true
-        guard playing == nil, launching == nil, window != nil else { return }
+        guard playing == nil, launching == nil, window != nil,
+              !steamRuntimes.contains(where: { downloads[$0.id] != nil }) else { return }
         sessionStale = false
-        log?("MetalDeck: restarting the game session for \(steamRuntimeName)")
+        log?("MetalDeck: restarting the game session for Steam Linux Runtime")
         suspend { [weak self] in self?.startSession() }
     }
 

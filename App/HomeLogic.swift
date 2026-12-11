@@ -654,10 +654,12 @@ struct DownloadEntry: Identifiable {
     }
 }
 
-// Steam's Linux runtime 4, a tool every account owns: the PC libraries Pinguin runs Linux games with. The Steam client
-// installs it with the first game that needs it; MetalDeck installs games itself, so it installs the runtime too.
+// Steam's Linux runtimes, tools every account owns: 4.0 is the base x86 root and 1.0 (scout) fills in the legacy
+// 32-bit and 64-bit libraries older Linux games link against. MetalDeck installs games itself, so it installs both.
 let steamRuntimeAppID: UInt32 = 4183110
 let steamRuntimeName = "Steam Linux Runtime 4.0"
+let steamScoutAppID: UInt32 = 1070560
+let steamScoutName = "Steam Linux Runtime 1.0 (scout)"
 
 func steamRuntimeNeeded(_ runtime: InstallState, games: [Game]) -> Bool {
     if case .installed = runtime { return false }
@@ -668,8 +670,18 @@ func steamRuntimeNeeded(_ runtime: InstallState, games: [Game]) -> Bool {
     }
 }
 
-// What the runtime takes on disk once installed, for the space an install asks for before its exact size is known.
+// What each runtime takes on disk once installed, for the space an install asks for before its exact size is known.
 let steamRuntimeDisk: Int64 = 711_000_000
+let steamScoutDisk: Int64 = 240_000_000
+
+let steamRuntimes: [(id: UInt32, name: String, disk: Int64)] = [
+    (steamRuntimeAppID, steamRuntimeName, steamRuntimeDisk),
+    (steamScoutAppID, steamScoutName, steamScoutDisk),
+]
+
+func isSteamRuntime(_ appid: UInt32) -> Bool {
+    steamRuntimes.contains { $0.id == appid }
+}
 
 // The space an install takes, asked before it starts as Steam does. The game's size is 0 when Steam doesn't say and the
 // free space nil when iOS doesn't: neither blocks, and the installer checks again with the exact size.
@@ -843,11 +855,13 @@ func installErrorText(_ error: String, name: String, updating: Bool = false) -> 
     return "Could not \(updating ? "update" : "install") \(name): \(error)"
 }
 
-// The library with the runtime in it, so its download lists like a game's. It is not a game the home shows.
+// The library with the runtimes in it, so their downloads list like a game's. They are not games the home shows.
 func withSteamRuntime(_ games: [UInt32: Game]) -> [UInt32: Game] {
     var games = games
-    games[steamRuntimeAppID] = Game(id: steamRuntimeAppID, name: steamRuntimeName, art: GameArt(),
-                                    lastPlayed: nil, playtimeMinutes: 0, install: .notInstalled, launch: nil)
+    for runtime in steamRuntimes {
+        games[runtime.id] = Game(id: runtime.id, name: runtime.name, art: GameArt(),
+                                 lastPlayed: nil, playtimeMinutes: 0, install: .notInstalled, launch: nil)
+    }
     return games
 }
 
