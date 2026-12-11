@@ -1,5 +1,6 @@
 import Combine
 import UIKit
+import os
 
 // A line over the home for a few seconds: something that went wrong, or a download that finished.
 struct Notice: Equatable {
@@ -144,7 +145,7 @@ final class SteamService: ObservableObject {
     // The game session picks its x86 libraries when it starts; one started before the runtime was installed is stale.
     private var sessionStale = false
     private var plays: PlayHistory
-    private var interruptedGame: UInt32?
+    private var interruptedGame: PlaySession?
     private var playWatch: Task<Void, Never>?
     // One writer, so an older history never lands over a newer one.
     private static let playsWriter = DispatchQueue(label: "metaldeck.plays", qos: .utility)
@@ -198,6 +199,9 @@ final class SteamService: ObservableObject {
             .store(in: &sessionTriggers)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.checkSession(.active) }
+            .store(in: &sessionTriggers)
+        NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)
+            .sink { [weak self] _ in self?.recordGameMemory(warning: true) }
             .store(in: &sessionTriggers)
     }
 
@@ -503,7 +507,7 @@ final class SteamService: ObservableObject {
             pinguin_gamepad_set_guest_pad(true)
             session.endGameScreen()
             endSteamGame()
-            notice = .problem("\(game.name) didn't start. The log has the details.")
+            if let prompt = gameEndPrompt(game, end: .didNotStart) { ask?(prompt) }
             return
         }
         playingSince = started
@@ -545,6 +549,7 @@ final class SteamService: ObservableObject {
             var shownAt: Double?
             while !Task.isCancelled {
                 guard let self, let load = self.engine.steamGameLoad() else { break }
+                self.recordGameMemory()
                 // A game that stays under 20 frames a second would keep the label over it and this loop for good.
                 if self.playing == game.id {
                     let since = shownAt ?? load.seconds
@@ -585,13 +590,14 @@ final class SteamService: ObservableObject {
 
     private func closeFailedLaunch(_ game: Game) {
         closingFailedLaunch = true
+        let detail = launchFailure.detail(at: now)
         loading = "Startup failed. Closing the game…"
         log?("MetalDeck: closing \(game.name) after a fatal launch error and 5 s without progress")
         _ = engine.stopSteamGame { [weak self] ended in
             guard !ended, let self, self.closingFailedLaunch, self.launching == game.id, !self.stopAsked else { return }
             self.stopLoadingWatch()
             self.launching = nil
-            if let prompt = gameEndPrompt(game, end: .stillRunning) { self.ask?(prompt) }
+            if let prompt = gameEndPrompt(game, end: .stillRunning, detail: detail) { self.ask?(prompt) }
         }
     }
 
@@ -642,6 +648,7 @@ final class SteamService: ObservableObject {
                             initialXFrames: UInt64) {
         let starting = launching == game.id
         let failedStart = closingFailedLaunch && starting
+        let detail = starting ? launchFailure.detail(at: now) : nil
         let silent = stopAsked || closeAsked == game.id || (closingFailedLaunch && !starting)
         closingFailedLaunch = false
         let drewFrames = session.gameFrames > initialGPUFrames || session.xFrames >= initialXFrames + 10
@@ -676,7 +683,7 @@ final class SteamService: ObservableObject {
                 guard let self else { return }
                 self.ask?(steamForGamesNotice(self))
             })
-        } else if let prompt = gameEndPrompt(game, end: end) {
+        } else if let prompt = gameEndPrompt(game, end: end, detail: detail) {
             ask?(prompt)
         }
         endPlay(started: status != -1)
@@ -714,7 +721,7 @@ final class SteamService: ObservableObject {
     init() {
         plays = PlayHistory.read(Self.playsURL)
         if let session = plays.running {
-            interruptedGame = session.appid
+            interruptedGame = session
             plays.close()
             try? plays.write(Self.playsURL)
         }
@@ -746,6 +753,15 @@ final class SteamService: ObservableObject {
         savePlays()
     }
 
+    private func recordGameMemory(warning: Bool = false) {
+        guard plays.running != nil else { return }
+        let available = Int(os_proc_available_memory() / 1_048_576)
+        if plays.recordMemory(availableMiB: available, warning: warning) {
+            log?("MetalDeck: game memory: \(available) MiB left, system warning \(warning)")
+            savePlays()
+        }
+    }
+
     private func watchPlay() {
         playWatch?.cancel()
         playWatch = Task { @MainActor [weak self] in
@@ -753,6 +769,7 @@ final class SteamService: ObservableObject {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
                 guard let self, !Task.isCancelled else { return }
                 self.plays.stillRunning(at: Date())
+                _ = self.plays.recordMemory(availableMiB: Int(os_proc_available_memory() / 1_048_576))
                 // Off the main thread while the game runs.
                 let (kept, url) = (self.plays, Self.playsURL)
                 Self.playsWriter.async { try? kept.write(url) }
@@ -1005,9 +1022,10 @@ final class SteamService: ObservableObject {
     func libraryRead(_ library: Library) {
         installSteamRuntime(for: Array(library.games.values))
         lastLibrary = library
-        if let appid = interruptedGame, let game = library.games[appid] {
+        if let previous = interruptedGame, let game = library.games[previous.appid] {
             interruptedGame = nil
-            if !gameRunning, launching == nil, let prompt = gameEndPrompt(game, end: .interrupted) {
+            if !gameRunning, launching == nil,
+               let prompt = gameEndPrompt(game, end: .interrupted, lowMemory: previous.lowMemory == true) {
                 log?("MetalDeck: previous session interrupted while playing \(game.name)")
                 ask?(prompt)
             }

@@ -32,6 +32,7 @@ struct PlaySession: Codable, Equatable {
     var seen: Date
     var seconds: TimeInterval = 0
     var told = false
+    var lowMemory: Bool?
 }
 
 // What was played, by Steam account: Steam's last answer and MetalDeck's own record. MetalDeck runs games without
@@ -74,6 +75,16 @@ struct PlayHistory: Codable, Equatable {
 
     mutating func steamHeard(_ appid: UInt32) {
         if running?.appid == appid { running?.told = true }
+    }
+
+    // Save transitions only. A small recovery near the threshold shouldn't rewrite the history every second.
+    mutating func recordMemory(availableMiB: Int, warning: Bool = false) -> Bool {
+        guard let session = running else { return false }
+        let previous = session.lowMemory == true
+        let low = warning || availableMiB < (previous ? 384 : 256)
+        guard previous != low else { return false }
+        running?.lowMemory = low
+        return true
     }
 
     mutating func stillRunning(at now: Date) {

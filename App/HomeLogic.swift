@@ -877,20 +877,23 @@ let consoleBanner = [
 
 let supportLink = "https://ko-fi.com/raph559"
 
-// How a game ended, from its exit status (128 and a signal's number when a signal ended it, -1 when it never ran) and
-// how long it ran. Only a game the player didn't close is told about.
+// Pinguin returns a Linux wait status. A launch script can also report its child's signal as exit code 128 + signal.
 enum GameEnd: Equatable {
-    case quit, didNotStart, closedAtOnce, crashed(signal: Int32)
+    case quit, didNotStart, closedAtOnce, crashed(signal: Int32), exited(code: Int32)
     case failedLaunch, stillRunning, interrupted
 
     init(status: Int32, seconds: Double, closedByPlayer: Bool, beforeFirstFrame: Bool = false) {
-        if closedByPlayer {
-            self = .quit
-        } else if status == -1 {
-            self = .didNotStart
-        } else if status > 128 && status < 128 + 65 {
-            self = .crashed(signal: status - 128)
-        } else if beforeFirstFrame && status != 0 {
+        guard !closedByPlayer else { self = .quit; return }
+        guard status >= 0 else { self = .didNotStart; return }
+        let signal = status & 0x7f
+        let code = (status >> 8) & 0xff
+        if (1...64).contains(signal) {
+            self = .crashed(signal: signal)
+        } else if (129...192).contains(code) {
+            self = .crashed(signal: code - 128)
+        } else if code != 0 {
+            self = .exited(code: code)
+        } else if beforeFirstFrame {
             self = .didNotStart
         } else if seconds < 5 {
             self = .closedAtOnce
@@ -900,28 +903,57 @@ enum GameEnd: Equatable {
     }
 }
 
-// What the player is told when a game ends on its own, over the home it came back to; nothing after a quit.
-func gameEndPrompt(_ game: Game, end: GameEnd) -> Prompt? {
+private func signalMessage(_ signal: Int32) -> String {
+    switch signal {
+    case 4: return "The game tried to run an invalid instruction (SIGILL)."
+    case 6: return "The game aborted after a fatal error (SIGABRT)."
+    case 7: return "The game couldn't access mapped memory (SIGBUS)."
+    case 8: return "A calculation failed in the game (SIGFPE)."
+    case 9: return "The game was forcibly stopped (SIGKILL)."
+    case 11: return "The game tried to access an invalid memory address (SIGSEGV)."
+    case 15: return "The game received a termination request (SIGTERM)."
+    default: return "The game stopped after receiving Linux signal \(signal)."
+    }
+}
+
+func gameEndPrompt(_ game: Game, end: GameEnd, detail: String? = nil, lowMemory: Bool = false) -> Prompt? {
     let question: String
-    var message = "The log has the details."
+    let message: String
     switch end {
     case .quit: return nil
-    case .didNotStart: question = "\(game.name) didn't start."
-    case .closedAtOnce: question = "\(game.name) closed right after it started."
-    case .crashed: question = "\(game.name) crashed."
+    case .didNotStart:
+        question = "\(game.name) couldn't start."
+        message = detail ?? "The session ended before the game appeared. Check the log in Settings → Diagnostics."
+    case .closedAtOnce:
+        question = "\(game.name) exited unexpectedly."
+        message = detail ?? "The game exited within five seconds without reporting an error (exit code 0)."
+    case .crashed(let signal):
+        question = "\(game.name) crashed."
+        message = signalMessage(signal) + (detail.map { " \($0)" } ?? "")
+    case .exited(let code):
+        question = "\(game.name) returned an error."
+        let reason: String
+        switch code {
+        case 126: reason = "The launcher couldn't run the program"
+        case 127: reason = "The launcher couldn't load the program or one of its dependencies"
+        default: reason = "The game reported a failure"
+        }
+        message = detail.map { "\($0) (exit code \(code))" } ?? "\(reason) (exit code \(code))."
     case .failedLaunch:
         question = "\(game.name) couldn't start."
-        message = "MetalDeck closed the game after a startup error. The log has the details."
+        message = detail ?? "The launcher stopped responding after a fatal startup error."
     case .stillRunning:
         question = "\(game.name) couldn't start."
-        message = "The game won't close. Restart MetalDeck before playing again."
+        message = (detail ?? "The launcher stopped responding.") + " Restart MetalDeck before playing again."
     case .interrupted:
-        question = "Your last session was interrupted."
-        message = "MetalDeck closed while \(game.name) was running."
+        question = "MetalDeck stopped unexpectedly during \(game.name)."
+        message = lowMemory
+            ? "Available memory was low before the interruption. The game may have exceeded the app's memory limit."
+            : "No error code was saved. Check the previous log in Settings → Diagnostics."
     }
     return Prompt(title: game.name, message: message,
                   choices: [PromptChoice(title: "OK", role: .cancel, run: {})],
-                  question: question, eyebrow: "Play", layout: .row, game: game, problem: true)
+                  question: question, eyebrow: "Game error", layout: .row, game: game, problem: true)
 }
 
 // Lines Valve's libsteam_api.so writes when Steam is missing while Steam for games is off.
@@ -1284,6 +1316,7 @@ struct FrameWatch {
 // before the game appears and after several consecutive seconds without progress.
 struct LaunchFailureWatch {
     private var fatal: TimeInterval?
+    private var reason: String?
     private var blocked: TimeInterval?
     private var quietSince: TimeInterval?
     private var lastFrames: UInt64?
@@ -1292,11 +1325,31 @@ struct LaunchFailureWatch {
         if line.contains(":FATAL:") || line.contains("terminate called after throwing")
             || line.contains("Unhandled exception.") || line.contains("FATAL UNHANDLED EXCEPTION") {
             fatal = time
+            if line.contains("zygote") {
+                reason = "The launcher couldn't start its renderer. Its processes failed to connect (zygote)."
+            } else if line.contains("nss_util") {
+                reason = "The launcher couldn't initialize its security libraries (NSS)."
+            } else if line.contains("InitializeICU") {
+                reason = "The launcher couldn't load its language data (ICU)."
+            } else if line.contains("render_sandbox_host") {
+                reason = "The launcher's renderer sandbox failed to start."
+            } else if line.contains("OutOfMemoryException") || line.contains("bad_alloc") {
+                reason = "The game couldn't allocate enough memory to start."
+            } else if !line.contains(":FATAL:") {
+                reason = "The game encountered an unhandled exception during startup."
+            } else {
+                reason = nil
+            }
         } else if line.contains("fork deadlock: pid ") || line.contains("Failed to launch child process")
             || line.contains("ExceptionHandler::WaitForContinueSignal sys_read failed")
             || line.contains("Zygote could not fork:") || line.contains("(core dumped)") {
             blocked = time
         }
+    }
+
+    func detail(at time: TimeInterval) -> String? {
+        guard let fatal, time - fatal <= 15 else { return nil }
+        return reason
     }
 
     var pending: Bool {
