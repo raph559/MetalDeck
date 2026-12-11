@@ -550,17 +550,14 @@ final class SteamService: ObservableObject {
             while !Task.isCancelled {
                 guard let self, let load = self.engine.steamGameLoad() else { break }
                 self.recordGameMemory()
-                // A game that stays under 20 frames a second would keep the label over it and this loop for good.
-                if self.playing == game.id {
-                    let since = shownAt ?? load.seconds
-                    shownAt = since
-                    if load.seconds - since >= 15 { break }
-                }
-                if self.launching == game.id, !self.stopAsked, self.closeAsked == nil,
-                   UIApplication.shared.applicationState == .active,
-                   self.launchFailure.shouldClose(xFrames: self.session.xFrames, cores: load.cores,
+                let shown = self.playing == game.id
+                guard shown || self.launching == game.id else { break }
+                if !self.stopAsked, self.closeAsked == nil,
+                   self.launchFailure.shouldClose(xFrames: self.session.xFrames,
+                                                  gameFrames: shown ? self.session.gameFrames : nil, cores: load.cores,
                                                   megabytesPerSecond: load.megabytesPerSecond,
-                                                  blocksPerSecond: load.blocksPerSecond, at: self.now) {
+                                                  blocksPerSecond: load.blocksPerSecond,
+                                                  active: UIApplication.shared.applicationState == .active, at: self.now) {
                     self.closeFailedLaunch(game)
                     return
                 }
@@ -571,8 +568,16 @@ final class SteamService: ObservableObject {
                     self.session.revealWaitingGame("an idle X window")
                     break
                 }
-                if self.playing == game.id,
-                   frames.steady(frames: self.session.gameFrames + self.session.xFrames, at: load.seconds) { break }
+                if shown {
+                    let since = shownAt ?? load.seconds
+                    shownAt = since
+                    let steady = frames.steady(frames: self.session.gameFrames + self.session.xFrames, at: load.seconds)
+                    if steady {
+                        self.launchFailure = LaunchFailureWatch()
+                        break
+                    }
+                    if load.seconds - since >= 15 && !self.launchFailure.pending { break }
+                }
                 let line = loadingLine(seconds: load.seconds, megabytesPerSecond: load.megabytesPerSecond,
                                        blocksPerSecond: load.blocksPerSecond, busiestThread: load.busiestThread,
                                        busiestCores: load.busiestCores)
@@ -590,13 +595,17 @@ final class SteamService: ObservableObject {
 
     private func closeFailedLaunch(_ game: Game) {
         closingFailedLaunch = true
-        let detail = launchFailure.detail(at: now)
+        let detail = launchFailure.reason
         loading = "Startup failed. Closing the game…"
+        session.loadingText = loading
         log?("MetalDeck: closing \(game.name) after a fatal launch error and 5 s without progress")
         _ = engine.stopSteamGame { [weak self] ended in
-            guard !ended, let self, self.closingFailedLaunch, self.launching == game.id, !self.stopAsked else { return }
+            guard !ended, let self, self.closingFailedLaunch, !self.stopAsked,
+                  self.launching == game.id || self.playing == game.id else { return }
             self.stopLoadingWatch()
             self.launching = nil
+            self.playing = nil
+            if self.root?.screenInFront == true { self.root?.showScreen(false, animated: true) }
             if let prompt = gameEndPrompt(game, end: .stillRunning, detail: detail) { self.ask?(prompt) }
         }
     }
@@ -636,7 +645,11 @@ final class SteamService: ObservableObject {
 
     private func handleEngineLine(_ line: String) {
         log?(line)
-        if launching != nil, gameRunning, !closingFailedLaunch {
+        if gameRunning, line.contains("vulkan: refused "), line.contains("KiB, room "),
+           plays.recordGraphicsRefusal(at: Date()) {
+            savePlays()
+        }
+        if gameRunning, !closingFailedLaunch, launching != nil || loadWatch != nil {
             launchFailure.record(line, at: now)
         }
         if !steamForGames, (launching != nil || playing != nil), lineNeedsSteamClient(line) {
@@ -644,12 +657,16 @@ final class SteamService: ObservableObject {
         }
     }
 
+    private let graphicsRefusal = "The game requested more graphics memory than was available. Vulkan refused the allocation."
+
     private func gameExited(_ game: Game, status: Int32, started: Date, initialGPUFrames: UInt64,
                             initialXFrames: UInt64) {
         let starting = launching == game.id
-        let failedStart = closingFailedLaunch && starting
-        let detail = starting ? launchFailure.detail(at: now) : nil
-        let silent = stopAsked || closeAsked == game.id || (closingFailedLaunch && !starting)
+        let failedStart = closingFailedLaunch && (starting || playing == game.id)
+        let launchDetail = starting || launchFailure.pending ? launchFailure.detail(at: now) : nil
+        let graphicsDetail = plays.running?.recentGraphicsRefusal(at: Date()) == true ? graphicsRefusal : nil
+        let detail = failedStart ? launchFailure.reason : launchDetail ?? graphicsDetail
+        let silent = stopAsked || closeAsked == game.id || (closingFailedLaunch && !failedStart)
         closingFailedLaunch = false
         let drewFrames = session.gameFrames > initialGPUFrames || session.xFrames >= initialXFrames + 10
         let offerSteam = shouldOfferSteamForGames(steamForGames: steamForGames, steamMissing: steamClientMissing,
@@ -1024,8 +1041,10 @@ final class SteamService: ObservableObject {
         lastLibrary = library
         if let previous = interruptedGame, let game = library.games[previous.appid] {
             interruptedGame = nil
+            let lastSeen = max(previous.seen, previous.graphicsRefusedAt ?? previous.seen)
+            let detail = previous.recentGraphicsRefusal(at: lastSeen) ? graphicsRefusal : nil
             if !gameRunning, launching == nil,
-               let prompt = gameEndPrompt(game, end: .interrupted, lowMemory: previous.lowMemory == true) {
+               let prompt = gameEndPrompt(game, end: .interrupted, detail: detail, lowMemory: previous.lowMemory == true) {
                 log?("MetalDeck: previous session interrupted while playing \(game.name)")
                 ask?(prompt)
             }

@@ -947,9 +947,9 @@ func gameEndPrompt(_ game: Game, end: GameEnd, detail: String? = nil, lowMemory:
         message = (detail ?? "The launcher stopped responding.") + " Restart MetalDeck before playing again."
     case .interrupted:
         question = "MetalDeck stopped unexpectedly during \(game.name)."
-        message = lowMemory
+        message = detail ?? (lowMemory
             ? "Available memory was low before the interruption. The game may have exceeded the app's memory limit."
-            : "No error code was saved. Check the previous log in Settings → Diagnostics."
+            : "No error code was saved. Check the previous log in Settings → Diagnostics.")
     }
     return Prompt(title: game.name, message: message,
                   choices: [PromptChoice(title: "OK", role: .cancel, run: {})],
@@ -1312,20 +1312,21 @@ struct FrameWatch {
     }
 }
 
-// A helper can crash and be replaced. Only act on a fatal error paired with a failed process or crash handler,
-// before the game appears and after several consecutive seconds without progress.
+// A launcher can draw a splash screen before starting its renderer. A failed helper alone can recover.
 struct LaunchFailureWatch {
     private var fatal: TimeInterval?
-    private var reason: String?
+    private(set) var reason: String?
     private var blocked: TimeInterval?
     private var quietSince: TimeInterval?
     private var lastFrames: UInt64?
 
     mutating func record(_ line: String, at time: TimeInterval) {
-        if line.contains(":FATAL:") || line.contains("terminate called after throwing")
+        let rendererFailed = line.contains("Zygote could not fork: process_type renderer") && line.contains("child_pid -1")
+        if rendererFailed || line.contains(":FATAL:") || line.contains("terminate called after throwing")
             || line.contains("Unhandled exception.") || line.contains("FATAL UNHANDLED EXCEPTION") {
             fatal = time
-            if line.contains("zygote") {
+            quietSince = nil
+            if rendererFailed || line.contains("zygote") {
                 reason = "The launcher couldn't start its renderer. Its processes failed to connect (zygote)."
             } else if line.contains("nss_util") {
                 reason = "The launcher couldn't initialize its security libraries (NSS)."
@@ -1357,15 +1358,17 @@ struct LaunchFailureWatch {
         return abs(fatal - blocked) <= 8
     }
 
-    mutating func shouldClose(xFrames: UInt64, cores: Double, megabytesPerSecond: Double,
-                              blocksPerSecond: Double, at time: TimeInterval) -> Bool {
+    mutating func shouldClose(xFrames: UInt64, gameFrames: UInt64? = nil, cores: Double, megabytesPerSecond: Double,
+                              blocksPerSecond: Double, active: Bool = true, at time: TimeInterval) -> Bool {
         guard pending, let fatal, let blocked else { return false }
-        if time - max(fatal, blocked) > 15 || (lastFrames != nil && lastFrames != xFrames) {
+        let frames = xFrames &+ (gameFrames ?? 0)
+        let drew = lastFrames.map { $0 != frames } ?? false
+        if time - max(fatal, blocked) > 15 || (drew && gameFrames == nil) {
             self = LaunchFailureWatch()
             return false
         }
-        lastFrames = xFrames
-        if cores >= 0.5 || megabytesPerSecond >= 1 || blocksPerSecond >= 100 {
+        lastFrames = frames
+        if !active || drew || cores >= 0.5 || megabytesPerSecond >= 1 || blocksPerSecond >= 100 {
             quietSince = nil
             return false
         }

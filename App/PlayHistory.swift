@@ -33,6 +33,12 @@ struct PlaySession: Codable, Equatable {
     var seconds: TimeInterval = 0
     var told = false
     var lowMemory: Bool?
+    var graphicsRefusedAt: Date?
+
+    func recentGraphicsRefusal(at time: Date) -> Bool {
+        guard let graphicsRefusedAt else { return false }
+        return (0...15).contains(time.timeIntervalSince(graphicsRefusedAt))
+    }
 }
 
 // What was played, by Steam account: Steam's last answer and MetalDeck's own record. MetalDeck runs games without
@@ -85,6 +91,12 @@ struct PlayHistory: Codable, Equatable {
         guard previous != low else { return false }
         running?.lowMemory = low
         return true
+    }
+
+    mutating func recordGraphicsRefusal(at now: Date) -> Bool {
+        guard let session = running else { return false }
+        running?.graphicsRefusedAt = now
+        return !session.recentGraphicsRefusal(at: now)
     }
 
     mutating func stillRunning(at now: Date) {
