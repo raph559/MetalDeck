@@ -57,39 +57,61 @@ actor LibraryArt {
         queue.insert(contentsOf: mine.filter { $0.file == "library_hero.jpg" }, at: 0)
     }
 
-    private func count(_ size: Int?) {
-        if let size {
-            fetched += 1
-            bytes += size
-        } else {
-            absent += 1
+    private func count(_ size: Int) {
+        fetched += 1
+        bytes += size
+    }
+
+    private func storeNames(for failed: [ArtFetch]) async -> [ArtFetch] {
+        let apps = Array(Set(failed.filter { $0.file != "logo.png" }.map(\.appId))).sorted()
+        var found: [ArtFetch] = []
+        for start in stride(from: 0, to: apps.count, by: 50) {
+            guard let url = storeAssetsQuery(Array(apps[start..<min(start + 50, apps.count)])),
+                  let (data, response) = try? await session.data(from: url),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+            found += storeAssetFetches(data, failed: failed)
         }
+        return found
     }
 
     private func drain(into cache: URL, log: (@Sendable (String) -> Void)?, arrived: @escaping @Sendable () async -> Void) async {
         let started = Date()
         var told = Date.distantPast
         var unseen = 0
-        await withTaskGroup(of: Int?.self) { group in
-            var active = 0
-            while active < Self.parallel, let item = next() {
-                active += 1
-                group.addTask { [session] in await Self.download(item, into: cache, session: session) }
-            }
-            while let size = await group.next() {
-                active -= 1
-                count(size)
-                if size != nil { unseen += 1 }
-                if unseen > 0, Date().timeIntervalSince(told) >= Self.settle {
-                    unseen = 0
-                    told = Date()
-                    await arrived()
-                }
+        var asked = false
+        while true {
+            var failed: [ArtFetch] = []
+            await withTaskGroup(of: (ArtFetch, Int?).self) { group in
+                var active = 0
                 while active < Self.parallel, let item = next() {
                     active += 1
-                    group.addTask { [session] in await Self.download(item, into: cache, session: session) }
+                    group.addTask { [session] in (item, await Self.download(item, into: cache, session: session)) }
+                }
+                while let (item, size) = await group.next() {
+                    active -= 1
+                    if let size {
+                        count(size)
+                        unseen += 1
+                    } else {
+                        failed.append(item)
+                    }
+                    if unseen > 0, Date().timeIntervalSince(told) >= Self.settle {
+                        unseen = 0
+                        told = Date()
+                        await arrived()
+                    }
+                    while active < Self.parallel, let item = next() {
+                        active += 1
+                        group.addTask { [session] in (item, await Self.download(item, into: cache, session: session)) }
+                    }
                 }
             }
+            // Once a run: the store's own file names for what Steam's usual names didn't find.
+            let retry = asked ? [] : await storeNames(for: failed)
+            asked = true
+            absent += failed.count - retry.count
+            guard !retry.isEmpty else { break }
+            queue += retry
         }
         if unseen > 0 { await arrived() }
         running = false
@@ -98,10 +120,17 @@ actor LibraryArt {
              + "\(absent) not on Steam's CDN")
     }
 
-    // The file's size once written, or nil.
+    // The file's size once written from the first address that answers, or nil.
     private static func download(_ item: ArtFetch, into cache: URL, session: URLSession) async -> Int? {
-        guard let (data, response) = try? await session.data(from: item.url),
-              (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
+        var body: Data?
+        for url in item.urls {
+            if let (data, response) = try? await session.data(from: url),
+               (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty {
+                body = data
+                break
+            }
+        }
+        guard let data = body else { return nil }
         let folder = cache.appendingPathComponent(String(item.appId))
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return (try? data.write(to: folder.appendingPathComponent(item.file), options: .atomic)) == nil ? nil : data.count

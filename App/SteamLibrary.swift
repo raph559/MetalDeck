@@ -33,8 +33,17 @@ struct StoreLibraryGame: Equatable, Sendable {
 // in appcache/librarycache/<appid>.
 struct ArtFetch: Equatable, Sendable {
     let appId: UInt32
-    let url: URL
+    // Tried in order until one answers.
+    let urls: [URL]
     let file: String
+}
+
+private let steamArtBase = "https://shared.steamstatic.com/store_item_assets/"
+
+// A path under the app's folder on Steam's CDN, never outside it.
+private func steamArtURL(_ appId: UInt32, _ path: String) -> URL? {
+    guard !path.isEmpty, !path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return nil }
+    return URL(string: steamArtBase + "steam/apps/\(appId)/\(path)")
 }
 
 // The covers first, which every screen shows, then the logos, small, then the heroes, large and shown only behind the
@@ -44,18 +53,57 @@ func missingArt(_ library: Library, remote: [StoreLibraryGame]) -> [ArtFetch] {
     var covers: [ArtFetch] = [], heroes: [ArtFetch] = [], logos: [ArtFetch] = []
     for entry in remote.sorted(by: { $0.appId < $1.appId }) {
         guard let art = library.games[entry.appId]?.art else { continue }
-        func fetch(_ path: String, _ file: String) -> ArtFetch? {
-            let path = path.isEmpty ? file : path
-            guard !path.hasPrefix("/"), !path.split(separator: "/").contains(".."),
-                  let url = URL(string: "https://shared.steamstatic.com/store_item_assets/steam/apps/\(entry.appId)/\(path)")
-            else { return nil }
-            return ArtFetch(appId: entry.appId, url: url, file: file)
+        // appinfo's path first, then Steam's usual names: some games have only the 600x900 cover, not the 2x one.
+        func fetch(_ path: String, _ names: [String]) -> ArtFetch? {
+            var urls: [URL] = []
+            for candidate in [path] + names {
+                if let url = steamArtURL(entry.appId, candidate), !urls.contains(url) { urls.append(url) }
+            }
+            return urls.isEmpty ? nil : ArtFetch(appId: entry.appId, urls: urls, file: names[0])
         }
-        if art.cover == nil, let item = fetch(entry.coverPath, "library_600x900_2x.jpg") { covers.append(item) }
-        if art.hero == nil, let item = fetch(entry.heroPath, "library_hero.jpg") { heroes.append(item) }
-        if art.logo == nil, let item = fetch(entry.logoPath, "logo.png") { logos.append(item) }
+        if art.cover == nil, let item = fetch(entry.coverPath, ["library_600x900_2x.jpg", "library_600x900.jpg"]) {
+            covers.append(item)
+        }
+        if art.hero == nil, let item = fetch(entry.heroPath, ["library_hero.jpg"]) { heroes.append(item) }
+        if art.logo == nil, let item = fetch(entry.logoPath, ["logo.png"]) { logos.append(item) }
     }
     return covers + logos + heroes
+}
+
+// Steam's store names some covers and heroes as no rule guesses (a portrait.png): IStoreBrowseService/GetItems with
+// include_assets gives each app's own file names. The question for a few apps, and what its answer gives for the
+// images that failed.
+func storeAssetsQuery(_ appIds: [UInt32]) -> URL? {
+    let ids = appIds.map { "{\"appid\":\($0)}" }.joined(separator: ",")
+    let input = "{\"ids\":[\(ids)],\"context\":{\"language\":\"english\",\"country_code\":\"US\"},"
+        + "\"data_request\":{\"include_assets\":true}}"
+    var components = URLComponents(string: "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/")
+    components?.queryItems = [URLQueryItem(name: "input_json", value: input)]
+    return components?.url
+}
+
+func storeAssetFetches(_ json: Data, failed: [ArtFetch]) -> [ArtFetch] {
+    guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+          let items = (root["response"] as? [String: Any])?["store_items"] as? [[String: Any]] else { return [] }
+    var assets: [UInt32: [String: Any]] = [:]
+    for item in items {
+        if let id = (item["appid"] as? NSNumber)?.uint32Value, let found = item["assets"] as? [String: Any] {
+            assets[id] = found
+        }
+    }
+    return failed.compactMap { fetch in
+        guard let found = assets[fetch.appId], let format = found["asset_url_format"] as? String,
+              format.hasPrefix("steam/apps/\(fetch.appId)/") else { return nil }
+        let keys = fetch.file == "library_hero.jpg" ? ["library_hero_2x", "library_hero"]
+            : fetch.file == "logo.png" ? [] : ["library_capsule_2x", "library_capsule"]
+        let urls = keys.compactMap { key -> URL? in
+            guard let name = found[key] as? String, !name.isEmpty, !name.contains("/"), !name.contains("..") else {
+                return nil
+            }
+            return URL(string: steamArtBase + format.replacingOccurrences(of: "${FILENAME}", with: name))
+        }.filter { !fetch.urls.contains($0) }
+        return urls.isEmpty ? nil : ArtFetch(appId: fetch.appId, urls: urls, file: fetch.file)
+    }
 }
 
 struct StoreDownload: Equatable, Sendable {
