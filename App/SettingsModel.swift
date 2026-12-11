@@ -183,12 +183,13 @@ struct RenderPreset: Equatable {
     let percent: Double
 }
 
-// The names are cut to fit quick settings' selector.
-let renderPresets = [RenderPreset(title: "Ultra Quality 77%", percent: 77),
-                     RenderPreset(title: "Quality 67%", percent: 66.7),
-                     RenderPreset(title: "Balanced 58%", percent: 58),
+// From the lowest to the highest, so that right raises the resolution. The names are cut to fit quick settings'
+// selector.
+let renderPresets = [RenderPreset(title: "Ultra Perf 33%", percent: 33.3),
                      RenderPreset(title: "Performance 50%", percent: 50),
-                     RenderPreset(title: "Ultra Perf 33%", percent: 33.3)]
+                     RenderPreset(title: "Balanced 58%", percent: 58),
+                     RenderPreset(title: "Quality 67%", percent: 66.7),
+                     RenderPreset(title: "Ultra Quality 77%", percent: 77)]
 
 // The preset nearest a saved percent.
 func renderPresetIndex(_ percent: Double) -> Int {
