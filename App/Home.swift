@@ -43,6 +43,7 @@ public final class MDHome: NSObject {
         }
         service.onRemoteLibrary = { [weak state] games in state?.applyRemote(games) }
         state.libraryRead = { [weak service] library in service?.libraryRead(library) }
+        state.log = { [weak model] line in Task { @MainActor in model?.append(line) } }
         state.withPlays = { [weak service] library in service?.addingPlays(to: library) ?? library }
         service.onPlaysChanged = { [weak state] starting in
             // A game starting first takes its picture from its cover, so the cover moves once the picture covers it.

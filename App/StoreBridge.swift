@@ -210,7 +210,10 @@ enum StoreBridge {
                     reviewPercent: (item["reviewPercent"] as? NSNumber)?.intValue ?? 0,
                     metacritic: (item["metacritic"] as? NSNumber)?.intValue ?? 0,
                     controllerSupport: item["controllerSupport"] as? String ?? "",
-                    launches: launches
+                    launches: launches,
+                    coverPath: item["coverPath"] as? String ?? "",
+                    heroPath: item["heroPath"] as? String ?? "",
+                    logoPath: item["logoPath"] as? String ?? ""
                 )
             }
         }.value

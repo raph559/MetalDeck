@@ -37,6 +37,8 @@ protocol HomeActions: AnyObject {
 final class HomeState: ObservableObject {
     @Published private(set) var library = Library()
     var libraryRead: ((Library) -> Void)?
+    // MetalDeck's log, from any thread.
+    var log: (@Sendable (String) -> Void)?
     // The library as read from Steam's files; `library` is it with what was played added.
     private var filesLibrary = Library()
     var withPlays: ((Library) -> Library)?
@@ -358,9 +360,24 @@ final class HomeState: ObservableObject {
         replace(with: shown)
         loaded = true
         libraryRead?(shown)
+        fetchMissingArt(fresh)
         let next = reloads.finished()
         next.done.forEach { $0() }
         if next.again { read() }
+    }
+
+    // A device whose Steam cache has no art for a game, as a fresh install, gets it from Steam's CDN; the library is
+    // read again as it arrives.
+    private func fetchMissingArt(_ fresh: Library) {
+        let wanted = missingArt(fresh, remote: remoteGames)
+        guard !wanted.isEmpty else { return }
+        let cache = steamRoot.appendingPathComponent("appcache/librarycache")
+        let log = log
+        Task { [weak self] in
+            await LibraryArt.shared.fetch(wanted, into: cache, log: log) { [weak self] in
+                await self?.reload()
+            }
+        }
     }
 
     // Recent, the page and the library follow what was played, the covers gliding to their new places.

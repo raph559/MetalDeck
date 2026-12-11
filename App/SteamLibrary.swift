@@ -23,6 +23,38 @@ struct StoreLibraryGame: Equatable, Sendable {
     let controllerSupport: String
     // Every entry Play offers, the plain one first.
     var launches: [StoreLibraryLaunch] = []
+    // The library art's paths in appinfo, under the app's folder on Steam's CDN; empty when it gives none.
+    var coverPath = ""
+    var heroPath = ""
+    var logoPath = ""
+}
+
+// A library image this device's Steam cache lacks: where Steam's CDN keeps it, and the name the library reads it under
+// in appcache/librarycache/<appid>.
+struct ArtFetch: Equatable, Sendable {
+    let appId: UInt32
+    let url: URL
+    let file: String
+}
+
+// The covers first, which every screen shows, then the heroes and the logos. A path appinfo gives is used as it is,
+// else Steam's usual file name.
+func missingArt(_ library: Library, remote: [StoreLibraryGame]) -> [ArtFetch] {
+    var covers: [ArtFetch] = [], heroes: [ArtFetch] = [], logos: [ArtFetch] = []
+    for entry in remote.sorted(by: { $0.appId < $1.appId }) {
+        guard let art = library.games[entry.appId]?.art else { continue }
+        func fetch(_ path: String, _ file: String) -> ArtFetch? {
+            let path = path.isEmpty ? file : path
+            guard !path.hasPrefix("/"), !path.split(separator: "/").contains(".."),
+                  let url = URL(string: "https://shared.steamstatic.com/store_item_assets/steam/apps/\(entry.appId)/\(path)")
+            else { return nil }
+            return ArtFetch(appId: entry.appId, url: url, file: file)
+        }
+        if art.cover == nil, let item = fetch(entry.coverPath, "library_600x900_2x.jpg") { covers.append(item) }
+        if art.hero == nil, let item = fetch(entry.heroPath, "library_hero.jpg") { heroes.append(item) }
+        if art.logo == nil, let item = fetch(entry.logoPath, "logo.png") { logos.append(item) }
+    }
+    return covers + heroes + logos
 }
 
 struct StoreDownload: Equatable, Sendable {
