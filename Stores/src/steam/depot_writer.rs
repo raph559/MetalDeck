@@ -208,6 +208,9 @@ struct DepotFiles {
     open_count: AtomicUsize,
     /// The canonical target folder; every write must resolve beneath it.
     root: PathBuf,
+    /// Folders made and found inside `root` during this write. Symlinks and folders the manifest lists are all made
+    /// before any chunk is written, and no game runs during a download, so one stays inside once checked.
+    dirs: Mutex<HashSet<PathBuf>>,
 }
 
 impl DepotFiles {
@@ -217,8 +220,7 @@ impl DepotFiles {
         if let Some(file) = handle.as_ref() {
             return Ok(Arc::clone(file));
         }
-        make_parent_dirs(&self.root, &slot.path)?;
-        check_file_target(&self.root, &slot.path)?;
+        self.prepare_path(&slot.path)?;
         let file = OpenOptions::new()
             .create(true)
             .write(true)
@@ -231,6 +233,22 @@ impl DepotFiles {
         *handle = Some(Arc::clone(&file));
         self.open_count.fetch_add(1, Ordering::Relaxed);
         Ok(file)
+    }
+
+    /// The file's folder made and inside `root`, once per folder; a symlink in the file's place must resolve inside
+    /// too, as a dangling one would create its target wherever it points.
+    fn prepare_path(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let known = self.dirs.lock().expect("dirs poisoned").contains(parent);
+            if !known {
+                make_dirs(&self.root, parent)?;
+                self.dirs.lock().expect("dirs poisoned").insert(parent.to_path_buf());
+            }
+        }
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.file_type().is_symlink() => check_inside(&self.root, path),
+            _ => Ok(()),
+        }
     }
 
     fn release(&self, file_idx: usize) {
@@ -269,8 +287,7 @@ impl DepotFiles {
     /// Files with nothing left to fetch (zero chunks, or every chunk already correct on disk).
     fn finalize_untouched(&self, idx: usize) -> Result<(), String> {
         let slot = &self.slots[idx];
-        make_parent_dirs(&self.root, &slot.path)?;
-        check_file_target(&self.root, &slot.path)?;
+        self.prepare_path(&slot.path)?;
         let file = OpenOptions::new()
             .create(true)
             .write(true)
@@ -287,11 +304,21 @@ impl DepotFiles {
     }
 }
 
+/// No fsync per file: a depot of thousands of small files spent most of its CPU in them. The whole depot is flushed
+/// once its last chunk is written (`flush_written`).
 fn finalize(file: &File, slot: &FileSlot) -> Result<(), String> {
     file.set_len(slot.size)
-        .map_err(|err| format!("set_len '{}': {err}", slot.path.display()))?;
-    file.sync_all()
-        .map_err(|err| format!("sync '{}': {err}", slot.path.display()))
+        .map_err(|err| format!("set_len '{}': {err}", slot.path.display()))
+}
+
+/// Asks the system to write everything the depot left in memory before the depot counts as done. An install cut
+/// short before that is read back chunk by chunk on its next run.
+fn flush_written() {
+    #[cfg(unix)]
+    // SAFETY: sync takes no arguments and cannot fail.
+    unsafe {
+        libc::sync()
+    };
 }
 
 struct ChunkSink<'a> {
@@ -311,6 +338,7 @@ struct ChunkStats {
     zstd: AtomicU64,
     zip: AtomicU64,
     cpu_ns: AtomicU64,
+    write_ns: AtomicU64,
     bytes: AtomicU64,
     started: Instant,
     app_cpu_at_start: u64,
@@ -326,6 +354,7 @@ impl ChunkStats {
             zstd: AtomicU64::new(0),
             zip: AtomicU64::new(0),
             cpu_ns: AtomicU64::new(0),
+            write_ns: AtomicU64::new(0),
             bytes: AtomicU64::new(0),
             started: Instant::now(),
             app_cpu_at_start: app_cpu_ns(),
@@ -333,7 +362,8 @@ impl ChunkStats {
     }
 
     /// The chunks counted so far.
-    fn add(&self, format: ChunkFormat, cpu_ns: u64, bytes: u64) -> u64 {
+    fn add(&self, format: ChunkFormat, cpu_ns: u64, write_ns: u64, bytes: u64) -> u64 {
+        self.write_ns.fetch_add(write_ns, Ordering::Relaxed);
         let counter = match format {
             ChunkFormat::Lzma => &self.lzma,
             ChunkFormat::LzmaFallback => &self.lzma_fallback,
@@ -351,11 +381,12 @@ impl ChunkStats {
 
     fn line(&self, depot_id: u32) -> String {
         let cpu = self.cpu_ns.load(Ordering::Relaxed) as f64 / 1e9;
+        let writing = self.write_ns.load(Ordering::Relaxed) as f64 / 1e9;
         let mb = self.bytes.load(Ordering::Relaxed) as f64 / 1e6;
         let wall = self.started.elapsed().as_secs_f64().max(0.001);
         let app = app_cpu_ns().saturating_sub(self.app_cpu_at_start) as f64 / 1e9;
         format!(
-            "depot={depot_id} chunks: lzma={} lzma_fallback={} zstd={} zip={}; processing {cpu:.1} s of CPU for {mb:.0} MB ({:.0} MB/s a core), {:.0}% of a core over {wall:.0} s; the app {:.0}% of a core",
+            "depot={depot_id} chunks: lzma={} lzma_fallback={} zstd={} zip={}; processing {cpu:.1} s of CPU ({writing:.1} s writing) for {mb:.0} MB ({:.0} MB/s a core), {:.0}% of a core over {wall:.0} s; the app {:.0}% of a core",
             self.lzma.load(Ordering::Relaxed),
             self.lzma_fallback.load(Ordering::Relaxed),
             self.zstd.load(Ordering::Relaxed),
@@ -402,14 +433,20 @@ impl FetchSink for ChunkSink<'_> {
             return Err(SinkError::Retry("chunk: SHA-1 mismatch".to_string()));
         }
         let mut credited = 0u64;
+        let write_start = thread_cpu_ns();
         for target in &chunk.targets {
             self.files
                 .write(target.file_idx as usize, target.offset, &processed.data)
                 .map_err(SinkError::Fatal)?;
             credited += processed.data.len() as u64;
         }
-        let cpu = thread_cpu_ns().saturating_sub(cpu_start);
-        let counted = self.stats.add(processed.format, cpu, processed.data.len() as u64);
+        let now = thread_cpu_ns();
+        let counted = self.stats.add(
+            processed.format,
+            now.saturating_sub(cpu_start),
+            now.saturating_sub(write_start),
+            processed.data.len() as u64,
+        );
         if counted % ChunkStats::EVERY == 0 {
             (self.log)(&self.stats.line(self.depot_id));
         }
@@ -587,6 +624,7 @@ fn prepare(
         slots,
         open_count: AtomicUsize::new(0),
         root,
+        dirs: Mutex::new(HashSet::new()),
     };
     for (idx, file) in manifest.files.iter().enumerate() {
         if is_regular(file.flags, &file.linktarget)
@@ -709,6 +747,7 @@ total_bytes={total}",
         start = end;
     }
     if !chunks.is_empty() {
+        flush_written();
         log(&sink.stats.line(depot_id));
     }
 
@@ -1382,6 +1421,23 @@ mod tests {
         assert!(check_file_target(&root, &dir.join("inner/sub/f.bin")).is_ok());
         std::os::unix::fs::symlink(outside.join("x"), dir.join("dangling")).unwrap();
         assert!(check_file_target(&root, &dir.join("dangling")).is_err());
+
+        // The writer's own check, which remembers the folders it made, refuses the same escapes.
+        let files = DepotFiles {
+            slots: Vec::new(),
+            open_count: AtomicUsize::new(0),
+            root: root.clone(),
+            dirs: Mutex::new(HashSet::new()),
+        };
+        assert!(files.prepare_path(&dir.join("link/sub2/f.bin")).is_err());
+        assert!(!outside.join("sub2").exists());
+        assert!(files.prepare_path(&dir.join("link/f.bin")).is_err());
+        assert!(files.prepare_path(&dir.join("dangling")).is_err());
+        assert!(files.prepare_path(&dir.join("deep/a/b/f.bin")).is_ok());
+        assert!(dir.join("deep/a/b").is_dir());
+        assert!(files.prepare_path(&dir.join("deep/a/b/g.bin")).is_ok());
+        // The install folder itself (the dangling link's) and deep/a/b, each checked once.
+        assert_eq!(files.dirs.lock().unwrap().len(), 2);
         let _ = fs::remove_dir_all(&base);
     }
 }
