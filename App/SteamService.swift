@@ -483,6 +483,9 @@ final class SteamService: ObservableObject {
 
     private func start(_ game: Game) {
         guard canPlay, case .installed(let directory, _) = game.install, let launch = game.launch else { return }
+        let graphics = plays.hasPlayedHere(game.id) ? nil
+            : LaunchGraphics.firstRun(launch, directory: directory, guestRoot: guestRoot)
+        if let graphics { log?("MetalDeck: first launch of \(game.name), \(graphics.summary)") }
         willPlay?()
         launching = game.id
         gameRunning = true
@@ -497,7 +500,7 @@ final class SteamService: ObservableObject {
         closeAsked = nil
         session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
-                                              arguments: launch.arguments, directory: launch.workingDir,
+                                              arguments: launch.arguments + (graphics?.arguments ?? []), directory: launch.workingDir,
                                               exit: { [weak self] status in
             self?.gameExited(game, status: status, started: started, initialGPUFrames: initialGPUFrames,
                              initialXFrames: initialXFrames)

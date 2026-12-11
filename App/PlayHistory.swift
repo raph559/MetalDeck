@@ -57,6 +57,11 @@ struct PlayHistory: Codable, Equatable {
     // Everything the account signed in played on this device, in seconds.
     var secondsHere: Int { accounts[account]?.here.values.reduce(0) { $0 + $1.seconds } ?? 0 }
 
+    // Accounts share the guest's graphics settings on this device.
+    func hasPlayedHere(_ appid: UInt32) -> Bool {
+        running?.appid == appid || accounts.values.contains { $0.here[appid] != nil }
+    }
+
     // A longer gap between two sightings of the game is MetalDeck suspended, not the game played.
     static let longestGap: TimeInterval = 60
     // How long after a session ends Steam has had time to count it in its figure, when it was told about it.
