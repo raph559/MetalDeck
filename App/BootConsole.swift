@@ -14,13 +14,15 @@ func consoleFacts(library: Library, playedHere: Int) -> ConsoleFacts {
 }
 
 // About's hidden console: a Linux boot that prints its lines one by one, the banner, then a prompt whose cursor
-// blinks. A tap anywhere but the coffee link closes it, as any button of the controller does.
+// blinks. Once it is all printed, a tap anywhere but the coffee link closes it, as any button of the controller does.
 struct BootConsole: View {
     let lines: [ConsoleLine]
     let insets: EdgeInsets
+    // Everything is printed: from now on a tap or a button closes it.
+    let printed: () -> Void
     let close: () -> Void
     // The lines printed so far; the banner and the prompt come after the last.
-    @State private var printed = 0
+    @State private var shown = 0
     @Environment(\.accessibilityReduceMotion) private var calm
 
     private static let green = Color(hex: 0x3ddc84)
@@ -37,11 +39,11 @@ struct BootConsole: View {
                 Color(hex: 0x030507)
                 VStack(alignment: .leading, spacing: size * 0.45) {
                     ForEach(lines.indices, id: \.self) { index in
-                        if index < printed {
+                        if index < shown {
                             row(lines[index]).transition(.opacity)
                         }
                     }
-                    if printed > lines.count {
+                    if shown > lines.count {
                         VStack(alignment: .leading, spacing: 0) {
                             ForEach(consoleBanner.indices, id: \.self) { Text(consoleBanner[$0]) }
                         }
@@ -49,7 +51,7 @@ struct BootConsole: View {
                         .padding(.top, size * 0.6)
                         .transition(.opacity)
                     }
-                    if printed > lines.count + 1 {
+                    if shown > lines.count + 1 {
                         prompt.padding(.top, size * 0.6).transition(.opacity)
                     }
                 }
@@ -69,8 +71,9 @@ struct BootConsole: View {
         .task {
             for step in 1...(lines.count + 2) {
                 try? await Task.sleep(nanoseconds: calm ? 60_000_000 : 230_000_000)
-                withAnimation(.easeOut(duration: 0.15)) { printed = step }
+                withAnimation(.easeOut(duration: 0.15)) { shown = step }
             }
+            printed()
         }
     }
 

@@ -102,12 +102,21 @@ final class HomeState: ObservableObject {
     var modalOpen: Bool { cover != nil || consoleOpen }
     // About's hidden console, over everything until a tap or a button closes it.
     @Published var consoleOpen = false
+    // The console closes only once it has printed everything: the taps that opened it may still be coming.
+    var consolePrinted = false
     private var versionTaps = VersionTaps()
+
+    func closeConsole() {
+        guard consolePrinted else { return }
+        Feedback.play(.back)
+        consoleOpen = false
+    }
 
     // From the fourth tap on Version each one ticks; the seventh opens the console.
     func versionTapped() {
         if versionTaps.tap(at: Date()) {
             Feedback.play(.select)
+            consolePrinted = false
             consoleOpen = true
         } else if versionTaps.count >= 4 {
             Feedback.play(.move)
@@ -579,9 +588,8 @@ struct HomeScreen: View {
                 }
                 if state.consoleOpen {
                     BootConsole(lines: consoleLines(consoleFacts(library: state.library, playedHere: service.playedHere)),
-                                insets: insets) {
-                        Feedback.play(.back)
-                        state.consoleOpen = false
+                                insets: insets, printed: { state.consolePrinted = true }) {
+                        state.closeConsole()
                     }
                     .transition(.opacity)
                     .zIndex(5.5)
