@@ -117,7 +117,7 @@ func libraryFilterPrompt(sort: LibrarySort, controllerOnly: Bool,
     }
     let done = PromptChoice(title: "Done", role: .cancel) { apply(sort, flag.on) }
     return Prompt(title: "Sort & filter", message: "", choices: orders + [done], eyebrow: "Library", layout: .list,
-                  flag: flag, focus: LibrarySort.allCases.firstIndex(of: sort) ?? 0)
+                  symbol: "line.3.horizontal.decrease", flag: flag, focus: LibrarySort.allCases.firstIndex(of: sort) ?? 0)
 }
 
 enum LibraryOption: Equatable {

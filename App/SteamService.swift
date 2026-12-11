@@ -448,14 +448,11 @@ final class SteamService: ObservableObject {
                     Task { await StoreBridge.steamEnd() }
                     self.notice = .problem("\(game.name) isn't owned by this Steam account.")
                 case .askTakeOver:
-                    self.ask?(Prompt(title: "Steam",
-                                     message: "Another device is already playing on your Steam account.",
-                                     choices: [PromptChoice(title: "Play here", role: .normal) { [weak self] in
-                                                   self?.startWithSteam(game, takeOver: true)
-                                               },
-                                               PromptChoice(title: "Cancel", role: .cancel) {
-                                                   Task { await StoreBridge.steamEnd() }
-                                               }]))
+                    self.ask?(takeOverPrompt(game, playHere: { [weak self] in
+                        self?.startWithSteam(game, takeOver: true)
+                    }, cancel: {
+                        Task { await StoreBridge.steamEnd() }
+                    }))
                 case .play:
                     self.startWithSteam(game, takeOver: false)
                 }

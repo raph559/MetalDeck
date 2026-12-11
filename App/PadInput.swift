@@ -711,29 +711,3 @@ final class InputRouter: HomeActions {
         service.closeGame()
     }
 }
-
-// Button glyphs as the connected controller draws them, with what each does here.
-struct HintBar: View {
-    @ObservedObject var pad: PadInput
-    let hints: [(PadButton, String)]
-
-    var body: some View {
-        if pad.connected {
-            HStack(spacing: 16) {
-                ForEach(hints.indices, id: \.self) { index in
-                    let (button, label) = hints[index]
-                    HStack(spacing: 6) {
-                        Image(systemName: pad.glyphs[button] ?? "circle")
-                            .font(.system(size: 17))
-                        Text(label)
-                    }
-                }
-            }
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(Palette.primary.opacity(0.85))
-            .padding(.horizontal, 14)
-            .frame(height: 34)
-            .background(.ultraThinMaterial, in: Capsule())
-        }
-    }
-}

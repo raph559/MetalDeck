@@ -682,7 +682,7 @@ struct HomeScreen: View {
             let covered = state.section != .home || state.page != nil
             ZStack {
                 if state.showsSignIn(service) {
-                    SignInPanel { state.cover = .signIn }
+                    SignInPanel(layout: layout, padConnected: pad.connected) { state.cover = .signIn }
                 } else {
                     LibraryRows(state: state, service: service, pad: pad, layout: layout)
                 }
@@ -747,8 +747,10 @@ struct HomeScreen: View {
             MenusOver(state: state, service: service, pad: pad, game: starting, inGame: starting != nil, insets: insets)
                 .zIndex(2)
             if let notice = service.notice {
-                NoticeBanner(notice: notice)
-                    .padding(.bottom, max(insets.bottom, 12) + 8)
+                let unit = CGFloat(pageUnit(width: Double(size.width), height: Double(size.height)))
+                NoticeBanner(notice: notice, unit: unit)
+                    .padding(.horizontal, unit * 28)
+                    .padding(.bottom, max(insets.bottom, unit * 28))
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .zIndex(3)
@@ -2189,20 +2191,30 @@ private struct HomeMark: View {
     }
 }
 
+// What just happened, on the dark pill the controller's hints use. `unit` is the screen's unit for mockups 920 high.
 private struct NoticeBanner: View {
     let notice: Notice
+    let unit: CGFloat
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: unit * 16) {
             Image(systemName: notice.kind == .done ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                .resizable()
+                .scaledToFit()
+                .frame(width: unit * 32, height: unit * 32)
                 .foregroundStyle(notice.kind == .done ? Palette.ready : Palette.problem)
-            Text(notice.text).foregroundStyle(Palette.primary)
+            Text(notice.text)
+                .font(.system(size: unit * 28, weight: .medium))
+                .tracking(-unit * 0.7)
+                .foregroundStyle(Color(hex: 0xebf0f8))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
         }
-        .font(.system(size: 13, weight: .medium))
-        .padding(.horizontal, 16)
-        .frame(height: 40)
-        .background(.ultraThinMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+        .padding(.horizontal, unit * 28)
+        .frame(minHeight: unit * 72)
+        .background(Capsule().fill(Color(hex: 0x242830, opacity: 0.96)))
+        .overlay(Capsule().strokeBorder(.white.opacity(0.08), lineWidth: max(unit * 1.5, 0.67)))
+        .shadow(color: .black.opacity(0.45), radius: unit * 30, y: unit * 10)
     }
 }
 
@@ -2221,37 +2233,69 @@ private struct QuittingView: View {
     }
 }
 
+// The home before the first sign-in: the mark, one line and the questions' main answer, ringed for the controller.
 private struct SignInPanel: View {
+    let layout: HomeLayout
+    let padConnected: Bool
     let openSignIn: () -> Void
+    @State private var entered = false
+    @Environment(\.accessibilityReduceMotion) private var calm
 
     var body: some View {
-        VStack(spacing: 14) {
+        let u = layout
+        let shape = RoundedRectangle(cornerRadius: u(26), style: .continuous)
+        let button = CGSize(width: u(560), height: u(122))
+        VStack(spacing: 0) {
             BrandMark(color: Palette.primary)
-                .frame(width: 52)
+                .frame(width: u(118))
+                .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: -u(30)), delay: 0, calm: calm))
             Text("Sign in to Steam")
-                .font(.system(size: 22, weight: .semibold))
-                .foregroundStyle(Palette.primary)
-            Text("Sign in natively with a QR code or your Steam credentials. No web helper is used.")
-                .font(.system(size: 13))
-                .foregroundStyle(Palette.secondary)
+                .font(.system(size: u(66), weight: .bold))
+                .tracking(-u(1.3))
+                .foregroundStyle(.white)
+                .padding(.top, u(44))
+                .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: u(30)), delay: 0.04, calm: calm))
+            Text("Your games show here once you are signed in.")
+                .font(.system(size: u(36)))
+                .tracking(-u(0.8))
+                .foregroundStyle(Color(hex: 0xb0b2b9))
                 .multilineTextAlignment(.center)
-                .frame(maxWidth: 420)
+                .padding(.top, u(20))
+                .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: u(30)), delay: 0.08, calm: calm))
             Button {
                 Feedback.play(.confirm)
                 openSignIn()
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: u(20)) {
                     Image(systemName: "person.crop.circle")
-                    Text("Sign in to Steam")
+                        .font(.system(size: u(42), weight: .semibold))
+                    Text("Sign in")
+                        .font(.system(size: u(44), weight: .semibold))
+                        .tracking(-u(0.44))
                 }
-                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(.white)
-                .frame(minWidth: 190, minHeight: 48)
-                .background(Palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: Palette.accent.opacity(0.45), radius: 16, y: 6)
+                .frame(width: button.width, height: button.height)
+                .background(shape.fill(Color(hex: 0x1d559f)))
+                .overlay(shape.strokeBorder(Color(hex: 0x4a88dc), lineWidth: u.line(1.8)))
+                .background {
+                    if padConnected {
+                        let ring = RoundedRectangle(cornerRadius: u(26 + 13), style: .continuous)
+                        ring.fill(Color(hex: 0x050a14, opacity: 0.9))
+                            .overlay(ring.strokeBorder(Color(hex: 0x2f80e9), lineWidth: u(6.7)))
+                            .padding(-u(13))
+                            .transition(.opacity)
+                    }
+                }
+                .contentShape(MinimumHit())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressStyle())
+            .padding(.top, u(64))
+            .animation(.easeOut(duration: 0.2), value: padConnected)
+            .modifier(Entrance(shown: entered, offset: CGSize(width: 0, height: u(40)), delay: 0.12, calm: calm))
         }
+        .padding(.horizontal, u.column)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { entered = true }
         .transition(.opacity)
     }
 }

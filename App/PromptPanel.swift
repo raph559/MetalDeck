@@ -60,7 +60,11 @@ private struct PromptCard: View {
             ZStack(alignment: .topLeading) {
                 ZStack(alignment: .topLeading) {
                     heading(p)
-                    if let game = prompt.game { cover(game, p) }
+                    if let game = prompt.game {
+                        cover(game, p)
+                    } else if let symbol = prompt.symbol {
+                        tile(symbol, p)
+                    }
                     if prompt.layout == .list { list(p) } else { answers(p) }
                 }
                 .offset(x: fit.x, y: fit.y)
@@ -131,9 +135,27 @@ private struct PromptCard: View {
             .modifier(Entrance(shown: entered, offset: CGSize(width: -p(60), height: 0), delay: 0.04, calm: calm))
     }
 
+    // A question about no game has a symbol where the game's art would be, on a plate of the same size.
+    private func tile(_ symbol: String, _ p: PageLayout) -> some View {
+        let shape = RoundedRectangle(cornerRadius: p(18), style: .continuous)
+        return ZStack {
+            shape.fill(LinearGradient(colors: [Color(hex: 0x1b2d4d), Color(hex: 0x0c1322)],
+                                      startPoint: .top, endPoint: .bottom))
+            Image(systemName: symbol)
+                .font(.system(size: p(118), weight: .medium))
+                .foregroundStyle(LinearGradient(colors: [Color(hex: 0xd6ecff), Color(hex: 0x6fb2ff)],
+                                                startPoint: .top, endPoint: .bottom))
+                .shadow(color: Color(hex: 0x2f80e9, opacity: 0.55), radius: p(28))
+        }
+        .frame(width: p(288), height: p(432))
+        .overlay(shape.strokeBorder(.white.opacity(0.1), lineWidth: p.line(2)))
+        .offset(x: p(316), y: p(316))
+        .modifier(Entrance(shown: entered, offset: CGSize(width: -p(60), height: 0), delay: 0.04, calm: calm))
+    }
+
     // The question, what it comes to, and the answers side by side: beside the game's art, centred on it.
     private func answers(_ p: PageLayout) -> some View {
-        let covered = prompt.game != nil
+        let covered = prompt.hasArt
         let spaced = prompt.layout == .row && prompt.space != nil
         let gap: CGFloat = prompt.question != nil && !prompt.message.isEmpty && !spaced ? 56.8 : 46
         return ZStack(alignment: covered ? .leading : .topLeading) {
@@ -155,8 +177,8 @@ private struct PromptCard: View {
                 }
                 if spaced, let space = prompt.space {
                     VStack(alignment: .leading, spacing: p(14)) {
-                        if let bar = storageBar(space) { StorageBar(bar: bar, fits: space.fits) }
-                        StorageLegend(space: space)
+                        if let bar = storageBar(space) { StorageBar(bar: bar, fits: space.fits, height: p(25)) }
+                        StorageLegend(space: space, layout: p)
                     }
                     .padding(.top, p(36))
                 }
@@ -210,7 +232,7 @@ private struct PromptCard: View {
     // The answers one under the other, for a question with several: beside the game's art when it has some.
     private func list(_ p: PageLayout) -> some View {
         let rows = self.rows
-        let covered = prompt.game != nil
+        let covered = prompt.hasArt
         let tall = rows.count > 5
         let height: CGFloat = tall ? 70 : 84, gap: CGFloat = tall ? 10 : 14
         let total = CGFloat(rows.count) * height + CGFloat(max(rows.count - 1, 0)) * gap
@@ -356,11 +378,12 @@ private struct PromptListRow: View {
 struct StorageBar: View {
     let bar: (used: Double, game: Double, missing: Double)
     let fits: Bool
+    let height: CGFloat
     @State private var shown = false
 
     var body: some View {
         GeometryReader { geometry in
-            let overflow: CGFloat = bar.missing > 0 ? 18 : 0
+            let overflow: CGFloat = bar.missing > 0 ? height * 1.8 : 0
             let width = max(geometry.size.width - overflow, 0)
             let usedWidth = width * bar.used
             let gameWidth = shown ? max(width * bar.game, bar.game > 0 ? 3 : 0) : 0
@@ -368,28 +391,28 @@ struct StorageBar: View {
             ZStack(alignment: .leading) {
                 Rectangle()
                     .fill(tint.opacity(0.7))
-                    .frame(width: gameWidth, height: 10)
-                    .blur(radius: 6)
+                    .frame(width: gameWidth, height: height)
+                    .blur(radius: height * 0.6)
                     .offset(x: usedWidth)
                 HStack(spacing: 0) {
                     Rectangle().fill(Color.white.opacity(0.32)).frame(width: usedWidth)
                     Rectangle().fill(tint).frame(width: gameWidth)
                     Spacer(minLength: 0)
                 }
-                .frame(width: width, height: 10)
+                .frame(width: width, height: height)
                 .background(Color.white.opacity(0.09))
                 .clipShape(Capsule())
                 if bar.missing > 0 && shown {
                     Capsule()
                         .fill(LinearGradient(colors: [Palette.problem, Palette.problem.opacity(0)],
                                              startPoint: .leading, endPoint: .trailing))
-                        .frame(width: overflow + 8, height: 10)
-                        .offset(x: width - 8)
+                        .frame(width: overflow + height * 0.8, height: height)
+                        .offset(x: width - height * 0.8)
                         .transition(.opacity)
                 }
             }
         }
-        .frame(height: 10)
+        .frame(height: height)
         .onAppear {
             withAnimation(.easeOut(duration: 0.6).delay(0.15)) { shown = true }
         }
@@ -398,9 +421,10 @@ struct StorageBar: View {
 
 struct StorageLegend: View {
     let space: InstallSpace
+    let layout: PageLayout
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: layout(35)) {
             item(Circle().fill(space.fits ? Palette.accent : Palette.problem), "This game",
                  space.needed > 0 ? formatSize(bytes: space.needed) : "Size unknown")
             if let free = space.free {
@@ -416,13 +440,14 @@ struct StorageLegend: View {
     }
 
     private func item(_ dot: some View, _ label: String, _ value: String) -> some View {
-        HStack(spacing: 6) {
-            dot.frame(width: 8, height: 8)
+        let p = layout
+        return HStack(spacing: p(15)) {
+            dot.frame(width: p(20), height: p(20))
             Text(label).foregroundStyle(Palette.secondary)
             Text(value)
-                .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .font(.system(size: p(30), weight: .semibold).monospacedDigit())
                 .foregroundStyle(Palette.primary)
         }
-        .font(.system(size: 12))
+        .font(.system(size: p(30)))
     }
 }
