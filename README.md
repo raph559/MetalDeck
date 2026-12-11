@@ -14,7 +14,7 @@ MetalDeck signs in to your Steam account, shows your library, downloads the Linu
 
 MetalDeck is not on the App Store. You install it through LiveContainer and enable JIT with StikDebug. Windows-only games don't run yet; Hearts of Iron IV and RimWorld are the most tested games so far.
 
-![MetalDeck home screen showing a row of recent games, the selected game with Install, and a top bar with the menu button, search, Library, Steam account, time, and battery](docs/screenshots/home.jpg)
+![MetalDeck home screen with RimWorld selected in Recent, showing its Play button and details under a top bar with the menu button, MetalDeck logo, Search, Library, and account capsule](docs/screenshots/home.jpg)
 
 ## Features
 
@@ -29,47 +29,43 @@ A game page puts Play (or Install, Update, or Resume) beside buttons for control
 Three tabs cover Game Info (how the game starts, description, game details, and screenshots), Media (a full-screen screenshot viewer), and Launch Options (each way the game can start, with "Always start this way"). Descriptions and screenshots stay cached offline for three days. If a game has several launch entries and none is kept, MetalDeck opens a launch options screen showing each command.
 
 <p>
-  <img src="docs/screenshots/library.jpg" width="49%" alt="Library screen on the Installed tab showing four games alongside the Runs here and All games tabs">
-  <img src="docs/screenshots/game-page.jpg" width="49%" alt="Hearts of Iron IV game page with Play, last played date, play time, size, controller, settings and uninstall buttons, and the launch option">
+  <img src="docs/screenshots/library.jpg" width="49%" alt="Library screen on the Runs Here tab sorted by Most played, showing the side column with All Games, Installed, Runs Here, Favorites, Collections, Settings, and storage beside a grid of covers">
+  <img src="docs/screenshots/game-page.jpg" width="49%" alt="RimWorld game page with Play, last played date, play time, size, controller, settings, and uninstall buttons, the Game Info and Media tabs, and the description with screenshots">
 </p>
 
 ### Downloads and updates
 
 Downloads come straight from Steam's servers, and the Steam Linux Runtime is installed with your first game. The Downloads screen filters by All Downloads, Downloading, Paused, and Completed, and shows Network and Disk speed graphs alongside progress, speed, and time left. Keep MetalDeck on screen while a download is running.
 
-You can pause a download in Downloads, on its game page, or from Library Options. A paused download stays on disk and you can resume it later, even after MetalDeck restarts; it doesn't resume by itself. Cancel download (in Downloads) asks first and removes what the download wrote.
+You can pause a download in Downloads, on its game page, or from Library Options. A paused download stays on disk and you can resume it later, even after MetalDeck restarts; it doesn't resume by itself. Downloads also pause while a game is running ("Paused while playing" in Downloads) and go on when it ends. Cancel download (in Downloads) asks first and removes what the download wrote.
 
 One shared speed limit applies to every download at once. Turn Limit download speed on and type a value from 0.1 to 999.9 MB/s, or 1 to 7999 Mbps (with a controller, roll the digits). You can change it in Settings > General or beside the graph in Downloads, and switch between MB/s and Mbps under Show speeds in.
 
-MetalDeck checks Steam for updates once signed in and every 30 minutes while no game runs. Games with an update show Update in place of Play; updates run one at a time in Downloads, and a game being played waits for its update. Updates can be paused, not cancelled, and Update games automatically is on by default in Settings.
+MetalDeck checks Steam for updates once signed in and every 30 minutes while no game runs. Games with an update show Update in place of Play; updates run one at a time in Downloads, skip re-reading the parts of a game they leave unchanged, and wait while a game is being played. Updates can be paused, not cancelled, and Update games automatically is on by default in Settings.
 
 ### Running games
 
-Games render at your display's full resolution, either filling the whole screen or inset clear of the rounded corners.
+Games render at your display's full resolution by default, or at a lower preset scaled up, either filling the whole screen or inset clear of the rounded corners.
 
-If there is no internet connection, or no Steam session while Steam for games is on, Play asks before starting whether to play offline (Play anyway): the game can still launch, though online features won't work, games that need Steam online may not start, and Steam won't count the time played. When a game starts, its cover expands to fill the screen with its logo and what is loading. The `...` button opens the menu so you can stop the launch with Close game. Closing a game ends every process left in its session, including programs started by a launcher script, and returns to the screen it was started from.
+If there is no internet connection, or no Steam session while Steam for games is on, Play asks before starting whether to play offline (Play anyway): the game can still launch, though online features won't work, games that need Steam online may not start, and Steam won't count the time played. When a game starts, its cover expands to fill the screen with its logo and what is loading. The `...` button opens the menu so you can stop the launch with Close game. Closing a game ends every process left in its session, including programs started by a launcher script, and returns to the screen it was started from. If a game crashes, doesn't start, or closes right after starting, MetalDeck says so in a message.
 
 Large games can need more memory than iOS gives a single app. When memory runs low, MetalDeck moves part of a game's memory into files that iOS doesn't count against the app's limit.
 
-![Hearts of Iron IV running at 60 frames per second with the performance HUD in the top-left corner](docs/screenshots/in-game.jpg)
+![RimWorld running at 120 frames per second with the performance HUD in the top-left corner and the keyboard and mouse on-screen controls over the game](docs/screenshots/in-game.jpg)
 
 ### PS menu and Quick settings
 
 A short press on the PS button opens MetalDeck's menu, and a long press opens Quick settings, both in a game and outside one. On touch, the `...` button in the corner opens the same menu in a game and on the launch screen.
 
-In a game, the menu has Resume, Quick settings, Close game, and Power. Outside a game, it has Home, Library, Downloads, Settings, and Power. Power offers Restart the runtime (outside a game, when nothing runs) and Quit MetalDeck.
+In a game, the menu has Resume, Quick settings, Close game, and Power, with a Keyboard button under the status capsule to open or close the iOS keyboard. Outside a game, it has Home, Library, Downloads, Settings, and Power. Power offers Restart the runtime (outside a game, when nothing runs) and Quit MetalDeck.
 
-Quick settings holds:
+Quick settings has three tabs, switched with a tap or LB/RB, and reopens on the tab used last:
 
-- Performance HUD showing frame rate, frame times, and memory
-- Frame limit set to the screen's highest rate, or 80, 60, or 30 fps when under that rate
-- Scaling with MetalFX, Linear, Sharp, or FSR 1.0
-- Full screen
-- Frame generation (on or off during play; when on, Performance, Balanced, or Quality preset with x2, x3, x4, or Auto multiplier)
-- On-screen controls (Automatic, On, or Off) and Edit on-screen controls while in a game
-- Rumble, brightness, and an on-screen keyboard while in a game
+- Performance: Performance HUD (frame rate, frame times, and memory), Frame limit (the screen's highest rate, or 80, 60, or 30 fps when under that rate), and Frame generation (Performance, Balanced, or Quality preset with x2, x3, x4, or Auto multiplier)
+- Screen: Scaling (Native, or MetalFX, Linear, Sharp, and FSR 1.0), Resolution when below native (Ultra Perf 33%, Performance 50%, Balanced 58%, Quality 67%, or Ultra Quality 77%), Full screen, and Brightness
+- Controls: On-screen controls (Automatic, On, or Off), Layout (switching the running game between Controller and Keyboard and mouse at once), Edit on-screen controls, Rumble, and Keyboard
 
-Switching full screen resizes the game's screen at once. A game that keeps the size it started with stays cropped until you change its resolution in its own options or restart it.
+Switching Resolution or Full screen resizes the game's screen at once. Games that draw their interface in fixed pixels show it larger at lower resolutions, and a game that keeps the size it started with stays cropped until you change its resolution in its own options or restart it.
 
 iOS sends the PS button to Apple's Games app unless LiveContainer is added to Home Button Overrides in iOS Settings, under **General > Game Controller** (no app can add itself there). MetalDeck explains this the first time a controller is used on the home screen, and **Settings > Controller > PS button** opens iOS's settings.
 
@@ -77,7 +73,7 @@ iOS sends the PS button to Apple's Games app unless LiveContainer is added to Ho
 
 On the home screen, tap a cover to focus it and tap the focused cover to open its page. In a game, touch works like a mouse: tap to click, slide a finger to drag, and long-press to right-click. In strategy games, use two fingers to pan the map and pinch to zoom in or out.
 
-Xbox, PlayStation, and MFi controllers work as an Xbox 360 controller in games that support one. In games that don't, the controller drives the mouse and keyboard: the left stick moves the pointer, A clicks, X right-clicks, the bumpers scroll, and the right stick and d-pad send the arrow keys. A PlayStation touchpad works like a laptop touchpad.
+Xbox, PlayStation, and MFi controllers work as an Xbox 360 controller in games that support one, or in any game set to Controller in Settings or Quick settings. In other games, the controller drives the mouse and keyboard: the left stick moves the pointer, A clicks, X right-clicks, the bumpers scroll, and the right stick and d-pad send the arrow keys. A PlayStation touchpad works like a laptop touchpad.
 
 Outside a game, the controller navigates every screen. On the home screen, A plays, installs, updates, or resumes (and opens the game's page if it cannot start), X opens the game's page, Y opens search, and the menu button opens MetalDeck's menu.
 
@@ -87,15 +83,20 @@ In the Library, X opens Sort & filter, Y opens search, B goes back, and the menu
 
 MetalDeck can draw on-screen controls (buttons, triggers, sticks, and d-pads) over a game. Set On-screen controls to Automatic (shown while no controller is connected), On, or Off in Quick settings or under **Settings > Controller**. They work alongside a connected controller, and touches outside controls still work as the mouse.
 
-Two default layouts use the whole screen: Controller games (for games Steam lists with controller support) and Keyboard and mouse games (keys and mouse for other games).
+Two default layouts use the whole screen: Controller games (for games Steam lists with controller support) and Keyboard and mouse games (keys and mouse for other games). Under **Settings > Controller**, the Games card lets you switch any installed game between Controller and Keyboard and mouse (or open its own layout with Edit), and **Quick settings > Controls > Layout** switches the running game at once.
 
-Open the layout editor from Quick settings (Edit on-screen controls) while in a game, or from **Settings > Controller** to edit either default layout. Drag controls anywhere on the screen, resize them with the corner handle or a pinch, add or remove controls, and remap them to controller inputs (including Guide for MetalDeck's menu), mouse buttons, or keyboard keys (up to four at once). You can also set size, opacity, trigger travel, dead zone, mouse speed, fixed or floating sticks, and d-pad arms. Over a game, save changes for This game or All games of that kind; per-game layouts can be cleared under **Settings > Controller > Games' own layouts**.
+Open the layout editor from Quick settings (Edit on-screen controls) while in a game, or from **Settings > Controller** to edit either default layout or an installed game's layout. Drag controls anywhere on the screen, drag the editor's bar out of the way so controls can sit under it, resize controls with the corner handle or a pinch, add or remove controls (including a Keyboard button from the palette to open or close the iOS keyboard), and remap them to controller inputs (including Guide for MetalDeck's menu), mouse buttons, or keyboard keys (up to four at once). You can also set size, opacity, trigger travel, dead zone, mouse speed, fixed or floating sticks, and d-pad arms. Over a game, save changes for This game or All games of that kind.
+
+<p>
+  <img src="docs/screenshots/editor.jpg" width="49%" alt="Layout editor showing RimWorld's controller layout with triggers, bumpers, Back, Guide, Start, sticks, d-pad, and face buttons, and the draggable editor bar at the bottom">
+  <img src="docs/screenshots/controller-settings.jpg" width="49%" alt="Settings on the Controller category scrolled to the Games card, showing Hearts of Iron IV, People Playground, and Upload Labs on Keyboard and mouse and RimWorld on Controller, each with an Edit button">
+</p>
 
 ### Settings
 
 Settings has five categories: General, Performance, Controller, Diagnostics, and About. General holds your Steam account, Steam for games, automatic updates, the download speed limit, Show speeds in (MB/s or Mbps), and switches for Startup animation, Interface sounds, and Haptics (hidden on devices without haptics).
 
-Performance sets the defaults for Quick settings. Controller shows the connected controller and its battery, On-screen controls (mode, Taps on devices with haptics, default layouts, and Games' own layouts), the PS button row for iOS's settings, and Rumble. Diagnostics shows device and MetalDeck details, runs checks for JIT, FEX, Vulkan, OpenGL, Steam runtime, Steam, and Steam CDN, reads logs in the app, and shares a redacted report. About shows the version, source code, Pinguin, and device summary.
+Performance sets the defaults for Quick settings. Controller shows the connected controller and its battery, On-screen controls (mode, Taps on devices with haptics, and default layouts), the Games card for each installed game's layout, the PS button row for iOS's settings, and Rumble. Diagnostics shows device and MetalDeck details, runs checks for JIT, FEX, Vulkan, OpenGL, Steam runtime, Steam, and Steam CDN, reads logs in the app, and shares a redacted report. About shows the version, source code, Pinguin, device summary, and a Support card with a link to [Ko-fi](https://ko-fi.com/raph559).
 
 ## Install
 
