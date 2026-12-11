@@ -7,6 +7,7 @@ unsigned: LiveContainer signs it on install.
 
     python3 tools/package.py             # the IPA
     python3 tools/package.py --check     # only compile and link the app binary
+    python3 tools/package.py -j 2        # limit concurrent compiler jobs
 """
 
 from pathlib import Path
@@ -77,7 +78,7 @@ def dependencies(depfile):
     return [Path(name.replace("\\ ", " ")) for name in re.split(r"(?<!\\)\s+", rule.strip()) if name]
 
 
-def compile_stores(sdk):
+def compile_stores(sdk, jobs=None):
     """Builds Stores/ as an arm64 iOS static library unless its inputs are unchanged."""
     output = STORES / "target/aarch64-apple-ios/release/libmetaldeckstores.a"
     stamp = OBJECTS / "stores.cmd"
@@ -95,6 +96,8 @@ def compile_stores(sdk):
         "AR_aarch64_apple_ios": ar,
         "CFLAGS_aarch64_apple_ios": f"-target arm64-apple-ios{DEPLOYMENT} -isysroot {sdk}",
     }
+    if jobs is not None:
+        env["CARGO_BUILD_JOBS"] = str(jobs)
     key = shlex.join([*command, rustflags, str(sdk), clang, ar])
     inputs = [STORES / "Cargo.toml", STORES / "Cargo.lock", *sorted((STORES / "src").rglob("*.rs"))]
     if not unchanged(output, stamp, key, inputs):
@@ -151,11 +154,11 @@ def compile_object(flags, source):
     return output, ""
 
 
-def compile_app(binary):
+def compile_app(binary, jobs=None):
     """Compiles what changed since the last build into build/objects and links the app binary."""
     OBJECTS.mkdir(parents=True, exist_ok=True)
     sdk = pinguin.apple_sdk()
-    stores_lib = compile_stores(sdk)
+    stores_lib = compile_stores(sdk, jobs)
     swift_object, swift_headers, resources = compile_swift()
     engine = [*sorted((PINGUIN / "core").glob("*.c")), *sorted((PINGUIN / "core").glob("*_darwin.S")),
               PINGUIN / "host/host_darwin.c", PINGUIN / "gl/host_gl.c", PINGUIN / "vk/host_vk.c"]
@@ -165,7 +168,7 @@ def compile_app(binary):
              "-I", PINGUIN / "ios/external/libarchive", "-I", ENGINE, "-I", STORES_INCLUDE, "-I", REPO / "App",
              "-I", swift_headers, "-I", PINGUIN / "include", "-I", PINGUIN / "core", "-I", PINGUIN / "host",
              "-I", PINGUIN / "gl", "-I", PINGUIN / "vk"]
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
+    with concurrent.futures.ThreadPoolExecutor(jobs or os.cpu_count()) as pool:
         compiled = list(pool.map(lambda source: compile_object(flags, source), [*shell, *engine]))
     failures = [message for _, message in compiled if message]
     for message in failures:
@@ -294,14 +297,14 @@ def notices(app):
         shutil.copyfile(notice, app / notice.name)
 
 
-def check():
+def check(jobs=None):
     compile_steamclient()
     compile_steamclient32()
-    compile_app(BUILD / "MetalDeck")
+    compile_app(BUILD / "MetalDeck", jobs)
     print(BUILD / "MetalDeck")
 
 
-def package(version, build, mesa):
+def package(version, build, mesa, jobs=None):
     digest = pinguin.mesa_digest(mesa) if mesa else None
     print(f"GLX Mesa: {mesa} (SHA-256 {digest})" if mesa else "GLX Mesa: system driver", flush=True)
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -310,7 +313,7 @@ def package(version, build, mesa):
         work = Path(tmp)
         app = work / "Payload/MetalDeck.app"
         app.mkdir(parents=True)
-        compile_app(app / "MetalDeck")
+        compile_app(app / "MetalDeck", jobs)
         # Staged into the guest root by the app before a session starts, so the root archive stays as it is.
         shutil.copyfile(compile_steamclient(), app / "steamclient.so")
         shutil.copyfile(compile_steamclient32(), app / "steamclient32.so")
@@ -340,12 +343,15 @@ if __name__ == "__main__":
     parser.add_argument("--version", default=defaults["CFBundleShortVersionString"])
     parser.add_argument("--build", default=defaults["CFBundleVersion"], help="CFBundleVersion")
     parser.add_argument("--check", action="store_true", help="only compile and link the app binary into build/")
+    parser.add_argument("-j", "--jobs", type=int, help="maximum concurrent compiler jobs for C, Objective-C and Rust")
     mesa = parser.add_mutually_exclusive_group()
     mesa.add_argument("--mesa", type=Path, default=pinguin.RELEASE_MESA, metavar="ARCHIVE",
                       help=f"use the Mesa overlay in ARCHIVE (default: {pinguin.RELEASE_MESA})")
     mesa.add_argument("--stock-mesa", action="store_true", help="use the guest's system Mesa for GLX programs")
     options = parser.parse_args()
+    if options.jobs is not None and options.jobs < 1:
+        parser.error("--jobs must be positive")
     if options.check:
-        check()
+        check(options.jobs)
     else:
-        package(options.version, options.build, None if options.stock_mesa else options.mesa)
+        package(options.version, options.build, None if options.stock_mesa else options.mesa, options.jobs)
