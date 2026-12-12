@@ -48,6 +48,8 @@ class EvidenceTests(unittest.TestCase):
             self.assertFalse(confirmed(trace + marker + b"3\n"))
 
     def test_partial_launch_keeps_the_last_known_step(self):
+        path = "fixture executable target resolved\nfixture executable path failed with errno 2\n"
+        self.assertEqual(last_observation(path), "executable path resolution failed with errno 2")
         x11 = "fixture input 1\nPINGUIN fork deadlock: pid 4 waits while pid 3 is frozen\n"
         self.assertEqual(last_observation(x11), "input 1, fork deadlock")
         sdl = ("fixture started\nfixture window created\n"

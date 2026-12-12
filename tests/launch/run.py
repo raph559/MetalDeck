@@ -29,7 +29,7 @@ ROOT = Path(os.environ.get("PINGUIN_ROOT", NATIVE_CACHE / "root")).resolve()
 FEX = Path(os.environ.get("PINGUIN_FEX", NATIVE_CACHE / "fex-pinguin-192"))
 RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
 ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
-MODES = ["direct", "once", "burst", "sync", "flush", "worker", "relay", "relay-x11"]
+MODES = ["direct", "path", "once", "burst", "sync", "flush", "worker", "relay", "relay-x11"]
 SDL_ENV = {"SDL_VIDEODRIVER": "x11", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/md-test/no-bus"}
 
 
@@ -164,6 +164,9 @@ def confirmed(lines):
 
 
 def last_observation(data):
+    failure = re.search(r"^fixture executable path failed with errno (\d+)$", data, re.M)
+    if failure:
+        return f"executable path resolution failed with errno {failure[1]}"
     markers = re.findall(r"^fixture (started|relay (?:started|display ready|complete)|video driver \w+|"
                          r"window created|surface \d+x\d+|filled \d+|drew \d+|input \d+|complete)$", data, re.M)
     last = markers[-1] if markers else "before client output"

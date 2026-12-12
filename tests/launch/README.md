@@ -57,7 +57,7 @@ The SDL2 test uses the Steam runtime's SDL2 compatibility library and its SDL3 b
 It fills a software surface in a borderless window. Once the viewer recognises each
 colour, it sends a pointer movement and presses and releases A, B or C in turn.
 The client must receive all three events for that stage before drawing the next frame.
-This group runs separately from the eight Xlib modes below.
+This group runs separately from the nine Xlib modes below.
 
 An empty `--pages` runs only the native reference. The default timeout is 60 seconds per case.
 The runner returns a nonzero status on failure and writes a timestamped `results.md` and
@@ -68,6 +68,7 @@ one log per case under `build/launch-matrix/`. The logs contain only the synthet
 | Mode | Client behaviour |
 | --- | --- |
 | `direct` | Draw, resize and respond to input in one process. |
+| `path` | Resolve `/proc/self/exe` with `realpath` before opening the window. Compare it with the resolved target of `readlink`. |
 | `once` | Start a worker after the first frame and complete one exchange before resizing. |
 | `burst` | Complete two exchanges on the same connection before resizing. |
 | `sync` | Same as `burst` with a single XSync between exchanges. |

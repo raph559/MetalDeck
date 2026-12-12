@@ -1,5 +1,7 @@
 #define _GNU_SOURCE
 #include <X11/Xlib.h>
+#include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +16,24 @@ static void check(int ok, const char *step) {
         fprintf(stderr, "fixture failed at %s\n", step);
         exit(1);
     }
+}
+
+static void check_executable_path(void) {
+    char link[PATH_MAX];
+    ssize_t size = readlink("/proc/self/exe", link, sizeof(link));
+    check(size > 0 && (size_t)size < sizeof(link), "read executable path");
+    link[size] = '\0';
+    char *expected = realpath(link, NULL);
+    check(expected != NULL, "resolve executable link target");
+    puts("fixture executable target resolved");
+    char *resolved = realpath("/proc/self/exe", NULL);
+    if (!resolved) {
+        fprintf(stderr, "fixture executable path failed with errno %d\n", errno);
+        exit(1);
+    }
+    check(!strcmp(expected, resolved), "match executable paths");
+    free(resolved);
+    free(expected);
 }
 
 static pid_t start_worker(int *channel, int turns) {
@@ -105,7 +125,10 @@ int main(int argc, char **argv) {
     const int interactive = burst ? 1 : turns;
     const int relay_x11 = !strcmp(argv[1], "relay-x11");
     const int relay = relay_x11 || !strcmp(argv[1], "relay");
-    check(turns || relay || !strcmp(argv[1], "direct"), "unknown mode");
+    if (!strcmp(argv[1], "path"))
+        check_executable_path();
+    else
+        check(turns || relay || !strcmp(argv[1], "direct"), "unknown mode");
     Display *display = XOpenDisplay(NULL);
     check(display != NULL, "open display");
     Window window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 240, 160, 0, 0, 0);
