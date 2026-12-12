@@ -1322,6 +1322,7 @@ struct LaunchFailureWatch {
     private(set) var reason: String?
     private var blocked: TimeInterval?
     private var wait: (pair: String, first: TimeInterval, last: TimeInterval)?
+    private var forkRefused: TimeInterval?
     private var refused: TimeInterval?
     private var textureFailed: TimeInterval?
     private(set) var textureError = false
@@ -1344,9 +1345,16 @@ struct LaunchFailureWatch {
             return
         }
 
-        // A frozen parent can leave the renderer retrying epoll forever without a fatal log line.
-        if let match = line.range(of: "fork deadlock: pid "), line.hasSuffix(" is frozen") {
-            let pair = String(line[match.upperBound...])
+        if line.contains("fork refused: it would copy "), line.hasSuffix(" MiB of memory left") {
+            forkRefused = time
+        }
+
+        // The thread diagnostics can change between retries of the same two processes.
+        let deadlock = line.contains("fork deadlock: pid ") && !line.contains("more of the lines just before")
+        if deadlock, let match = line.range(
+            of: #"fork deadlock: pid [0-9]+ waits while pid [0-9]+ is frozen(?=$| \(tid [^()"]+\)$)"#,
+            options: .regularExpression) {
+            let pair = String(line[match])
             if let wait, wait.pair == pair, time - wait.last <= 12 {
                 self.wait?.last = time
             } else {
@@ -1363,7 +1371,9 @@ struct LaunchFailureWatch {
             || line.contains("Unhandled exception.") || line.contains("FATAL UNHANDLED EXCEPTION") {
             fatal = time
             quietSince = nil
-            if rendererFailed || line.contains("zygote") {
+            if let forkRefused, time - forkRefused <= 5, line.contains("Failed to launch zygote process") {
+                reason = "There wasn't enough memory to start the launcher's renderer."
+            } else if rendererFailed || line.contains("zygote") {
                 reason = "The launcher couldn't start its renderer. Its processes failed to connect (zygote)."
             } else if line.contains("nss_util") {
                 reason = "The launcher couldn't initialize its security libraries (NSS)."
@@ -1378,7 +1388,7 @@ struct LaunchFailureWatch {
             } else {
                 reason = nil
             }
-        } else if line.contains("fork deadlock: pid ") || line.contains("Failed to launch child process")
+        } else if deadlock || line.contains("Failed to launch child process")
             || line.contains("ExceptionHandler::WaitForContinueSignal sys_read failed")
             || line.contains("Zygote could not fork:") || line.contains("(core dumped)") {
             blocked = time
