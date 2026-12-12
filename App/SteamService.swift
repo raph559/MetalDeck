@@ -723,7 +723,7 @@ final class SteamService: ObservableObject {
                             initialXFrames: UInt64) {
         let starting = launching == game.id
         let failedStart = closingFailedLaunch && (starting || playing == game.id)
-        let launchDetail = starting || launchFailure.pending ? launchFailure.detail(at: now) : nil
+        let launchDetail = starting || launchFailure.pending ? launchFailure.detail(at: now, exitStatus: status) : nil
         let graphicsDetail = plays.running?.recentGraphicsRefusal(at: Date()) == true ? graphicsRefusal : nil
         let detail = failedStart ? launchFailure.reason : launchDetail ?? graphicsDetail
         let silent = stopAsked || closeAsked == game.id || (closingFailedLaunch && !failedStart)

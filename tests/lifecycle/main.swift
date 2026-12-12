@@ -70,6 +70,19 @@ private func summary(_ text: String) -> String {
 }
 
 private func failuresAndRecovery() {
+    let pathError = "Error 2 encountered while resolving executable path: No such file or directory"
+    var unresolved = LaunchFailureWatch()
+    unresolved.record("[0.1] " + pathError, at: 1)
+    let detail = unresolved.detail(at: 1.1, exitStatus: 256)
+    let failure = gameEndPrompt(game, end: .exited(code: 1), detail: detail)
+    check(failure?.message.contains("executable") == true && failure?.message.contains("exit code 1") == true,
+          "report executable lookup failure alongside the exit code")
+    check(!unresolved.pending && unresolved.detail(at: 1.1) == nil, "path failure cannot close a running game")
+    check(unresolved.detail(at: 1.1, exitStatus: 0) == nil, "ignore a resolved lookup")
+    check(unresolved.detail(at: 1.1, exitStatus: 11) == nil, "retain a later crash reason")
+    unresolved.record(summary(pathError), at: 6)
+    check(unresolved.detail(at: 7, exitStatus: 256) == nil, "an old lookup failure cannot explain a later exit")
+
     let fatal = "[launcher:FATAL:zygote] Failed to launch zygote process"
     let blocked = "Failed to launch child process"
     let missing = "SteamAPI_Init() failed. SteamAPI_IsSteamRunning() failed."

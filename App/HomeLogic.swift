@@ -1348,6 +1348,7 @@ struct TextureExitWatch {
 // A launcher can draw a splash screen before starting its renderer. A failed helper alone can recover.
 struct LaunchFailureWatch {
     private var fatal: TimeInterval?
+    private var pathFailure: TimeInterval?
     private(set) var reason: String?
     private var blocked: TimeInterval?
     private var wait: (pair: String, first: TimeInterval, last: TimeInterval)?
@@ -1360,6 +1361,9 @@ struct LaunchFailureWatch {
 
     mutating func record(_ line: String, at time: TimeInterval, gameName: String? = nil) {
         guard !textureError, !isLogSummary(line) else { return }
+        if line.hasSuffix("Error 2 encountered while resolving executable path: No such file or directory") {
+            pathFailure = time
+        }
         if lineIsGraphicsRefusal(line) {
             refused = time
             textureFailed = nil
@@ -1425,7 +1429,10 @@ struct LaunchFailureWatch {
         }
     }
 
-    func detail(at time: TimeInterval) -> String? {
+    func detail(at time: TimeInterval, exitStatus: Int32? = nil) -> String? {
+        if exitStatus == 1 << 8, let pathFailure, time - pathFailure <= 5 {
+            return "The game started but couldn't find the path to its own executable."
+        }
         guard let fatal, time - fatal <= 15 else { return nil }
         return reason
     }
