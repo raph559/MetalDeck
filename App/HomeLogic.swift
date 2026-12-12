@@ -959,8 +959,14 @@ func gameEndPrompt(_ game: Game, end: GameEnd, detail: String? = nil, lowMemory:
                   question: question, eyebrow: "Game error", layout: .row, game: game, problem: true)
 }
 
+// Pinguin reports a run of repeated lines later, quoting one of the original messages.
+private func isLogSummary(_ line: String) -> Bool {
+    line.contains("more of the lines just before")
+}
+
 // Lines Valve's libsteam_api.so writes when Steam is missing while Steam for games is off.
 func lineNeedsSteamClient(_ line: String) -> Bool {
+    guard !isLogSummary(line) else { return false }
     if line.contains("steamclient.so: cannot open") { return true }
     guard line.contains("SteamAPI_Init()") else { return false }
     return line.contains("did not locate a running instance of Steam")
@@ -1316,7 +1322,7 @@ struct FrameWatch {
 }
 
 func lineIsGraphicsRefusal(_ line: String) -> Bool {
-    line.contains("vulkan: refused ") && line.contains("KiB, room ")
+    line.contains("vulkan: refused ") && line.contains("KiB, room ") && !isLogSummary(line)
 }
 
 // Some games show their own error dialog before exiting with status zero.
@@ -1325,7 +1331,7 @@ struct TextureExitWatch {
     private var dialog: String?
 
     mutating func record(_ line: String) {
-        guard !line.contains("more of the lines just before") else { return }
+        guard !isLogSummary(line) else { return }
         if lineIsGraphicsRefusal(line) {
             exception = false
             dialog = nil
@@ -1353,9 +1359,10 @@ struct LaunchFailureWatch {
     private var lastFrames: UInt64?
 
     mutating func record(_ line: String, at time: TimeInterval, gameName: String? = nil) {
-        guard !textureError else { return }
+        guard !textureError, !isLogSummary(line) else { return }
         if lineIsGraphicsRefusal(line) {
             refused = time
+            textureFailed = nil
         } else if let refused, time - refused <= 5, line.hasSuffix("Failed to create texture!") {
             textureFailed = time
         } else if let textureFailed, time - textureFailed <= 5, let gameName,
@@ -1373,7 +1380,7 @@ struct LaunchFailureWatch {
         }
 
         // The thread diagnostics can change between retries of the same two processes.
-        let deadlock = line.contains("fork deadlock: pid ") && !line.contains("more of the lines just before")
+        let deadlock = line.contains("fork deadlock: pid ")
         if deadlock, let match = line.range(
             of: #"fork deadlock: pid [0-9]+ waits while pid [0-9]+ is frozen(?=$| \(tid [^()"]+\)$)"#,
             options: .regularExpression) {
