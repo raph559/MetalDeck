@@ -146,6 +146,7 @@ final class SteamService: ObservableObject {
     // The game session picks its x86 libraries when it starts; one started before the runtime was installed is stale.
     private var sessionStale = false
     private var plays: PlayHistory
+    private var unityFolder: String?
     private var interruptedGame: PlaySession?
     private var playWatch: Task<Void, Never>?
     // One writer, so an older history never lands over a newer one.
@@ -483,9 +484,20 @@ final class SteamService: ObservableObject {
 
     private func start(_ game: Game) {
         guard canPlay, case .installed(let directory, _) = game.install, let launch = game.launch else { return }
-        let graphics = plays.hasPlayedHere(game.id) ? nil
-            : LaunchGraphics.firstRun(launch, directory: directory, guestRoot: guestRoot)
-        if let graphics { log?("MetalDeck: first launch of \(game.name), \(graphics.summary)") }
+        if plays.unityCrashes == nil {
+            let previous = guestRoot.deletingLastPathComponent().appendingPathComponent("MetalDeck.previous.log")
+            plays.unityCrashes = UnityPreferences.previousCrashes(in: previous)
+        }
+        let retry = plays.unityCrashes?[game.id]
+        var arguments = launch.arguments
+        if !plays.hasPlayedHere(game.id) || retry != nil {
+            let graphics = LaunchGraphics.request(launch, directory: directory, guestRoot: guestRoot,
+                                                  afterUnityCrash: retry)
+            let reason = retry == nil ? "first launch of" : "after a crash of"
+            log?("MetalDeck: \(reason) \(game.name), \(graphics.summary)")
+            arguments += graphics.arguments
+        }
+        unityFolder = nil
         willPlay?()
         launching = game.id
         gameRunning = true
@@ -500,7 +512,7 @@ final class SteamService: ObservableObject {
         closeAsked = nil
         session.prepareGameScreen()
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
-                                              arguments: launch.arguments + (graphics?.arguments ?? []), directory: launch.workingDir,
+                                              arguments: arguments, directory: launch.workingDir,
                                               exit: { [weak self] status in
             self?.gameExited(game, status: status, started: started, initialGPUFrames: initialGPUFrames,
                              initialXFrames: initialXFrames)
@@ -656,6 +668,9 @@ final class SteamService: ObservableObject {
 
     private func handleEngineLine(_ line: String) {
         log?(line)
+        if gameRunning, unityFolder == nil, line.contains("Logging to /") {
+            unityFolder = UnityPreferences.folder(in: line)
+        }
         if gameRunning, lineIsGraphicsRefusal(line), plays.recordGraphicsRefusal(at: Date()) {
             savePlays()
         }
@@ -718,7 +733,9 @@ final class SteamService: ObservableObject {
         } else if let prompt = gameEndPrompt(game, end: end, detail: detail) {
             ask?(prompt)
         }
-        endPlay(started: status != -1)
+        let crash: String?
+        if case .crashed = end { crash = unityFolder } else { crash = nil }
+        endPlay(started: status != -1, unityCrash: crash)
         onGameEnded?(game.id)
         queueFoundUpdates()
         startNextUpdate()
@@ -810,11 +827,11 @@ final class SteamService: ObservableObject {
     }
 
     // The game closed, or never started.
-    private func endPlay(started: Bool = true) {
+    private func endPlay(started: Bool = true, unityCrash: String? = nil) {
         guard plays.running != nil else { return }
         playWatch?.cancel()
         playWatch = nil
-        if started { plays.end(at: Date()) } else { plays.drop() }
+        if started { plays.end(at: Date(), unityCrash: unityCrash) } else { plays.drop() }
         playsChanged()
         // Steam has counted a session it was told about by then.
         refreshPlayTimes(after: PlayHistory.steamSettles + 15)

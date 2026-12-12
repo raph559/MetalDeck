@@ -53,6 +53,8 @@ struct PlayHistory: Codable, Equatable {
     private(set) var account = ""
     private(set) var accounts: [String: Account] = [:]
     private(set) var running: PlaySession?
+    // Unity announces the preferences folder in its player log line. Older histories have no exit information.
+    var unityCrashes: [UInt32: String]?
 
     // Everything the account signed in played on this device, in seconds.
     var secondsHere: Int { accounts[account]?.here.values.reduce(0) { $0 + $1.seconds } ?? 0 }
@@ -112,16 +114,18 @@ struct PlayHistory: Codable, Equatable {
         running = session
     }
 
-    mutating func end(at now: Date) {
+    mutating func end(at now: Date, unityCrash: String? = nil) {
         stillRunning(at: now)
-        close()
+        close(unityCrash: unityCrash)
     }
 
     // Ends the session as far as the game was seen running, which is all that is known of one MetalDeck was closed
     // during.
-    mutating func close() {
+    mutating func close(unityCrash: String? = nil) {
         guard let session = running else { return }
         running = nil
+        if unityCrashes == nil { unityCrashes = [:] }
+        unityCrashes?[session.appid] = unityCrash
         var mine = accounts[session.account] ?? Account()
         var here = mine.here[session.appid] ?? PlayedHere()
         let seconds = Int(session.seconds.rounded())
