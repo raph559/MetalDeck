@@ -1448,8 +1448,7 @@ struct LaunchFailureWatch {
     }
 }
 
-// A static X11 window (an error dialog, launcher or prompt) sends only a few X frames and then waits for input without
-// drawing from the GPU; reveal it after 3 quiet seconds once its window exists and at least one X frame arrived.
+// A launcher may keep its timers running while a static X11 window waits for input.
 struct IdleWindowWatch {
     enum State: String {
         case window, frame, cpu, reading, translating, settling, ready
@@ -1457,6 +1456,7 @@ struct IdleWindowWatch {
 
     private let initialXFrames: UInt64
     private var idleSince: Double?
+    private var lastPaint: (window: String, frames: UInt64, time: Double)?
     private(set) var state = State.window
 
     init(xFrames: UInt64) {
@@ -1465,17 +1465,32 @@ struct IdleWindowWatch {
 
     mutating func ready(window: String?, xFrames: UInt64, cores: Double, megabytesPerSecond: Double,
                         blocksPerSecond: Double, at seconds: Double) -> Bool {
-        if window?.isEmpty != false { state = .window }
-        else if xFrames <= initialXFrames { state = .frame }
-        else if !(cores < 0.1) { state = .cpu }
-        else if !(megabytesPerSecond < 1) { state = .reading }
-        else if !(blocksPerSecond < 50) { state = .translating }
-        else {
-            let since = idleSince ?? seconds
-            idleSince = since
-            state = seconds - since >= 3 ? .ready : .settling
-            return state == .ready
+        guard let window, !window.isEmpty else { return reset(.window) }
+        guard xFrames > initialXFrames else { return reset(.frame) }
+        guard megabytesPerSecond < 1 else { return reset(.reading) }
+        guard blocksPerSecond < 50 else { return reset(.translating) }
+        guard cores.isFinite else { return reset(.cpu) }
+
+        if lastPaint?.window != window {
+            idleSince = nil
+            lastPaint = nil
         }
+        if lastPaint?.frames != xFrames {
+            lastPaint = (window, xFrames, seconds)
+        }
+        idleSince = cores < 0.1 ? (idleSince ?? seconds) : nil
+        let quiet = idleSince.map { seconds - $0 >= 3 } ?? false
+        // The first X frame alone can be the desktop behind a newly mapped window.
+        let repainted = xFrames - initialXFrames >= 2
+        let stable = repainted && (lastPaint.map { seconds - $0.time >= 3 } ?? false)
+        if quiet || stable { state = .ready }
+        else { state = idleSince == nil && !repainted ? .cpu : .settling }
+        return state == .ready
+    }
+
+    private mutating func reset(_ reason: State) -> Bool {
+        state = reason
+        lastPaint = nil
         idleSince = nil
         return false
     }
