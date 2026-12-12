@@ -17,6 +17,12 @@ CASES = {
     "bash.BashTests": [
         "parent_polls_an_independent_stream_between_fork_replies",
         "signal_releases_a_worker_while_its_parent_polls_a_server",
+        "polling_worker_waits_while_its_launcher_opens_a_server_connection",
+        "polling_worker_waits_for_its_launchers_slow_server",
+        "polling_worker_waits_while_the_launchers_server_closes",
+        "epoll_worker_waits_while_its_launcher_reads_a_server_reply",
+        "select_worker_waits_while_its_launcher_polls_a_server_and_another_fd",
+        "signal_ends_a_polling_worker_while_its_launcher_waits_for_a_server",
         "epoll_reply_with_a_second_child_thread",
         "renderer_waits_for_a_live_browser_after_the_launcher_reply",
         "only_the_frozen_parent_can_answer_after_startup",
@@ -24,6 +30,8 @@ CASES = {
     ],
     "jit.NativeJitTests": ["contract_while_the_cache_resets", "exit_while_a_thread_spins_in_code_memory"],
     "devices.DeviceTests": ["controller_and_audio"],
+    "fs.FilesystemTests": ["realpath_walks_proc_links"],
+    "signals.SignalTests": ["an_unaligned_access_the_handler_leaves_is_named"],
     "ipc.IpcTests": ["sysv_semaphores_and_shared_memory", "sysv_detach_preserves_replaced_pages"],
     "x86.X86Tests": ["i386_sysv_images_share_live_pages_until_last_detach"],
     "mm.MemoryTests": [
@@ -51,6 +59,7 @@ PHONE_CASES = {
         "sibling_fork_with_native_fex_code_pages",
         "renderer_epoll_thread_releases_its_parent",
         "shared_surfaces_stay_live_across_a_renderer_reply",
+        "i386_unaligned_atomics_are_repaired",
     ],
 }
 
