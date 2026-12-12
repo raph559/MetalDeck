@@ -43,9 +43,13 @@ the run prevents a pass. Run `python3 -B tests/test_compatibility.py` to check t
 | Group | Behaviour checked |
 | --- | --- |
 | `app` | Production Swift logic for first frames, static windows, crash reporting, low memory, interrupted runs, second launches, controller changes, screen sizes and release of held inputs. |
-| `launch` | Six X11 client behaviours in 32 and 64 bits. Each has a native Linux reference and two FEX runs at 4 and 16 KiB. See the [36 launch cases](launch/README.md). |
+| `launch` | Eight X11 client behaviours in 32 and 64 bits. Each has a native Linux reference and two FEX runs at 4 and 16 KiB. See the [48 launch cases](launch/README.md). |
 | `sdl2` | The SDL2 API in Steam Linux Runtime 4, backed by SDL3. Three colours, a resize and three rounds of mouse movement, key press and release in the same six configurations. |
 | `runtime` | Selected tests from Pinguin at both page sizes. Includes multiple processes, shared image memory on ARM64 and i386, thread cleanup, memory pressure and release, refresh rate, Vulkan resource lifetime, OpenGL depth and vertex data, glyph updates, texture upload peaks, SDL3 presentation, audio and virtual controller I/O. |
+
+Three i386 tests fix the page size at 16 KiB in FEX. They check a second fork with
+translated code in memory, a renderer waiting in a separate thread and two shared
+surfaces that must stay current across a reply. They run only in the 16 KiB group.
 
 The runtime group also runs Pinguin's C tests, including simulated audio clock drift,
 and records the CPU time and Linux memory figures for 2,520,000 translation index lookups.

@@ -9,7 +9,7 @@ worker successfully and exit cleanly.
 
 ## Running
 
-Use x86-64 Linux or WSL with 32-bit execution, Python 3, Make, GCC, clang, the Xlib headers,
+Use x86-64 Linux or WSL with Bash, 32-bit execution, Python 3, Make, GCC, clang, the Xlib headers,
 the i386 C development files and Xtigervnc. On Ubuntu the additional packages are
 `libx11-dev`, `libc6-dev-i386` and `tigervnc-standalone-server`. The runner can also use
 the latter two packages unpacked under `build/launch-matrix/dev`.
@@ -34,6 +34,19 @@ For a quick comparison of two exchanges with and without a round trip to X11, ru
 python3 tests/launch/run.py --bits 32 --pages 16384 --modes burst sync
 ```
 
+For a worker waiting for a second process to forward the launcher's reply, run
+
+```sh
+python3 tests/launch/run.py --modes relay relay-x11
+```
+
+The worker calls `ppoll` on a packet socket and an idle event descriptor. The launcher
+starts a second child that waits for a command before sending the worker a packet.
+Only `relay-x11` opens a second connection to the X server before issuing that command.
+Both cases enable process tracing under Pinguin. A queued X11 reply in a stalled test
+means the suspended client was still waiting with bytes available on that connection.
+The byte count varies with the server configuration.
+
 For the SDL2 window and keyboard test, install `libsdl2-dev` and `binutils`, then run
 
 ```sh
@@ -44,7 +57,7 @@ The SDL2 test uses the Steam runtime's SDL2 compatibility library and its SDL3 b
 It fills a software surface in a borderless window. Once the viewer recognises each
 colour, it sends a pointer movement and presses and releases A, B or C in turn.
 The client must receive all three events for that stage before drawing the next frame.
-This group runs separately from the six Xlib modes below.
+This group runs separately from the eight Xlib modes below.
 
 An empty `--pages` runs only the native reference. The default timeout is 60 seconds per case.
 The runner returns a nonzero status on failure and writes a timestamped `results.md` and
@@ -60,6 +73,8 @@ one log per case under `build/launch-matrix/`. The logs contain only the synthet
 | `sync` | Same as `burst` with a single XSync between exchanges. |
 | `worker` | Resize, draw, wait for the X server and handle input between the two replies. |
 | `flush` | Same as `worker` with XFlush in place of the second frame's XSync. |
+| `relay` | Have a second process deliver the reply to a worker waiting on two descriptors. |
+| `relay-x11` | Open, synchronise and close a second X connection before asking the relay to reply. |
 
 Check the native reference for each mode first. A failed reference marks the translated
 comparison `INCONCLUSIVE`. A missing first frame, a missing response after a resize and a

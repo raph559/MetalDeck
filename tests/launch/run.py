@@ -29,7 +29,7 @@ ROOT = Path(os.environ.get("PINGUIN_ROOT", NATIVE_CACHE / "root")).resolve()
 FEX = Path(os.environ.get("PINGUIN_FEX", NATIVE_CACHE / "fex-pinguin-192"))
 RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
 ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
-MODES = ["direct", "once", "burst", "sync", "flush", "worker"]
+MODES = ["direct", "once", "burst", "sync", "flush", "worker", "relay", "relay-x11"]
 SDL_ENV = {"SDL_VIDEODRIVER": "x11", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/md-test/no-bus"}
 
 
@@ -151,6 +151,8 @@ def start(stack, root, path, bit, mode, page, log):
         (root / stale).unlink(missing_ok=True)
     env = {**os.environ, "PINGUIN_NATIVE_PAGE_SIZE": str(page), "PINGUIN_NATIVE_EMULATE_LOW4G": "1",
            "PINGUIN_NATIVE_FEX_JIT": "native", "PINGUIN_NATIVE_FEX_JIT_MB": "272"}
+    if mode in ("relay", "relay-x11"):
+        env.update(PINGUIN_NATIVE_IPC_TRACE="1", PINGUIN_NATIVE_PROFILE="1")
     return stack.enter_context(process(cmd, env=env, stdout=log, stderr=log))
 
 
@@ -162,11 +164,19 @@ def confirmed(lines):
 
 
 def last_observation(data):
-    markers = re.findall(r"^fixture (started|video driver \w+|window created|surface \d+x\d+|"
-                         r"filled \d+|drew \d+|input \d+|complete)$", data, re.M)
+    markers = re.findall(r"^fixture (started|relay (?:started|display ready|complete)|video driver \w+|"
+                         r"window created|surface \d+x\d+|filled \d+|drew \d+|input \d+|complete)$", data, re.M)
     last = markers[-1] if markers else "before client output"
     if "fork deadlock:" in data:
         return f"{last}, fork deadlock"
+    if last == "relay started":
+        trace = data.rsplit("fixture relay started", 1)[-1]
+        connections = set(re.findall(r"x11 connect: pid (\d+) fd (\d+) socket (\d+)", trace))
+        waits = re.findall(r"ipc wait: pid (\d+) tid \d+ frozen syscall 73 nfds 1 watch (\d+) mask 1 "
+                           r"socket (\d+)/0 stream ready 1 queued ([1-9]\d*) rx \d+ tx \d+", trace)
+        for pid, fd, sock, queued in reversed(waits):
+            if (pid, fd, sock) in connections:
+                return f"{last}, suspended X11 client with {queued} bytes queued"
     calls = re.findall(r"spent the most in (\w+) (\d+) x,", data)
     if calls and last != "complete":
         name, count = max(calls, key=lambda pair: int(pair[1]))

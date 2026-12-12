@@ -149,7 +149,7 @@ def main():
                 cmd = [sys.executable, "-B", "tests/launch/run.py", "--output", report.out / group]
                 if group == "sdl2":
                     cmd.extend(["--modes", "sdl2"])
-                total = 6 if group == "sdl2" else 36
+                total = 6 if group == "sdl2" else 6 * len(MODES)
                 profile = dict(os.environ, PINGUIN_NATIVE_PROFILE="1") if group == "sdl2" else None
                 report.run(group, cmd, pattern=rf"\b{total} of {total} passed\.", env=profile)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:

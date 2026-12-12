@@ -45,6 +45,15 @@ CASES = {
     ],
 }
 
+# These FEX tests set the simulated page size internally.
+PHONE_CASES = {
+    "x86.X86Tests": [
+        "sibling_fork_with_native_fex_code_pages",
+        "renderer_epoll_thread_releases_its_parent",
+        "shared_surfaces_stay_live_across_a_renderer_reply",
+    ],
+}
+
 
 def digest(path):
     with path.open("rb") as stream:
@@ -96,6 +105,8 @@ def runtime(report, revision):
                        [QEMU, "-L", SYSROOT / "usr/aarch64-linux-gnu", "build/linux/translation-index"],
                        cwd=source, env=env, pattern=r"blocks 315000 probes 2520000 time [\d.]+ sec resets \d+")
             for suite, cases in CASES.items():
+                if size == 16:
+                    cases = cases + PHONE_CASES.get(suite, [])
                 names = [f"test_native_{suite}.test_{case}" for case in cases]
                 report.run(suite.split(".")[0] + suffix, [sys.executable, "-B", "-m", "unittest", "-v", *names],
                            cwd=source / "tests", env=env, pattern=rf"Ran {len(names)} tests? in ", required=len(names))

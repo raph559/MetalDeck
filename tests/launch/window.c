@@ -1,7 +1,10 @@
+#define _GNU_SOURCE
 #include <X11/Xlib.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -41,6 +44,56 @@ static void reply(int channel, char value) {
     check(write(channel, &value, 1) == 1, "worker reply");
 }
 
+static void collect(pid_t child) {
+    int status;
+    check(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0, "worker exit");
+}
+
+static void run_relay(int open_display) {
+    int packet[2], command[2];
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, packet) == 0, "packet channel");
+    pid_t worker = fork();
+    check(worker >= 0, "packet worker");
+    if (!worker) {
+        close(packet[0]);
+        int wake = eventfd(0, EFD_CLOEXEC);
+        struct pollfd fds[] = {{packet[1], POLLIN, 0}, {wake, POLLIN, 0}};
+        char byte;
+        if (wake < 0 || ppoll(fds, 2, NULL, NULL) != 1 || !(fds[0].revents & POLLIN) ||
+            read(packet[1], &byte, 1) != 1 || byte != 'y')
+            _exit(2);
+        _exit(0);
+    }
+    close(packet[1]);
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, command) == 0, "relay channel");
+    pid_t relay = fork();
+    check(relay >= 0, "relay");
+    if (!relay) {
+        close(command[0]);
+        if (dup2(command[1], STDIN_FILENO) < 0 || dup2(packet[0], STDOUT_FILENO) < 0)
+            _exit(3);
+        close(command[1]);
+        close(packet[0]);
+        execl("/bin/bash", "bash", "-c", "read -r -n1 cmd && test \"$cmd\" = x && printf y", (char *)NULL);
+        _exit(4);
+    }
+    close(command[1]);
+    puts("fixture relay started");
+    if (open_display) {
+        Display *second = XOpenDisplay(NULL);
+        check(second != NULL, "second display");
+        XSync(second, False);
+        XCloseDisplay(second);
+        puts("fixture relay display ready");
+    }
+    reply(command[0], 'x');
+    close(command[0]);
+    collect(worker);
+    collect(relay);
+    close(packet[0]);
+    puts("fixture relay complete");
+}
+
 int main(int argc, char **argv) {
     setbuf(stdout, NULL);
     check(argc == 2, "mode");
@@ -50,7 +103,9 @@ int main(int argc, char **argv) {
     const int twice = burst || flush || !strcmp(argv[1], "worker");
     const int turns = twice ? 2 : !strcmp(argv[1], "once") ? 1 : 0;
     const int interactive = burst ? 1 : turns;
-    check(turns || !strcmp(argv[1], "direct"), "unknown mode");
+    const int relay_x11 = !strcmp(argv[1], "relay-x11");
+    const int relay = relay_x11 || !strcmp(argv[1], "relay");
+    check(turns || relay || !strcmp(argv[1], "direct"), "unknown mode");
     Display *display = XOpenDisplay(NULL);
     check(display != NULL, "open display");
     Window window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 240, 160, 0, 0, 0);
@@ -82,6 +137,8 @@ int main(int argc, char **argv) {
             XNextEvent(display, &event);
         } while (event.type != MotionNotify || event.xmotion.x != 100 + stage || event.xmotion.y != 90);
         printf("fixture input %d\n", stage + 1);
+        if (!stage && relay)
+            run_relay(relay_x11);
         if (stage < interactive)
             reply(channel, stage + 1);
         if (stage + 1 == interactive) {
@@ -91,8 +148,7 @@ int main(int argc, char **argv) {
                 receive_request(channel, 2);
                 reply(channel, 2);
             }
-            int status;
-            check(waitpid(worker, &status, 0) == worker && WIFEXITED(status) && WEXITSTATUS(status) == 0, "worker exit");
+            collect(worker);
             close(channel);
         }
     }

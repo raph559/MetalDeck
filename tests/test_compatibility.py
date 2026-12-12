@@ -55,6 +55,21 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(last_observation(sdl), "window created, 2000 shmat calls in one sample")
         self.assertEqual(last_observation(sdl + "fixture complete\n"), "complete")
 
+    def test_relay_wait_belongs_to_the_new_display(self):
+        opened = "PINGUIN x11 connect: pid 107 fd 10 socket 5\n"
+        started = "fixture input 1\nfixture relay started\n"
+        wait = ("PINGUIN ipc wait: pid 107 tid 107 frozen syscall 73 nfds 1 watch 10 mask 1 "
+                "socket 5/0 stream ready 1 queued 2596 rx 0 tx 12 peer rx 12@100 tx 2596@100;\n")
+        trace = started + opened + wait
+        self.assertEqual(last_observation(trace), "relay started, suspended X11 client with 2596 bytes queued")
+        later = wait.replace("queued 2596 rx 0 tx 12", "queued 32 rx 2596 tx 32")
+        self.assertEqual(last_observation(started + opened + later), "relay started, suspended X11 client with 32 bytes queued")
+        self.assertEqual(last_observation(opened + started + wait), "relay started")
+        for old, new in (("5/0", "6/0"), ("watch 10", "watch 9"), ("pid 107", "pid 108"),
+                         ("frozen", "running"), ("queued 2596", "queued 0")):
+            self.assertEqual(last_observation(started + opened + wait.replace(old, new)), "relay started")
+        self.assertEqual(last_observation(trace + "fixture relay display ready\n"), "relay display ready")
+
 
 if __name__ == "__main__":
     unittest.main()
