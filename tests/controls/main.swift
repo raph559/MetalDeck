@@ -1,0 +1,171 @@
+import Foundation
+
+private var checks = 0
+private var failures = 0
+
+private func check(_ passed: Bool, _ name: String, line: Int = #line) {
+    checks += 1
+    if !passed {
+        failures += 1
+        print("FAIL controls/main.swift:\(line) \(name)")
+    }
+}
+
+private let phone = TouchScreen(bounds: CGRect(x: 0, y: 0, width: 874, height: 402),
+                               insets: TouchInsets(left: 62, bottom: 21, right: 62))
+private let tablet = TouchScreen(bounds: CGRect(x: 0, y: 0, width: 1180, height: 820),
+                                insets: TouchInsets(top: 24, bottom: 20))
+private let window = TouchScreen(bounds: CGRect(x: 15, y: 30, width: 800, height: 600))
+private let compact = TouchScreen(bounds: CGRect(x: 0, y: 0, width: 667, height: 375))
+
+private func checkScreens() {
+    for screen in [compact, phone, window, tablet] {
+        let bounds = screen.bounds
+        let curtain = curtainFrames(width: bounds.width, height: bounds.height)
+        for box in [curtain.logo, curtain.name] {
+            check(box.x >= 0 && box.y >= 0 && box.y + box.height <= bounds.height &&
+                  abs(2 * box.x + box.width - bounds.width) < 0.001, "launch art at \(bounds.size)")
+        }
+        for family in TouchFamily.allCases {
+            let label = "\(family) at \(bounds.size)"
+            let controls = TouchLayout.builtIn(family, on: screen).controls
+            let targets = controls.map { (control: $0, frame: $0.frame(on: screen)) }
+            let menu = CGRect(x: bounds.maxX - 60, y: bounds.minY + 12, width: 44, height: 44)
+            check(!targets.isEmpty && targets.allSatisfy { bounds.contains($0.frame) && !$0.frame.intersects(menu) },
+                  "controls inside the screen and clear of the menu for \(label)")
+            check(targets.allSatisfy { control, frame in
+                let center = CGPoint(x: frame.midX, y: frame.midY)
+                return touchedControl(targets, at: center, margin: 0)?.id == control.id
+            }, "each control owns its centre for \(label)")
+            let outputs = controls.flatMap(\.outputs)
+            let action: TouchOutput = family == .controller ? .pad(.a) : .key(0x20)
+            let start: TouchOutput = family == .controller ? .pad(.start) : .key(0xff1b)
+            check([action, start, .pad(.guide)].allSatisfy(outputs.contains), "primary actions for \(label)")
+            guard let dpad = controls.first(where: { $0.kind == .dpad }) else {
+                check(false, "missing directional pad for \(label)")
+                continue
+            }
+            var frame = TouchFrame()
+            let radius = dpad.frame(on: screen).width / 2
+            frame.press(arms: dpadArms(dx: radius / 2, dy: -radius / 2, radius: radius), outputs: dpad.arms)
+            let diagonal = family == .controller
+                ? frame.pad == PadSnapshot(hatX: 1, hatY: -1) && frame.keys.isEmpty
+                : frame.keys == [0xff52, 0xff53] && frame.pad == PadSnapshot()
+            check(diagonal, "diagonal input for \(label)")
+        }
+    }
+}
+
+private func checkSavedLayout() throws {
+    var layouts = TouchLayouts()
+    layouts.choose(.controller, for: 1, steam: .keyboard)
+    var custom = layouts.editing(.game(1), family: .controller, on: phone)
+    guard var button = custom.controls.first(where: { $0.outputs == [.pad(.a)] }) else {
+        return check(false, "missing primary button")
+    }
+    button.outputs = [.key(0xffe3), .key(0x73)]
+    custom.update(button)
+    layouts.save(custom, for: .game(1))
+    let restored = try JSONDecoder().decode(TouchLayouts.self, from: JSONEncoder().encode(layouts))
+    let family = restored.family(of: 1, steam: .keyboard)
+    check(family == .controller && guestPadOffered(steam: .keyboard, chosen: family), "controller override")
+    check(restored.inUse(game: 2, family: .controller, on: tablet).layout == .builtIn(.controller, on: tablet),
+          "overrides stay local to the selected game")
+    let initial = button.frame(on: phone)
+    for screen in [tablet, window, phone] {
+        let layout = restored.inUse(game: 1, family: family, on: screen).layout
+        let targets = layout.controls.map { (control: $0, frame: $0.frame(on: screen)) }
+        let scale = screen.scale / phone.scale
+        let tap = CGPoint(x: screen.bounds.maxX - (phone.bounds.maxX - initial.midX) * scale,
+                          y: screen.bounds.maxY - (phone.bounds.maxY - initial.midY) * scale)
+        check(touchedControl(targets, at: tap, margin: 0)?.outputs == button.outputs,
+              "resized layout retains the mapped chord at \(screen.bounds.size)")
+    }
+}
+
+private func checkControllerChanges() {
+    let game = InputContext(screen: .game)
+    var guide = GuidePress()
+    guide.press(at: 0)
+    check(guide.check(at: 0.6).map { guideAction(game, $0) } == .openQuick, "held Guide opens quick settings")
+    check(guide.release(at: 0.7) == nil, "releasing a long press does not open a second menu")
+    guide.press(at: 1)
+    guide.cancel()
+    check(guide.release(at: 1.1) == nil && !guide.held, "disconnect cancels the pending Guide press")
+    guide.press(at: 2)
+    check(guide.release(at: 2.1).map { guideAction(game, $0) } == .openMenu, "first press after reconnect")
+
+    for mode in TouchControlsMode.allCases {
+        let visible = [false, true, false].map {
+            touchControlsShown(mode: mode, controllerConnected: $0, gameInFront: true, covered: false)
+        }
+        let expected = [mode != .off, mode == .on, mode != .off]
+        check(visible == expected, "connect and disconnect in \(mode) mode")
+        check(!touchControlsShown(mode: mode, controllerConnected: false, gameInFront: true, covered: true),
+              "covered controls stay hidden in \(mode) mode")
+    }
+}
+
+private func checkReleaseAndReentry() {
+    var gate = GuestInputGate()
+    var context = InputContext(screen: .game)
+    check(gate.update(wanted: inputTarget(context) == .guest, buttonsHeld: false), "game accepts controller")
+    var held = TouchFrame()
+    held.press([.pad(.a), .key(0x20), .mouse(.left), .keyboard])
+    held.move(.leftStick, x: -1, y: 0)
+    held.pull(.rt, triggerValue(triggerPull(depth: 30, travel: 40)))
+    held.pull(.rt, 80)
+    let neutral = TouchFrame()
+    let pressed: [TouchEvent] = [.pad(PadSnapshot(buttons: 1, lx: -32767, rt: 191)),
+                                 .key(0x20, down: true), .mouse(.left, down: true), .keyboard]
+    check(touchEvents(from: neutral, to: held) == pressed, "simultaneous key, pointer, trigger and stick")
+    check(touchEvents(from: held, to: held).isEmpty, "no repeated presses or keyboard toggles")
+
+    context.overlayOpen = true
+    context.quickOpen = true
+    check(inputTarget(context) == .quick && !gate.update(wanted: inputTarget(context) == .guest, buttonsHeld: true),
+          "quick settings take controller focus")
+    check(touchEvents(from: held, to: neutral) == [.key(0x20, down: false), .mouse(.left, down: false),
+                                                 .pad(PadSnapshot())], "release every held input before re-entry")
+    context.quickOpen = false
+    check(inputTarget(context) == .ignore, "no button press during overlay dismissal")
+    context.overlayOpen = false
+    check(!gate.update(wanted: inputTarget(context) == .guest, buttonsHeld: true), "swallow the dismissing press")
+    check(gate.update(wanted: inputTarget(context) == .guest, buttonsHeld: false), "restore focus after release")
+    check(touchEvents(from: neutral, to: held) == pressed, "fresh press after re-entry")
+
+    var chord = TouchFrame()
+    chord.press([.key(0x20), .mouse(.right)])
+    var overlap = chord
+    overlap.press([.key(0x20), .pad(.b)])
+    check(touchEvents(from: overlap, to: chord) == [.pad(PadSnapshot())], "shared key stays down")
+    check(touchEvents(from: chord, to: neutral) == [.key(0x20, down: false), .mouse(.right, down: false)],
+          "last contact releases shared key")
+}
+
+private func checkPointer() {
+    for hz in [60, 120] {
+        var carry = MotionCarry()
+        let speed = mouseVelocity(x: 0.5, y: 0, speed: 1)
+        let distance = (0..<hz).reduce(0) { total, _ in
+            total + carry.step(vx: speed.x, vy: speed.y, seconds: 1 / Double(hz)).dx
+        }
+        check(abs(distance - 350) <= 1, "one second of mouse travel at \(hz) Hz")
+    }
+    var carry = MotionCarry()
+    _ = carry.step(vx: 45, vy: -45, seconds: 1 / 60)
+    carry.reset()
+    let motion = carry.step(vx: 30, vy: -30, seconds: 1 / 60)
+    check(motion == (0, 0), "release clears fractional movement")
+}
+
+checkScreens()
+try checkSavedLayout()
+checkControllerChanges()
+checkReleaseAndReentry()
+checkPointer()
+if failures > 0 {
+    print("FAIL \(failures) of \(checks) checks")
+    exit(1)
+}
+print("PASS \(checks) checks")

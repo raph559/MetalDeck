@@ -1,0 +1,101 @@
+"""Run selected integration tests from the pinned Pinguin source in a private Linux root."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+from launch.run import ENGINE, FEX, NATIVE_CACHE, QEMU, ROOT, SYSROOT
+
+CASES = {
+    "run.RunTests": [
+        "runner_releases_host_resources_after_success_and_load_failure",
+        "signal_session_ends_one_run_and_its_children",
+    ],
+    "bash.BashTests": [
+        "parent_polls_an_independent_stream_between_fork_replies",
+        "signal_releases_a_worker_while_its_parent_polls_a_server",
+        "epoll_reply_with_a_second_child_thread",
+        "renderer_waits_for_a_live_browser_after_the_launcher_reply",
+        "only_the_frozen_parent_can_answer_after_startup",
+        "repeated_fork_replies_keep_private_and_shared_pages_separate",
+    ],
+    "jit.NativeJitTests": ["contract_while_the_cache_resets", "exit_while_a_thread_spins_in_code_memory"],
+    "devices.DeviceTests": ["controller_and_audio"],
+    "ipc.IpcTests": ["sysv_semaphores_and_shared_memory", "sysv_detach_preserves_replaced_pages"],
+    "x86.X86Tests": ["i386_sysv_images_share_live_pages_until_last_detach"],
+    "mm.MemoryTests": [
+        "guest_ram_reports_use_the_host_budget",
+        "fast_growth_sends_new_memory_to_the_file_early",
+        "large_heap_before_a_burst_does_not_charge_the_whole_limit",
+        "madvise_dontneed_gives_private_memory_back",
+    ],
+    "x11.ResizeTests": ["resize_keeps_refresh_rate"],
+    "vk.VulkanTests": [
+        "repeated_texture_cleanup_after_device_oom",
+        "guest_exit_reclaims_only_its_own_vulkan_objects",
+        "sdl_gpu_frames_go_to_the_app",
+        "opengl_depth_test_works",
+        "core_vertex_offsets_are_not_client_pointers",
+        "sample_glyphs_between_partial_atlas_updates",
+        "texture_uploads_recycle_staging_before_the_first_draw",
+        "the_last_frame_shown_from_the_gpu_is_in_the_x_window_too",
+    ],
+}
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def prepare(work, source, root, revision, env, log):
+    def run(*cmd, cwd=work):
+        subprocess.run(cmd, check=True, env=env, cwd=cwd, stdout=log, stderr=subprocess.STDOUT)
+
+    source.mkdir()
+    root.mkdir()
+    run("git", "-C", ENGINE, "archive", f"--output={work / 'source.tar'}", revision)
+    run("tar", "xf", "source.tar", "-C", source)
+    run("cp", "-a", "--reflink=auto", "--parents", "bin", "lib", "etc", "usr",
+        "opt/pinguin/Xtigervnc", "opt/pinguin/glxgears", root, cwd=ROOT)
+    for path in ["tmp/.X11-unix", "home/deck", "run", "var/tmp", "var/lib/xkb", "dev", "proc", "sys"]:
+        (root / path).mkdir(parents=True, exist_ok=True)
+    mesa = root / "opt/pinguin/mesa"
+    archive = Path(env.get("PINGUIN_MESA_ARCHIVE", NATIVE_CACHE / "mesa-pinguin-release.tar")).resolve()
+    mesa.mkdir()
+    print("Mesa SHA256", digest(archive), file=log, flush=True)
+    print(subprocess.check_output([QEMU, "--version"], env=env, text=True).splitlines()[0], file=log, flush=True)
+    run("tar", "xf", archive, "-C", mesa)
+    for lib in sorted((mesa / "lib").glob("libgallium-*.so")):
+        print(lib.name, digest(lib), file=log, flush=True)
+    run("make", "-s", "-j2", "all", "build/linux/translation-index", cwd=source)
+    count = sum(len(re.findall(r"^PINGUIN_TEST\(", path.read_text(), re.M))
+                for path in (source / "tests/unit").glob("*.c"))
+    if not count:
+        raise ValueError("No Pinguin unit tests found")
+    return count
+
+
+def runtime(report, revision):
+    with tempfile.TemporaryDirectory(prefix="md-") as directory:
+        work = Path(directory)
+        source, root = work / "src", work / "root"
+        env = dict(os.environ, PINGUIN_ROOT=str(root), PINGUIN_FEX=str(FEX.resolve()), LP_NUM_THREADS="2",
+                   XDG_CACHE_HOME=str(work / "cache"), TMPDIR=str(work))
+        with (report.out / "runtime-build.log").open("w") as log:
+            unit_count = prepare(work, source, root, revision, env, log)
+        for size in (4, 16):
+            env["PINGUIN_NATIVE_PAGE_SIZE"] = str(1024 * size)
+            suffix = f"-{size}k"
+            report.run("units" + suffix, ["make", "-s", "check", "T="], cwd=source, env=env,
+                       pattern=rf"\b{unit_count} run, 0 failed")
+            report.run("translation" + suffix,
+                       [QEMU, "-L", SYSROOT / "usr/aarch64-linux-gnu", "build/linux/translation-index"],
+                       cwd=source, env=env, pattern=r"blocks 315000 probes 2520000 time [\d.]+ sec resets \d+")
+            for suite, cases in CASES.items():
+                names = [f"test_native_{suite}.test_{case}" for case in cases]
+                report.run(suite.split(".")[0] + suffix, [sys.executable, "-B", "-m", "unittest", "-v", *names],
+                           cwd=source / "tests", env=env, pattern=rf"Ran {len(names)} tests? in ", required=len(names))

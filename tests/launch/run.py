@@ -1,0 +1,300 @@
+"""Exercise a graphical launch on Linux and through MetalDeck's pinned engine."""
+import argparse
+from contextlib import contextmanager, ExitStack
+from datetime import datetime, timezone
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+ENGINE = REPO / "external/pinguin"
+OUT = REPO / "build/launch-matrix"
+CACHE = Path.home() / ".cache/pinguin"
+SYSROOT = Path(os.environ.get("PINGUIN_SYSROOT", CACHE / "sysroot"))
+QEMU = os.environ.get("PINGUIN_QEMU", SYSROOT / "usr/bin/qemu-aarch64-static")
+NATIVE_CACHE = Path(os.environ.get("PINGUIN_NATIVE_CACHE", CACHE)).resolve()
+ROOT = Path(os.environ.get("PINGUIN_ROOT", NATIVE_CACHE / "root")).resolve()
+FEX = Path(os.environ.get("PINGUIN_FEX", NATIVE_CACHE / "fex-pinguin-192"))
+RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
+ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
+MODES = ["direct", "once", "burst", "sync", "flush", "worker"]
+SDL_ENV = {"SDL_VIDEODRIVER": "x11", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/md-test/no-bus"}
+
+
+def copy_sdl(source, libs):
+    # Steam's SDL2 compatibility library opens SDL3 dynamically.
+    pending = {"libSDL2-2.0.so.0", "libSDL3.so.0"}
+    while pending:
+        name = pending.pop()
+        if (libs / name).exists():
+            continue
+        path = source / name
+        if not path.exists():
+            path = source / "pulseaudio" / name
+        shutil.copyfile(path, libs / name)
+        dynamic = subprocess.check_output(["readelf", "-d", path], text=True, env={**os.environ, "LC_ALL": "C"})
+        pending.update(re.findall(r"\(NEEDED\).*\[([^\]]+)\]", dynamic))
+
+
+def build(bits, root, translated, modes):
+    flags = ["-O2", "-Wall", "-Wextra", "-Werror"]
+    ios = ENGINE / "ios/Engine"
+    subprocess.run(["cc", *flags, "-pthread", "-I", ios, HERE / "viewer.c", ios / "RFB.c",
+                    "-o", root.parent / "viewer"], check=True)
+    (root / "tmp").mkdir(parents=True)
+    if translated:
+        target = root.parent / "linux"
+        subprocess.run(["make", "-s", "-j2", "-C", ENGINE, f"BUILD={target}", target / "pinguin-linux"],
+                       check=True)
+        paths = ["bin", "lib", "etc", "usr/bin", "usr/lib/aarch64-linux-gnu", "usr/lib/ld-linux-aarch64.so.1",
+                 "usr/share/X11", "opt/pinguin/Xtigervnc"]
+        for path in ["usr/lib/cargo/bin/coreutils/sleep", "usr/share/xkeyboard-config-2"]:
+            if (ROOT / path).exists():
+                paths.append(path)
+        subprocess.run(["cp", "-a", "--reflink=auto", "--parents", *paths, root], check=True, cwd=ROOT)
+        for path in ["tmp/.X11-unix", "home/deck", "run", "var/tmp", "var/lib/xkb", "dev", "proc", "sys"]:
+            (root / path).mkdir(parents=True, exist_ok=True)
+        shutil.copytree(FEX / "usr", root / "tmp/fex/usr", symlinks=True)
+        (root / "tmp/fex/usr/bin").mkdir(exist_ok=True)
+        for program in ("FEX", "FEXServer"):
+            shutil.copy(FEX / program, root / "tmp/fex/usr/bin")
+        shutil.copy(ENGINE / "steam/x86-exec", root / "tmp/x86-exec")
+    for bit in bits:
+        arch, loader = ARCH[bit]
+        runtime = root / "opt/pinguin/x86root"
+        libs = runtime / "lib" / arch
+        libs.mkdir(parents=True)
+        for name in (loader, "libc.so.6", "libX11.so.6", "libxcb.so.1", "libXau.so.6", "libXdmcp.so.6"):
+            shutil.copyfile(RUNTIME / arch / name, libs / name)
+        (libs / loader).chmod(0o755)
+        interpreter = ("lib64/" if bit == 64 else "lib/") + loader
+        (runtime / interpreter).parent.mkdir(exist_ok=True)
+        (runtime / interpreter).symlink_to(os.path.relpath(libs / loader, (runtime / interpreter).parent))
+        dev = OUT / "dev/usr" if (OUT / "dev/usr/lib32/Scrt1.o").exists() else Path("/usr")
+        crt = dev / "lib32/Scrt1.o" if bit == 32 else Path("/usr/lib/x86_64-linux-gnu/Scrt1.o")
+        headers = ["-isystem", dev / "include/x86_64-linux-gnu", "-isystem", "/usr/include/x86_64-linux-gnu"]
+        clients = {}
+        if any(mode in MODES for mode in modes):
+            clients["window"] = "libX11.so.6"
+        if "sdl2" in modes:
+            copy_sdl(RUNTIME / arch, libs)
+            clients["sdl"] = "libSDL2-2.0.so.0"
+        for client, library in clients.items():
+            subprocess.run(["gcc", *flags, f"-m{bit}", *headers, "-fPIE", "-pie", "-nostdlib", crt, HERE / f"{client}.c",
+                            f"-Wl,--dynamic-linker=/{interpreter}", f"-Wl,-rpath-link,{libs}",
+                            libs / library, libs / "libc.so.6", "-o", root / f"tmp/{client}{bit}"],
+                           check=True)
+
+
+@contextmanager
+def process(cmd, **kwargs):
+    child = subprocess.Popen(cmd, **kwargs)
+    try:
+        yield child
+    finally:
+        if child.poll() is None:
+            child.terminate()
+            try:
+                child.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+
+
+def start(stack, root, path, bit, mode, page, log):
+    display = ["-geometry", "640x400", "-depth", "24", "-fp", "built-ins", "-nocursor",
+               "-nolisten", "tcp", "-SecurityTypes", "None", "-rfbport", "-1", "-rfbunixpath"]
+    arch, loader = ARCH[bit]
+    client = f"sdl{bit}" if mode == "sdl2" else f"window{bit}"
+    extra = SDL_ENV if mode == "sdl2" else {}
+    if not page:
+        server = shutil.which("Xtigervnc") or OUT / "dev/usr/bin/Xtigervnc"
+        pipe, writer = os.pipe()
+        with os.fdopen(pipe, "rb") as ready:
+            with os.fdopen(writer, "wb"):
+                stack.enter_context(process([server, "-displayfd", str(writer), "-nolisten", "unix", "-listen", "local",
+                                             *display, path],
+                                            pass_fds=(writer,), stdout=log, stderr=log))
+            if not select.select([ready], [], [], 10)[0] or not (number := ready.readline().strip()).isdigit():
+                raise RuntimeError("private X server did not start")
+        libs = root / "opt/pinguin/x86root/lib" / arch
+        return stack.enter_context(process([libs / loader, "--library-path", libs, root / "tmp" / client, mode],
+                                           env={**os.environ, **extra, "DISPLAY": ":" + number.decode()},
+                                           stdout=log, stderr=log))
+
+    server = "tmp/fex/usr/bin/fex-emu/Server"
+    if (root / server).is_dir():
+        shutil.rmtree(root / server)
+    wait = (f"n=0; until [ -e /{server}/1000.FEXServer.Socket ]; do "
+            'n=$((n+1)); if [ "$n" -gt 100 ]; then echo FEXServer-timeout; exit 1; fi; sleep 0.1; done')
+    cmd = [QEMU, "-L", SYSROOT / "usr/aarch64-linux-gnu", root.parent / "linux/pinguin-linux", "--root", root,
+           "--env", "DISPLAY=:0", "--env", "FEX_PORTABLE=1", "--env", "PINGUIN_FEX_DIR=/tmp/fex",
+           "--env", "FEX_ROOTFS=/opt/pinguin/x86root",
+           *[arg for key, value in extra.items() for arg in ("--env", f"{key}={value}")],
+           "--wait-unix", "/tmp/.X11-unix/X0", "--export-unix", f"/tmp/screen={path}",
+           "--", "/opt/pinguin/Xtigervnc", ":0", *display, "/tmp/screen",
+           ":::", "/tmp/fex/usr/bin/FEXServer", "-f", "-p", "20",
+           ":::", "/bin/sh", "-c", f"{wait}; /bin/bash /tmp/x86-exec /tmp/{client} {mode}; echo fixture-status=$?"]
+    for stale in ("tmp/.X0-lock", "tmp/.X11-unix/X0", "tmp/screen"):
+        (root / stale).unlink(missing_ok=True)
+    env = {**os.environ, "PINGUIN_NATIVE_PAGE_SIZE": str(page), "PINGUIN_NATIVE_EMULATE_LOW4G": "1",
+           "PINGUIN_NATIVE_FEX_JIT": "native", "PINGUIN_NATIVE_FEX_JIT_MB": "272"}
+    return stack.enter_context(process(cmd, env=env, stdout=log, stderr=log))
+
+
+def confirmed(lines):
+    stages = [b"1", b"2", b"3"]
+    return (re.findall(rb"viewer confirmed (\d+)", lines) == stages
+            and re.findall(rb"fixture input (\d+)", lines) == stages
+            and b"fixture complete" in lines)
+
+
+def last_observation(data):
+    markers = re.findall(r"^fixture (started|video driver \w+|window created|surface \d+x\d+|"
+                         r"filled \d+|drew \d+|input \d+|complete)$", data, re.M)
+    last = markers[-1] if markers else "before client output"
+    if "fork deadlock:" in data:
+        return f"{last}, fork deadlock"
+    calls = re.findall(r"spent the most in (\w+) (\d+) x,", data)
+    if calls and last != "complete":
+        name, count = max(calls, key=lambda pair: int(pair[1]))
+        return f"{last}, {count} {name} calls in one sample"
+    return last
+
+
+def run(root, bit, mode, page, timeout, logfile):
+    with tempfile.TemporaryDirectory() as work, logfile.open("wb") as log, ExitStack() as stack:
+        path = Path(work) / "screen"
+        app = start(stack, root, path, bit, mode, page, log)
+        viewer = None
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if viewer is None and path.is_socket():
+                with socket.socket(socket.AF_UNIX) as sock:
+                    try:
+                        sock.connect(str(path))
+                    except (FileNotFoundError, ConnectionRefusedError):
+                        # The relay publishes its socket before listen() completes.
+                        pass
+                    else:
+                        command = [root.parent / "viewer"]
+                        if mode == "sdl2":
+                            command.append("--keyboard")
+                        viewer = stack.enter_context(process(command, stdin=sock, stdout=log, stderr=log))
+            if app.poll() is not None or (viewer and viewer.poll() not in (0, None)):
+                break
+            if page:
+                data = logfile.read_bytes()
+                if b"PINGUIN cannot run " in data or b"FEXServer-timeout" in data:
+                    raise RuntimeError("engine startup failed")
+                if re.search(rb"fixture-status=\d+\n", data):
+                    break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError(f"timeout after {timeout} s")
+        lines = logfile.read_bytes()
+        clean = b"fixture-status=0\n" in lines if page else app.poll() == 0
+        if viewer and clean:
+            viewer.wait(timeout=2)
+            lines = logfile.read_bytes()
+        if not (viewer and viewer.returncode == 0 and confirmed(lines) and clean):
+            raise RuntimeError("launch did not complete")
+
+
+def verify_fex():
+    subprocess.run([sys.executable, "-B", ENGINE / "tools/fex/verify-build.py", FEX], check=True)
+
+
+def version_info(translated):
+    head = subprocess.check_output(["git", "-C", ENGINE, "rev-parse", "HEAD"], text=True).strip()
+    versions = [f"Pinguin {head}"]
+    if translated:
+        verify_fex()
+        versions += ["FEX " + (FEX / "COMMIT").read_text().strip(),
+                     subprocess.check_output([QEMU, "--version"], text=True).splitlines()[0]]
+        for program in ("FEX", "FEXServer"):
+            with (FEX / program).open("rb") as stream:
+                versions.append(f"{program} SHA256 {hashlib.file_digest(stream, 'sha256').hexdigest()}")
+    return versions
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bits", type=int, nargs="+", choices=ARCH, default=list(ARCH))
+    parser.add_argument("--modes", nargs="+", choices=[*MODES, "sdl2"], default=MODES)
+    parser.add_argument("--pages", type=int, nargs="*", choices=[4096, 16384], default=[4096, 16384],
+                        help="include these translated page sizes in addition to the native reference")
+    parser.add_argument("--timeout", type=int, default=60)
+    parser.add_argument("--output", type=Path, help="new directory for the logs and report")
+    args = parser.parse_args()
+    versions = version_info(args.pages)
+    runs = args.output or OUT / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
+    runs.mkdir(parents=True)
+    summary = runs / "results.md"
+    print(summary, flush=True)
+    report = ["# Launch checks", "", *versions, "",
+              "Each row requires three verified frames, three input acknowledgements and a clean exit.", "",
+              "| Target | Bits | Mode | Frames | Inputs | Exit | Last observation | Seconds | Result |",
+              "| --- | ---: | --- | ---: | ---: | ---: | --- | ---: | --- |"]
+    failed = total = 0
+    references = set()
+    cases = []
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work) / "root"
+        build(args.bits, root, args.pages, args.modes)
+        for page, bit, mode in itertools.product([0, *args.pages], args.bits, args.modes):
+            total += 1
+            label = f"{page or 'native'}-{bit}-{mode}"
+            logfile = runs / f"{label}.log"
+            result = "PASS"
+            local = root.parent / logfile.name
+            began = time.monotonic()
+            try:
+                run(root, bit, mode, page, args.timeout, local)
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+                with local.open("a") as log:
+                    traceback.print_exc(file=log)
+                print(error, flush=True)
+                result = "FAIL"
+            elapsed = time.monotonic() - began
+            data = local.read_text(errors="replace")
+            shutil.copyfile(local, logfile)
+            if not page and result == "PASS":
+                references.add((bit, mode))
+            if page and (bit, mode) not in references:
+                result = "INCONCLUSIVE"
+            if result != "PASS":
+                failed += 1
+            frames = len(re.findall(r"viewer confirmed \d+", data))
+            inputs = len(re.findall(r"fixture input \d+", data))
+            exit_match = re.search(r"fixture-status=(\d+)", data)
+            code = exit_match[1] if exit_match else ("0" if result == "PASS" else "?")
+            observation = last_observation(data)
+            cases.append(dict(target=page or "native", bits=bit, mode=mode, frames=frames, inputs=inputs,
+                              exit=code, observation=observation, seconds=round(elapsed, 2),
+                              result=result, log=logfile.name))
+            print(result, label, f"frames={frames} inputs={inputs} exit={code}", flush=True)
+            report.append(f"| {page or 'native'} | {bit} | {mode} | {frames} | {inputs} | {code} | "
+                          f"{observation} | {elapsed:.2f} | [{result}]({logfile.name}) |")
+            summary.write_text("\n".join(report) + "\n")
+    score = f"{total - failed} of {total} passed."
+    print(score)
+    summary.write_text("\n".join([*report, "", score, ""]))
+    (runs / "results.json").write_text(json.dumps(dict(versions=versions, cases=cases), indent=2) + "\n")
+    return bool(failed)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

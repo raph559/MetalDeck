@@ -181,6 +181,10 @@ python3 tools/package.py --check     # compile what changed and link the app
 python3 tools/package.py             # build/MetalDeck-<version>.ipa
 ```
 
+Use `python3 tools/package.py --compatibility` to run the [compatibility checks](tests/README.md)
+before making an IPA. They exercise app logic, graphics, memory, sound, input and process
+communication with small programs that run without a game or an iOS device.
+
 | Folder | Contents |
 | --- | --- |
 | `App/` | The iOS app: home screen, library, game pages, sign-in, downloads, game updates, launch screen, game screen, menu, quick settings, and settings (Swift and Objective-C) |

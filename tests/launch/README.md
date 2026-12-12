@@ -1,0 +1,71 @@
+# Graphical launch tests
+
+Run the same X11 client on x86 Linux and through Pinguin and FEX with 4 KiB and 16 KiB pages.
+The client uses a private virtual display. The viewer compiles the app's RFB reader from the
+pinned submodule. On each frame it checks the colour inside the window and at a point that
+only belongs to the window after a resize. It sends a pointer motion to the test display
+only when both checks pass. The program must acknowledge all three motions, collect any
+worker successfully and exit cleanly.
+
+## Running
+
+Use x86-64 Linux or WSL with 32-bit execution, Python 3, Make, GCC, clang, the Xlib headers,
+the i386 C development files and Xtigervnc. On Ubuntu the additional packages are
+`libx11-dev`, `libc6-dev-i386` and `tigervnc-standalone-server`. The runner can also use
+the latter two packages unpacked under `build/launch-matrix/dev`.
+
+Use the [Pinguin toolchain and guest root](../../external/pinguin/ios/README.md) and the
+assembled Steam Linux Runtime 4 libraries under `~/.cache/pinguin/downloads/slr4/assembled/usr/lib`.
+The runner copies the required guest files to a temporary directory. It checks the FEX
+revision and the embedded patch fingerprint against Pinguin's build recipe. Set `PINGUIN_FEX`
+if that build is outside the default cache.
+Set `PINGUIN_QEMU` to a QEMU AArch64 user executable. QEMU 10.0.13 was used for the reference run.
+With 8.2.2 the translated 64-bit client could fail before opening a window.
+
+From the repository root, run
+
+```sh
+python3 tests/launch/run.py
+```
+
+For a quick comparison of two exchanges with and without a round trip to X11, run
+
+```sh
+python3 tests/launch/run.py --bits 32 --pages 16384 --modes burst sync
+```
+
+For the SDL2 window and keyboard test, install `libsdl2-dev` and `binutils`, then run
+
+```sh
+python3 tests/launch/run.py --modes sdl2
+```
+
+The SDL2 test uses the Steam runtime's SDL2 compatibility library and its SDL3 backend.
+It fills a software surface in a borderless window. Once the viewer recognises each
+colour, it sends a pointer movement and presses and releases A, B or C in turn.
+The client must receive all three events for that stage before drawing the next frame.
+This group runs separately from the six Xlib modes below.
+
+An empty `--pages` runs only the native reference. The default timeout is 60 seconds per case.
+The runner returns a nonzero status on failure and writes a timestamped `results.md` and
+one log per case under `build/launch-matrix/`. The logs contain only the synthetic session.
+
+## Reading the results
+
+| Mode | Client behaviour |
+| --- | --- |
+| `direct` | Draw, resize and respond to input in one process. |
+| `once` | Start a worker after the first frame and complete one exchange before resizing. |
+| `burst` | Complete two exchanges on the same connection before resizing. |
+| `sync` | Same as `burst` with a single XSync between exchanges. |
+| `worker` | Resize, draw, wait for the X server and handle input between the two replies. |
+| `flush` | Same as `worker` with XFlush in place of the second frame's XSync. |
+
+Check the native reference for each mode first. A failed reference marks the translated
+comparison `INCONCLUSIVE`. A missing first frame, a missing response after a resize and a
+failed exit are separate outcomes. Check the last confirmed frame and input in the log.
+Keep the passing controls when adding a case for a newly observed failure.
+
+This tests the Linux host, the actual x86 launcher, X11 and the RFB client. It does not
+exercise the iOS UI, Metal, audio or iOS memory limits. Page size simulation alone cannot
+establish that a particular game works on an iPad.
