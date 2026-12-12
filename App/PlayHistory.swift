@@ -33,6 +33,7 @@ struct PlaySession: Codable, Equatable {
     var seconds: TimeInterval = 0
     var told = false
     var lowMemory: Bool?
+    var unityFolder: String?
     var graphicsRefusedAt: Date?
 
     func recentGraphicsRefusal(at time: Date) -> Bool {
@@ -91,13 +92,22 @@ struct PlayHistory: Codable, Equatable {
     }
 
     // Save transitions only. A small recovery near the threshold shouldn't rewrite the history every second.
-    mutating func recordMemory(availableMiB: Int, warning: Bool = false) -> Bool {
+    mutating func recordMemory(availableMiB: Int, warning: Bool = false, unityFolder: String? = nil) -> Bool {
         guard let session = running else { return false }
         let previous = session.lowMemory == true
         let low = warning || availableMiB < (previous ? 384 : 256)
-        guard previous != low else { return false }
+        let folder = low ? unityFolder ?? session.unityFolder : nil
+        guard previous != low || folder != session.unityFolder else { return false }
         running?.lowMemory = low
+        running?.unityFolder = folder
         return true
+    }
+
+    mutating func closeInterrupted() {
+        guard let session = running else { return }
+        // A memory kill leaves no exit callback. Older sessions kept the folder only for a pending retry.
+        let folder = session.unityFolder ?? unityCrashes?[session.appid]
+        close(unityCrash: session.lowMemory == true ? folder : nil)
     }
 
     mutating func recordGraphicsRefusal(at now: Date) -> Bool {

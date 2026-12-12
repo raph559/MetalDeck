@@ -771,7 +771,7 @@ final class SteamService: ObservableObject {
         plays = PlayHistory.read(Self.playsURL)
         if let session = plays.running {
             interruptedGame = session
-            plays.close()
+            plays.closeInterrupted()
             try? plays.write(Self.playsURL)
         }
     }
@@ -805,7 +805,7 @@ final class SteamService: ObservableObject {
     private func recordGameMemory(warning: Bool = false) {
         guard plays.running != nil else { return }
         let available = Int(os_proc_available_memory() / 1_048_576)
-        if plays.recordMemory(availableMiB: available, warning: warning) {
+        if plays.recordMemory(availableMiB: available, warning: warning, unityFolder: unityFolder) {
             log?("MetalDeck: game memory: \(available) MiB left, system warning \(warning)")
             savePlays()
         }
@@ -818,7 +818,8 @@ final class SteamService: ObservableObject {
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
                 guard let self, !Task.isCancelled else { return }
                 self.plays.stillRunning(at: Date())
-                _ = self.plays.recordMemory(availableMiB: Int(os_proc_available_memory() / 1_048_576))
+                _ = self.plays.recordMemory(availableMiB: Int(os_proc_available_memory() / 1_048_576),
+                                            unityFolder: self.unityFolder)
                 // Off the main thread while the game runs.
                 let (kept, url) = (self.plays, Self.playsURL)
                 Self.playsWriter.async { try? kept.write(url) }
