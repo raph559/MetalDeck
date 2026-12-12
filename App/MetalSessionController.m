@@ -359,6 +359,9 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     atomic_store(&x_frames_wanted, 0);
     fprintf(stderr, "MetalDeck: the game's first image came from %s after %.1f s\n", from,
             CACurrentMediaTime() - _showAsked);
+    if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"MDTraceLaunch"] boolValue])
+        [self emit:[NSString stringWithFormat:@"MetalDeck: reveal trigger %s after %.1f s", from,
+                                              CACurrentMediaTime() - _showAsked]];
     ready();
 }
 

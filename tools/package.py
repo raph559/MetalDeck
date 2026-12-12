@@ -275,10 +275,12 @@ def pinguin_commit():
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def write_info(app, version, build, digest):
+def write_info(app, version, build, digest, trace_launch=False):
     with (REPO / "App/Info.plist").open("rb") as source:
         info = plistlib.load(source)
     info["CFBundleShortVersionString"], info["CFBundleVersion"] = version, build
+    if trace_launch:
+        info["MDTraceLaunch"] = True
     info["PinguinIncludesMesa"] = bool(digest)
     if digest:
         info["PinguinMesaSHA256"] = digest
@@ -304,7 +306,7 @@ def check(jobs=None):
     print(BUILD / "MetalDeck")
 
 
-def package(version, build, mesa, jobs=None):
+def package(version, build, mesa, jobs=None, trace_launch=False):
     digest = pinguin.mesa_digest(mesa) if mesa else None
     print(f"GLX Mesa: {mesa} (SHA-256 {digest})" if mesa else "GLX Mesa: system driver", flush=True)
     BUILD.mkdir(parents=True, exist_ok=True)
@@ -325,7 +327,7 @@ def package(version, build, mesa, jobs=None):
                      REPO / "CHANGELOG.md", REPO / "App/WhatsNew.md"]
         for resource in resources:
             shutil.copyfile(resource, app / resource.name)
-        write_info(app, version, build, digest)
+        write_info(app, version, build, digest, trace_launch)
         partial = output.with_suffix(".part")
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=3) as archive:
             for path in sorted(app.rglob("*")):
@@ -342,6 +344,7 @@ if __name__ == "__main__":
         defaults = plistlib.load(source)
     parser.add_argument("--version", default=defaults["CFBundleShortVersionString"])
     parser.add_argument("--build", default=defaults["CFBundleVersion"], help="CFBundleVersion")
+    parser.add_argument("--trace-launch", action="store_true", help="include host IPC and game launch diagnostics")
     parser.add_argument("--check", action="store_true", help="only compile and link the app binary into build/")
     parser.add_argument("-j", "--jobs", type=int, help="maximum concurrent compiler jobs for C, Objective-C and Rust")
     mesa = parser.add_mutually_exclusive_group()
@@ -354,4 +357,4 @@ if __name__ == "__main__":
     if options.check:
         check(options.jobs)
     else:
-        package(options.version, options.build, None if options.stock_mesa else options.mesa, options.jobs)
+        package(options.version, options.build, None if options.stock_mesa else options.mesa, options.jobs, options.trace_launch)

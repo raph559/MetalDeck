@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#include <stdlib.h>
 #import "MetalSessionController.h"
 #import "MetalDeck-Swift.h"
 
@@ -27,8 +28,10 @@ double MDMainStartedTime(void) { return mainStarted; }
 
 int main(int argc, char *argv[]) {
     mainStarted = CFAbsoluteTimeGetCurrent();
-    [PinguinEngine setPreparesCodeMemoryLater:YES];
     @autoreleasepool {
+        if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"MDTraceLaunch"] boolValue])
+            setenv("PINGUIN_NATIVE_IPC_TRACE", "1", 1);
+        [PinguinEngine setPreparesCodeMemoryLater:YES];
         [MetalSessionController redirectHostErrors];
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(AppDelegate.class));
     }

@@ -880,7 +880,7 @@ let supportLink = "https://ko-fi.com/raph559"
 // Pinguin returns a Linux wait status. A launch script can also report its child's signal as exit code 128 + signal.
 enum GameEnd: Equatable {
     case quit, didNotStart, closedAtOnce, crashed(signal: Int32), exited(code: Int32)
-    case failedLaunch, stillRunning, interrupted
+    case failedLaunch, textureFailure, stillRunning, interrupted
 
     init(status: Int32, seconds: Double, closedByPlayer: Bool, beforeFirstFrame: Bool = false) {
         guard !closedByPlayer else { self = .quit; return }
@@ -942,6 +942,9 @@ func gameEndPrompt(_ game: Game, end: GameEnd, detail: String? = nil, lowMemory:
     case .failedLaunch:
         question = "\(game.name) couldn't start."
         message = detail ?? "The launcher stopped responding after a fatal startup error."
+    case .textureFailure:
+        question = "\(game.name) ran out of graphics memory."
+        message = "The game couldn't load a texture and closed."
     case .stillRunning:
         question = "\(game.name) couldn't start."
         message = (detail ?? "The launcher stopped responding.") + " Restart MetalDeck before playing again."
@@ -1316,6 +1319,26 @@ func lineIsGraphicsRefusal(_ line: String) -> Bool {
     line.contains("vulkan: refused ") && line.contains("KiB, room ")
 }
 
+// Some games show their own error dialog before exiting with status zero.
+struct TextureExitWatch {
+    private var exception = false
+    private var dialog: String?
+
+    mutating func record(_ line: String) {
+        guard !line.contains("more of the lines just before") else { return }
+        if lineIsGraphicsRefusal(line) {
+            exception = false
+            dialog = nil
+        } else if line.contains("AssetLoadException:") && line.hasSuffix("Failed to create texture!") {
+            exception = true
+        } else if exception && line.hasSuffix(": Error"), let start = line.range(of: "window: ") {
+            dialog = String(line[start.upperBound...])
+        }
+    }
+
+    func confirmed(for gameName: String) -> Bool { dialog == "\(gameName): Error" }
+}
+
 // A launcher can draw a splash screen before starting its renderer. A failed helper alone can recover.
 struct LaunchFailureWatch {
     private var fatal: TimeInterval?
@@ -1428,8 +1451,13 @@ struct LaunchFailureWatch {
 // A static X11 window (an error dialog, launcher or prompt) sends only a few X frames and then waits for input without
 // drawing from the GPU; reveal it after 3 quiet seconds once its window exists and at least one X frame arrived.
 struct IdleWindowWatch {
+    enum State: String {
+        case window, frame, cpu, reading, translating, settling, ready
+    }
+
     private let initialXFrames: UInt64
     private var idleSince: Double?
+    private(set) var state = State.window
 
     init(xFrames: UInt64) {
         self.initialXFrames = xFrames
@@ -1437,18 +1465,19 @@ struct IdleWindowWatch {
 
     mutating func ready(window: String?, xFrames: UInt64, cores: Double, megabytesPerSecond: Double,
                         blocksPerSecond: Double, at seconds: Double) -> Bool {
-        let hasWindow = window.map { !$0.isEmpty } ?? false
-        let hasFrame = xFrames > initialXFrames
-        let idle = cores < 0.1 && megabytesPerSecond < 1 && blocksPerSecond < 50
-        guard hasWindow && hasFrame && idle else {
-            idleSince = nil
-            return false
+        if window?.isEmpty != false { state = .window }
+        else if xFrames <= initialXFrames { state = .frame }
+        else if !(cores < 0.1) { state = .cpu }
+        else if !(megabytesPerSecond < 1) { state = .reading }
+        else if !(blocksPerSecond < 50) { state = .translating }
+        else {
+            let since = idleSince ?? seconds
+            idleSince = since
+            state = seconds - since >= 3 ? .ready : .settling
+            return state == .ready
         }
-        guard let since = idleSince else {
-            idleSince = seconds
-            return false
-        }
-        return seconds - since >= 3
+        idleSince = nil
+        return false
     }
 }
 
