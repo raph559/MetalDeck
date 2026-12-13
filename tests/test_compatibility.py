@@ -19,6 +19,41 @@ from runtime import CASES, partitions
 
 
 class ParallelTests(unittest.TestCase):
+    def test_graphical_failure_stops_new_cases_and_runtime_suites(self):
+        args = SimpleNamespace(pages=[16384, 4096], bits=[32], modes=["direct", "relay-thread"], workers=1, timeout=1)
+
+        def execute(root, bit, mode, page, timeout, log):
+            log.write_text("fixture relay thread created\n")
+            if page and mode == "relay-thread":
+                raise RuntimeError("timeout")
+
+        with (tempfile.TemporaryDirectory() as work, patch("compatibility.REPO", Path(work)),
+              patch("launch.run.run", execute), redirect_stdout(StringIO())):
+            report = compatibility.Report(["launch", "runtime"], "abc", fail_fast=True)
+            runs = report.out / "launch"
+            runs.mkdir()
+            results = list(run_cases(Path(work) / "root", args, runs, report.stop_file))
+            self.assertEqual([row[2] for row in results], ["PASS", "PASS", "PASS", "FAIL"])
+            self.assertIn("timeout", results[-1][1].read_text())
+            with patch("compatibility.subprocess.run") as run:
+                report.run("units-4k", ["make", "check"], pattern="ok")
+                run.assert_not_called()
+            full = report.out / "full"
+            full.mkdir()
+            self.assertEqual(len(list(run_cases(Path(work) / "root", args, full))), 6)
+
+    def test_runtime_failure_stops_graphical_cases_only_when_requested(self):
+        with (tempfile.TemporaryDirectory() as work, patch("compatibility.REPO", Path(work)),
+              patch("launch.run.run") as run, redirect_stdout(StringIO())):
+            report = compatibility.Report(["launch", "runtime"], "abc", fail_fast=True)
+            report.record("units-4k", "FAIL")
+            args = SimpleNamespace(pages=[16384], bits=[32], modes=["direct"], workers=1, timeout=1)
+            self.assertEqual(list(run_cases(Path(work) / "root", args, report.out, report.stop_file)), [])
+            run.assert_not_called()
+            full = compatibility.Report(["launch", "runtime"], "abc")
+            full.record("units-4k", "FAIL")
+            self.assertIsNone(full.stop_file)
+
     def test_native_reference_precedes_isolated_translations(self):
         args = SimpleNamespace(pages=[4096, 16384], bits=[32], modes=["direct"], workers=2, timeout=1)
         together = Barrier(2, timeout=5)
@@ -169,6 +204,7 @@ class EvidenceTests(unittest.TestCase):
             check(cases, "PASS")
             self.assertEqual(graphical_verdict(path, ["sdl2"], "def"), "INCOMPLETE")
             check(cases[:-1], "INCOMPLETE")
+            check([cases[0], dict(cases[1], result="FAIL")], "FAIL")
             check(cases[:-1] + [cases[0]], "INCOMPLETE")
             check([*cases, cases[0]], "INCOMPLETE")
             check([*cases[:-1], dict(cases[-1], exit="141")], "FAIL")
@@ -258,9 +294,13 @@ class EvidenceTests(unittest.TestCase):
         wait = "PINGUIN fork: pid 111 waits for child before shared clone (flags 0x3d0f00)\n"
         start = "fixture relay thread requested\n"
         self.assertEqual(last_observation(start + wait), "parent waiting for child before thread creation")
+        self.assertEqual(last_observation(start + wait.replace("shared ", "")),
+                         "parent waiting for child before thread creation")
         self.assertEqual(last_observation(wait + start), "relay thread requested")
         self.assertEqual(last_observation(start + wait.replace("0x3d0f00", "0x100")), "relay thread requested")
-        self.assertEqual(last_observation(start + wait + "fixture relay thread created\n"), "relay thread created")
+        created = "fixture relay thread created\n"
+        self.assertEqual(last_observation(start + wait + created), "thread created, no start reported")
+        self.assertEqual(last_observation(start + "fixture relay thread running\n" + created), "relay thread created")
 
 
 if __name__ == "__main__":

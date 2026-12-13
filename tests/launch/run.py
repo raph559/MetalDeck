@@ -195,9 +195,11 @@ def last_observation(data):
         return f"{last}, fork deadlock"
     if last == "relay thread requested":
         trace = data.rsplit("fixture relay thread requested", 1)[-1]
-        wait = re.search(r"fork: pid \d+ waits for child before shared clone \(flags (0x[0-9a-f]+)\)", trace)
+        wait = re.search(r"fork: pid \d+ waits for child before (?:shared )?clone \(flags (0x[0-9a-f]+)\)", trace)
         if wait and int(wait[1], 16) & 0x10000:
             return "parent waiting for child before thread creation"
+    if last == "relay thread created" and "fixture relay thread running" not in data:
+        return "thread created, no start reported"
     if last == "relay unmap started":
         trace = data.rsplit("fixture relay unmap started", 1)[-1]
         if re.search(r"fork: pid \d+ waits for child before syscall 215\b", trace):
@@ -273,7 +275,7 @@ def version_info(translated, engine):
     return versions
 
 
-def run_cases(root, args, runs):
+def run_cases(root, args, runs, stop_file=None):
     translated = list(itertools.product(args.pages, args.bits, args.modes))
     workers = min(args.workers, len(translated))
     roots = SimpleQueue()
@@ -284,6 +286,8 @@ def run_cases(root, args, runs):
         roots.put(private)
 
     def execute(case):
+        if stop_file and stop_file.exists():
+            return None
         page, bit, mode = case
         logfile = runs / f"{page or 'native'}-{bit}-{mode}.log"
         local = root.parent / logfile.name
@@ -297,6 +301,8 @@ def run_cases(root, args, runs):
                 traceback.print_exc(file=log)
             print(error, flush=True)
             result = "FAIL"
+            if stop_file:
+                stop_file.touch()
         finally:
             roots.put(private)
         elapsed = time.monotonic() - began
@@ -304,12 +310,12 @@ def run_cases(root, args, runs):
         shutil.copyfile(local, logfile)
         return case, logfile, result, elapsed, data
 
-    yield from map(execute, itertools.product([0], args.bits, args.modes))
+    yield from filter(None, map(execute, itertools.product([0], args.bits, args.modes)))
     if workers <= 1:
-        yield from map(execute, translated)
+        yield from filter(None, map(execute, translated))
     else:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            yield from pool.map(execute, translated)
+            yield from filter(None, pool.map(execute, translated))
 
 
 def main():
@@ -322,6 +328,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--workers", type=int, default=1, help="concurrent translated cases in separate guest roots")
     parser.add_argument("--output", type=Path, help="new directory for the logs and report")
+    parser.add_argument("--stop-file", type=Path, help="signal a failure to other groups and stop scheduling cases")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be positive")
@@ -343,7 +350,7 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         root = Path(work) / "root"
         build(args.bits, root, args.pages, args.modes, args.engine.resolve())
-        for (page, bit, mode), logfile, result, elapsed, data in run_cases(root, args, runs):
+        for (page, bit, mode), logfile, result, elapsed, data in run_cases(root, args, runs, args.stop_file):
             total += 1
             if not page and result == "PASS":
                 references.add((bit, mode))
@@ -363,11 +370,14 @@ def main():
             report.append(f"| {page or 'native'} | {bit} | {mode} | {frames} | {inputs} | {code} | "
                           f"{observation} | {elapsed:.2f} | [{result}]({logfile.name}) |")
             summary.write_text("\n".join(report) + "\n")
-    score = f"{total - failed} of {total} passed."
+    expected = (1 + len(args.pages)) * len(args.bits) * len(args.modes)
+    score = f"{total - failed} of {expected} passed."
+    if total < expected:
+        score += f" Stopped with {expected - total} cases unrun."
     print(score)
     summary.write_text("\n".join([*report, "", score, ""]))
     (runs / "results.json").write_text(json.dumps(dict(versions=versions, cases=cases), indent=2) + "\n")
-    return bool(failed)
+    return bool(failed) or total != expected
 
 
 if __name__ == "__main__":

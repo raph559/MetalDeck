@@ -47,8 +47,12 @@ candidate checkout and divide the worker budget between both runs. The following
 example uses two workers here while two more run the upstream checks.
 
 ```sh
-python3 -B tests/compatibility.py --engine ../Pinguin --workers 2
+python3 -B tests/compatibility.py --engine ../Pinguin --workers 2 --fail-fast
 ```
+
+With `--fail-fast`, a failed or incomplete check stops new graphical cases and
+runtime suites from starting. Active tests finish and keep their logs. A partial
+run cannot qualify for packaging. Omit the option to collect all failures.
 
 Only the standalone tests accept a candidate checkout. After publication, update
 the submodule as usual. Package from the submodule with the same FEX, QEMU, guest

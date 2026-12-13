@@ -34,6 +34,8 @@ def graphical_verdict(path, modes, revision):
     if f"Pinguin {revision}" not in data["versions"]:
         return "INCOMPLETE"
     cases = data["cases"]
+    if any(row["result"] == "FAIL" for row in cases):
+        return "FAIL"
     keys = {(row["target"], row["bits"], row["mode"]) for row in cases}
     if keys != expected or len(cases) != len(expected):
         return "INCOMPLETE"
@@ -68,7 +70,7 @@ def available_workers():
 
 
 class Report:
-    def __init__(self, groups, revision):
+    def __init__(self, groups, revision, fail_fast=False):
         self.out = REPO / "build/compatibility" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
         self.out.mkdir(parents=True)
         self.groups = groups
@@ -77,15 +79,20 @@ class Report:
         self.started = time.monotonic()
         self.reused = None
         self.lock = Lock()
+        self.stop_file = self.out / "stop" if fail_fast else None
         print(self.out / "results.md", flush=True)
 
     def record(self, name, result, detail="", elapsed=0):
         with self.lock:
+            if self.stop_file and result != "PASS":
+                self.stop_file.touch()
             self.rows.append(dict(name=name, result=result, detail=detail, seconds=round(elapsed, 2)))
             print(result, name, detail, flush=True)
             self.write("RUNNING")
 
     def run(self, name, cmd, *, pattern, required=0, cwd=REPO, env=None):
+        if self.stop_file and self.stop_file.exists():
+            return
         start = time.monotonic()
         log = self.out / f"{name}.log"
         with log.open("w") as stream:
@@ -142,6 +149,7 @@ def main():
     parallel.add_argument("--workers", type=int, help="maximum concurrent guest roots (default 1)")
     parser.add_argument("--engine", type=Path, default=ENGINE, help="clean candidate checkout for tests only")
     parser.add_argument("--reuse", action="store_true", help="reuse a verified complete guest run with identical inputs")
+    parser.add_argument("--fail-fast", action="store_true", help="stop starting new tests after a failure")
     args = parser.parse_args()
     if args.workers is not None and args.workers < 1:
         parser.error("--workers must be positive")
@@ -156,7 +164,7 @@ def main():
         os.environ.pop(key, None)
     engine = args.engine.resolve()
     revision = engine_revision(engine)
-    report = Report(selected, revision)
+    report = Report(selected, revision, args.fail_fast)
     if engine_modified(engine):
         report.record("revision", "INCOMPLETE", "Pinguin includes changes outside the selected commit")
         report.write("NOT PASSED")
@@ -200,6 +208,8 @@ def main():
             else:
                 cmd = [sys.executable, "-B", "tests/launch/run.py", "--output", report.out / group,
                        "--workers", str(graphics_slots), "--engine", engine]
+                if report.stop_file:
+                    cmd.extend(["--stop-file", report.stop_file])
                 if group == "sdl2":
                     cmd.extend(["--modes", "sdl2"])
                 total = 6 if group == "sdl2" else 6 * len(MODES)
@@ -235,6 +245,8 @@ def main():
     if engine_revision(engine) != revision or engine_modified(engine):
         report.record("revision", "INCOMPLETE", "Pinguin changed during the run")
     failed = any(row["result"] != "PASS" for row in report.rows)
+    if report.stop_file and report.stop_file.exists():
+        failed = True
     report.write("NOT PASSED" if failed else "PASS")
     if not failed and inputs and not report.reused:
         save(report, inputs)
