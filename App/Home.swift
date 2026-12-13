@@ -133,6 +133,9 @@ final class HomeModel: ObservableObject {
 
     init() {
         append("MetalDeck \(version). Open it with Launch with JIT in LiveContainer.")
+        let switches = ProcessInfo.processInfo.environment.filter { $0.key.hasPrefix("PINGUIN_NATIVE_") }
+            .map { "\($0.key)=\($0.value)" }.sorted()
+        if !switches.isEmpty { append("MetalDeck: engine switches: " + switches.joined(separator: " ")) }
     }
 
     var version: String { appVersion() }

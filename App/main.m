@@ -26,11 +26,30 @@
 static double mainStarted;
 double MDMainStartedTime(void) { return mainStarted; }
 
+// The engine reads its diagnostic switches with getenv before its first program runs. An "engine-env" file in its
+// support folder (KEY=VALUE lines, PINGUIN_NATIVE_ keys only), put there from a computer, sets them for the next launch.
+static void applyEngineEnvironment(void) {
+    NSURL *support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory
+                                                          inDomains:NSUserDomainMask].firstObject;
+    NSURL *file = [[support URLByAppendingPathComponent:@"Pinguin" isDirectory:YES]
+        URLByAppendingPathComponent:@"engine-env"];
+    NSString *text = [NSString stringWithContentsOfURL:file encoding:NSUTF8StringEncoding error:NULL];
+    for (NSString *line in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+        NSRange equals = [line rangeOfString:@"="];
+        if (![line hasPrefix:@"PINGUIN_NATIVE_"] || equals.location == NSNotFound) continue;
+        NSString *key = [line substringToIndex:equals.location];
+        NSString *value = [[line substringFromIndex:equals.location + 1]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        setenv(key.UTF8String, value.UTF8String, 1);
+    }
+}
+
 int main(int argc, char *argv[]) {
     mainStarted = CFAbsoluteTimeGetCurrent();
     @autoreleasepool {
         if ([[NSBundle.mainBundle objectForInfoDictionaryKey:@"MDTraceLaunch"] boolValue])
             setenv("PINGUIN_NATIVE_IPC_TRACE", "1", 1);
+        applyEngineEnvironment();
         [PinguinEngine setPreparesCodeMemoryLater:YES];
         [MetalSessionController redirectHostErrors];
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(AppDelegate.class));
