@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <poll.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -70,8 +71,18 @@ static void collect(pid_t child) {
     check(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0, "worker exit");
 }
 
+static void *relay_thread(void *argument) {
+    int channel = *(const int *)argument;
+    puts("fixture relay thread running");
+    if (channel >= 0)
+        reply(channel, 'x');
+    return argument;
+}
+
 static void run_relay(const char *mode) {
-    const int release = !strcmp(mode, "relay-unmap");
+    const int thread_reply = !strcmp(mode, "relay-thread");
+    const int spawn = thread_reply || !strcmp(mode, "relay-spawn");
+    const int release = spawn || !strcmp(mode, "relay-unmap");
     const int memory = release || !strcmp(mode, "relay-retain");
     const size_t size = 64 * 1024;
     volatile unsigned char *region = NULL;
@@ -130,10 +141,26 @@ static void run_relay(const char *mode) {
         check(munmap((void *)region, size) == 0, "parent unmap");
         puts("fixture relay unmap complete");
     }
-    reply(command[0], 'x');
-    close(command[0]);
+    pthread_t thread;
+    int channel = thread_reply ? command[0] : -1;
+    if (spawn) {
+        puts("fixture relay thread requested");
+        check(pthread_create(&thread, NULL, relay_thread, &channel) == 0, "parent thread creation");
+        puts("fixture relay thread created");
+    }
+    if (!thread_reply) {
+        reply(command[0], 'x');
+        close(command[0]);
+    }
     collect(worker);
     collect(relay);
+    if (spawn) {
+        void *result;
+        check(pthread_join(thread, &result) == 0 && result == &channel, "parent thread join");
+        puts("fixture relay thread joined");
+    }
+    if (thread_reply)
+        close(command[0]);
     close(packet[0]);
     if (memory) {
         if (!release)
@@ -153,7 +180,8 @@ int main(int argc, char **argv) {
     const int turns = twice ? 2 : !strcmp(argv[1], "once") ? 1 : 0;
     const int interactive = burst ? 1 : turns;
     const int relay = !strcmp(argv[1], "relay-x11") || !strcmp(argv[1], "relay") ||
-                      !strcmp(argv[1], "relay-retain") || !strcmp(argv[1], "relay-unmap");
+                      !strcmp(argv[1], "relay-retain") || !strcmp(argv[1], "relay-unmap") ||
+                      !strcmp(argv[1], "relay-spawn") || !strcmp(argv[1], "relay-thread");
     if (!strcmp(argv[1], "path"))
         check_executable_path();
     else

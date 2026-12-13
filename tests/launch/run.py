@@ -32,6 +32,7 @@ FEX = Path(os.environ.get("PINGUIN_FEX", NATIVE_CACHE / "fex-pinguin-192"))
 RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
 ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
 MAPPING_MODES = ["relay-retain", "relay-unmap"]
+THREAD_MODES = ["relay-spawn", "relay-thread"]
 MODES = ["direct", "path", "once", "burst", "sync", "flush", "worker", "relay", "relay-x11", *MAPPING_MODES]
 SDL_ENV = {"SDL_VIDEODRIVER": "x11", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/md-test/no-bus"}
 
@@ -95,7 +96,7 @@ def build(bits, root, translated, modes, engine):
             copy_sdl(RUNTIME / arch, libs)
             clients["sdl"] = "libSDL2-2.0.so.0"
         for client, library in clients.items():
-            subprocess.run(["gcc", *flags, f"-m{bit}", *headers, "-fPIE", "-pie", "-nostdlib", crt, HERE / f"{client}.c",
+            subprocess.run(["gcc", *flags, f"-m{bit}", *headers, "-pthread", "-fPIE", "-pie", "-nostdlib", crt, HERE / f"{client}.c",
                             f"-Wl,--dynamic-linker=/{interpreter}", f"-Wl,-rpath-link,{libs}",
                             libs / library, libs / "libc.so.6", "-o", root / f"tmp/{client}{bit}"],
                            check=True)
@@ -161,12 +162,22 @@ def start(stack, root, path, bit, mode, page, log):
 
 def confirmed(lines, mode=None):
     stages = [b"1", b"2", b"3"]
-    if mode in MAPPING_MODES:
+    if mode in MAPPING_MODES or mode in THREAD_MODES:
         intact = lines.find(b"fixture worker mapping intact\n")
         if intact < 0:
             return False
-        if mode == "relay-unmap" and not 0 <= lines.find(b"fixture relay unmap complete\n") < intact:
+        released = lines.find(b"fixture relay unmap complete\n")
+        if mode != "relay-retain" and not 0 <= released < intact:
             return False
+        if mode in THREAD_MODES:
+            requested, created, running, joined = (lines.find(b"fixture relay thread " + step + b"\n")
+                                                   for step in (b"requested", b"created", b"running", b"joined"))
+            if not (released < requested < created < joined and requested < running < joined and intact < joined):
+                return False
+            if mode == "relay-thread" and running > intact:
+                return False
+            if mode == "relay-spawn" and created > intact:
+                return False
     return (re.findall(rb"viewer confirmed (\d+)", lines) == stages
             and re.findall(rb"fixture input (\d+)", lines) == stages
             and b"fixture complete" in lines)
@@ -177,11 +188,16 @@ def last_observation(data):
     if failure:
         return f"executable path resolution failed with errno {failure[1]}"
     markers = re.findall(r"^fixture (started|relay (?:started|display ready|unmap started|unmap complete|complete)|"
-                         r"video driver \w+|"
+                         r"relay thread (?:requested|created|running|joined)|video driver \w+|"
                          r"window created|surface \d+x\d+|filled \d+|drew \d+|input \d+|complete)$", data, re.M)
     last = markers[-1] if markers else "before client output"
     if "fork deadlock:" in data:
         return f"{last}, fork deadlock"
+    if last == "relay thread requested":
+        trace = data.rsplit("fixture relay thread requested", 1)[-1]
+        wait = re.search(r"fork: pid \d+ waits for child before shared clone \(flags (0x[0-9a-f]+)\)", trace)
+        if wait and int(wait[1], 16) & 0x10000:
+            return "parent waiting for child before thread creation"
     if last == "relay unmap started":
         trace = data.rsplit("fixture relay unmap started", 1)[-1]
         if re.search(r"fork: pid \d+ waits for child before syscall 215\b", trace):
@@ -300,7 +316,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, default=ENGINE, help="engine checkout to test")
     parser.add_argument("--bits", type=int, nargs="+", choices=ARCH, default=list(ARCH))
-    parser.add_argument("--modes", nargs="+", choices=[*MODES, "sdl2"], default=MODES)
+    parser.add_argument("--modes", nargs="+", choices=[*MODES, *THREAD_MODES, "sdl2"], default=MODES)
     parser.add_argument("--pages", type=int, nargs="*", choices=[4096, 16384], default=[4096, 16384],
                         help="include these translated page sizes in addition to the native reference")
     parser.add_argument("--timeout", type=int, default=60)

@@ -61,6 +61,20 @@ value in each 4 KiB page after receiving the reply. A pass also requires all thr
 frames, all three input acknowledgements and a clean exit. The default run includes
 both cases in 32 and 64 bits.
 
+To check thread creation while a worker is waiting for a reply, run
+
+```sh
+python3 -B tests/launch/run.py --bits 32 --pages 16384 --modes relay-unmap relay-spawn relay-thread
+```
+
+All three clients open the second display and release the parent's private region
+before replying. In the control, `relay-unmap`, the main thread sends the command.
+In `relay-spawn` it first creates another thread, then sends the command itself.
+In `relay-thread` only the new thread can send it. This distinguishes a thread that
+can start later from one that must run before the worker can finish. Both optional
+cases require the new thread to run and join, and the worker to retain its data.
+The new thread may start running before `pthread_create` returns to its caller.
+
 For the SDL2 window and keyboard test, install `libsdl2-dev` and `binutils`, then run
 
 ```sh

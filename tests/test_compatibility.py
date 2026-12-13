@@ -234,6 +234,34 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(last_observation(started + wait.replace("215", "222")), "relay unmap started")
         self.assertEqual(last_observation(started + wait + "fixture relay unmap complete\n"), "relay unmap complete")
 
+    def test_parent_thread_and_worker_must_both_finish(self):
+        frames = b"".join(b"viewer confirmed %d\nfixture input %d\n" % (i, i) for i in (1, 2, 3))
+        released = b"fixture relay unmap complete\n"
+        requested = b"fixture relay thread requested\n"
+        created = b"fixture relay thread created\n"
+        running = b"fixture relay thread running\n"
+        intact = b"fixture worker mapping intact\n"
+        joined = b"fixture relay thread joined\n"
+        complete = frames + b"fixture complete\n"
+        # A thread can run before pthread_create returns to the caller.
+        early = released + requested + running + intact + created + joined + complete
+        late = released + requested + created + intact + running + joined + complete
+        self.assertTrue(confirmed(early, "relay-thread"))
+        self.assertFalse(confirmed(early, "relay-spawn"))
+        self.assertTrue(confirmed(late, "relay-spawn"))
+        self.assertFalse(confirmed(late, "relay-thread"))
+        for marker in (released, requested, created, running, intact, joined):
+            self.assertFalse(confirmed(early.replace(marker, b""), "relay-thread"))
+            self.assertFalse(confirmed(late.replace(marker, b""), "relay-spawn"))
+
+    def test_wait_before_parent_thread_creation(self):
+        wait = "PINGUIN fork: pid 111 waits for child before shared clone (flags 0x3d0f00)\n"
+        start = "fixture relay thread requested\n"
+        self.assertEqual(last_observation(start + wait), "parent waiting for child before thread creation")
+        self.assertEqual(last_observation(wait + start), "relay thread requested")
+        self.assertEqual(last_observation(start + wait.replace("0x3d0f00", "0x100")), "relay thread requested")
+        self.assertEqual(last_observation(start + wait + "fixture relay thread created\n"), "relay thread created")
+
 
 if __name__ == "__main__":
     unittest.main()
