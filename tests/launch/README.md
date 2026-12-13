@@ -75,6 +75,31 @@ can start later from one that must run before the worker can finish. Both thread
 cases require the new thread to run and join, and the worker to retain its data.
 The new thread may start running before `pthread_create` returns to its caller.
 
+### Drawing during a reply
+
+These two focused GLX cases run separately from the default Xlib tests. They need
+GLX development headers, the native Mesa software driver for the selected word size,
+the release `PINGUIN_MESA_ARCHIVE` and the matching guest `opt/pinguin/vk/libvulkan.so.1`
+under `PINGUIN_ROOT`. The host uses the ARM64 lavapipe and Vulkan loader from that root.
+The runner records the hashes of the guest library and Mesa archive. For a private
+native Mesa installation, set `METALDECK_GL_LIBS` to the directory containing
+`i386-linux-gnu/dri/swrast_dri.so` or `x86_64-linux-gnu/dri/swrast_dri.so`.
+
+```sh
+python3 -B tests/launch/run.py --bits 32 --pages 16384 --modes relay-gl-after relay-gl --workers 2
+```
+
+Both clients verify a red pixel and swap buffers before starting the relay.
+`relay-gl-after` verifies a green pixel after sending the command and joining the
+thread. In `relay-gl` the same drawing and swap must finish before the command.
+The translated client must report Zink. Both cases also require all the
+`relay-spawn` checks, including the three window updates and input acknowledgements.
+A wait before syscall 19780 during the second draw indicates that the engine
+deferred a host call while the child was waiting. That number alone cannot identify
+the Vulkan function.
+
+### SDL2
+
 For the SDL2 window and keyboard test, install `libsdl2-dev` and `binutils`, then run
 
 ```sh

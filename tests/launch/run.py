@@ -32,6 +32,7 @@ FEX = Path(os.environ.get("PINGUIN_FEX", NATIVE_CACHE / "fex-pinguin-192"))
 RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
 ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
 MAPPING_MODES = ["relay-retain", "relay-unmap"]
+GL_MODES = ["relay-gl-after", "relay-gl"]
 THREAD_MODES = ["relay-spawn", "relay-thread"]
 MODES = ["direct", *MAPPING_MODES, *THREAD_MODES, "path", "once", "burst", "sync", "flush", "worker",
          "relay", "relay-x11"]
@@ -53,8 +54,25 @@ def copy_sdl(source, libs):
         pending.update(re.findall(r"\(NEEDED\).*\[([^\]]+)\]", dynamic))
 
 
+def prepare_gl(root):
+    mesa = root / "opt/pinguin/mesa"
+    mesa.mkdir()
+    archive = Path(os.environ.get("PINGUIN_MESA_ARCHIVE", NATIVE_CACHE / "mesa-pinguin-release.tar"))
+    subprocess.run(["tar", "xf", archive, "-C", mesa], check=True)
+    thunks = root / "opt/pinguin/x86"
+    thunks.mkdir()
+    (thunks / "thunks-gl.json").write_text(json.dumps({"ThunksDB": {"Vulkan": 1, "GL": 1}}))
+    vk = root / "opt/pinguin/vk"
+    vk.mkdir()
+    shutil.copyfile(ROOT / "opt/pinguin/vk/libvulkan.so.1", vk / "libvulkan.so.1")
+    driver = ROOT / "usr/lib/aarch64-linux-gnu/libvulkan_lvp.so"
+    icd = {"library_path": str(driver), "api_version": "1.3.0"}
+    (root.parent / "lvp.json").write_text(json.dumps({"file_format_version": "1.0.0", "ICD": icd}))
+
+
 def build(bits, root, translated, modes, engine):
     flags = ["-O2", "-Wall", "-Wextra", "-Werror"]
+    graphics = any(mode in GL_MODES for mode in modes)
     ios = engine / "ios/Engine"
     subprocess.run(["cc", *flags, "-pthread", "-I", ios, HERE / "viewer.c", ios / "RFB.c",
                     "-o", root.parent / "viewer"], check=True)
@@ -76,6 +94,8 @@ def build(bits, root, translated, modes, engine):
         for program in ("FEX", "FEXServer"):
             shutil.copy(FEX / program, root / "tmp/fex/usr/bin")
         shutil.copy(engine / "steam/x86-exec", root / "tmp/x86-exec")
+        if graphics:
+            prepare_gl(root)
     for bit in bits:
         arch, loader = ARCH[bit]
         runtime = root / "opt/pinguin/x86root"
@@ -83,6 +103,9 @@ def build(bits, root, translated, modes, engine):
         libs.mkdir(parents=True)
         for name in (loader, "libc.so.6", "libX11.so.6", "libxcb.so.1", "libXau.so.6", "libXdmcp.so.6"):
             shutil.copyfile(RUNTIME / arch / name, libs / name)
+        if graphics:
+            for name in ("libstdc++.so.6", "libm.so.6", "libgcc_s.so.1"):
+                shutil.copyfile(RUNTIME / arch / name, libs / name)
         (libs / loader).chmod(0o755)
         interpreter = ("lib64/" if bit == 64 else "lib/") + loader
         (runtime / interpreter).parent.mkdir(exist_ok=True)
@@ -97,9 +120,10 @@ def build(bits, root, translated, modes, engine):
             copy_sdl(RUNTIME / arch, libs)
             clients["sdl"] = "libSDL2-2.0.so.0"
         for client, library in clients.items():
+            gl = ["-DTEST_GLX", f"-Wl,-rpath-link,{RUNTIME / arch}", RUNTIME / arch / "libGL.so.1"] if graphics else []
             subprocess.run(["gcc", *flags, f"-m{bit}", *headers, "-pthread", "-fPIE", "-pie", "-nostdlib", crt, HERE / f"{client}.c",
                             f"-Wl,--dynamic-linker=/{interpreter}", f"-Wl,-rpath-link,{libs}",
-                            libs / library, libs / "libc.so.6", "-o", root / f"tmp/{client}{bit}"],
+                            *gl, libs / library, libs / "libc.so.6", "-o", root / f"tmp/{client}{bit}"],
                            check=True)
 
 
@@ -124,6 +148,8 @@ def start(stack, root, path, bit, mode, page, log):
     arch, loader = ARCH[bit]
     client = f"sdl{bit}" if mode == "sdl2" else f"window{bit}"
     extra = SDL_ENV if mode == "sdl2" else {}
+    if mode in GL_MODES:
+        extra = {"LIBGL_ALWAYS_SOFTWARE": "1"}
     if not page:
         server = shutil.which("Xtigervnc") or OUT / "dev/usr/bin/Xtigervnc"
         pipe, writer = os.pipe()
@@ -135,7 +161,12 @@ def start(stack, root, path, bit, mode, page, log):
             if not select.select([ready], [], [], 10)[0] or not (number := ready.readline().strip()).isdigit():
                 raise RuntimeError("private X server did not start")
         libs = root / "opt/pinguin/x86root/lib" / arch
-        return stack.enter_context(process([libs / loader, "--library-path", libs, root / "tmp" / client, mode],
+        search = str(libs)
+        if mode in GL_MODES:
+            drivers = Path(os.environ.get("METALDECK_GL_LIBS", "/usr/lib")) / arch
+            search = f"{libs}:{drivers}:{RUNTIME / arch}"
+            extra["LIBGL_DRIVERS_PATH"] = str(drivers / "dri")
+        return stack.enter_context(process([libs / loader, "--library-path", search, root / "tmp" / client, mode],
                                            env={**os.environ, **extra, "DISPLAY": ":" + number.decode()},
                                            stdout=log, stderr=log))
 
@@ -144,7 +175,8 @@ def start(stack, root, path, bit, mode, page, log):
         shutil.rmtree(root / server)
     wait = (f"n=0; until [ -e /{server}/1000.FEXServer.Socket ]; do "
             'n=$((n+1)); if [ "$n" -gt 100 ]; then echo FEXServer-timeout; exit 1; fi; sleep 0.1; done')
-    cmd = [QEMU, "-L", SYSROOT / "usr/aarch64-linux-gnu", root.parent / "linux/pinguin-linux", "--root", root,
+    host = ROOT if mode in GL_MODES else SYSROOT / "usr/aarch64-linux-gnu"
+    cmd = [QEMU, "-L", host, root.parent / "linux/pinguin-linux", "--root", root,
            "--env", "DISPLAY=:0", "--env", "FEX_PORTABLE=1", "--env", "PINGUIN_FEX_DIR=/tmp/fex",
            "--env", "FEX_ROOTFS=/opt/pinguin/x86root",
            *[arg for key, value in extra.items() for arg in ("--env", f"{key}={value}")],
@@ -158,11 +190,23 @@ def start(stack, root, path, bit, mode, page, log):
            "PINGUIN_NATIVE_FEX_JIT": "native", "PINGUIN_NATIVE_FEX_JIT_MB": "272"}
     if mode.startswith("relay"):
         env.update(PINGUIN_NATIVE_IPC_TRACE="1", PINGUIN_NATIVE_PROFILE="1")
+    if mode in GL_MODES:
+        env.update(PINGUIN_TEST_VK=str(ROOT / "usr/lib/aarch64-linux-gnu/libvulkan.so.1"),
+                   VK_DRIVER_FILES=str(root.parent / "lvp.json"), LP_NUM_THREADS="2")
     return stack.enter_context(process(cmd, env=env, stdout=log, stderr=log))
 
 
 def confirmed(lines, mode=None):
     stages = [b"1", b"2", b"3"]
+    if mode in GL_MODES:
+        order = [b"GL verified 1", b"relay started", b"relay thread created"]
+        second = [b"GL draw 2", b"GL verified 2"]
+        response = [b"relay command", b"worker mapping intact", b"relay thread joined"]
+        order += second + response if mode == "relay-gl" else response + second
+        indices = [lines.find(b"fixture " + marker + b"\n") for marker in order]
+        if -1 in indices or indices != sorted(indices):
+            return False
+        mode = "relay-spawn"
     if mode in MAPPING_MODES or mode in THREAD_MODES:
         intact = lines.find(b"fixture worker mapping intact\n")
         if intact < 0:
@@ -185,6 +229,11 @@ def confirmed(lines, mode=None):
 
 
 def last_observation(data):
+    if "fixture GL draw 2" in data and "fixture GL verified 2" not in data:
+        trace = data.rsplit("fixture GL draw 2", 1)[-1]
+        if re.search(r"fork: pid \d+ waits for child before syscall 19780\b", trace):
+            return "waiting for child before graphics host call"
+        return "second GL draw started"
     failure = re.search(r"^fixture executable path failed with errno (\d+)$", data, re.M)
     if failure:
         return f"executable path resolution failed with errno {failure[1]}"
@@ -251,6 +300,8 @@ def run(root, bit, mode, page, timeout, logfile):
         else:
             raise RuntimeError(f"timeout after {timeout} s")
         lines = logfile.read_bytes()
+        if page and mode in GL_MODES and b"fixture GL renderer zink " not in lines:
+            raise RuntimeError("expected Zink in the translated client")
         clean = b"fixture-status=0\n" in lines if page else app.poll() == 0
         if viewer and clean:
             viewer.wait(timeout=2)
@@ -323,7 +374,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, default=ENGINE, help="engine checkout to test")
     parser.add_argument("--bits", type=int, nargs="+", choices=ARCH, default=list(ARCH))
-    parser.add_argument("--modes", nargs="+", choices=[*MODES, "sdl2"], default=MODES)
+    parser.add_argument("--modes", nargs="+", choices=[*MODES, *GL_MODES, "sdl2"], default=MODES)
     parser.add_argument("--pages", type=int, nargs="*", choices=[4096, 16384], default=[16384, 4096],
                         help="include these translated page sizes in addition to the native reference")
     parser.add_argument("--timeout", type=int, default=60)
@@ -331,12 +382,19 @@ def main():
     parser.add_argument("--output", type=Path, help="new directory for the logs and report")
     parser.add_argument("--stop-file", type=Path, help="signal a failure to other groups and stop scheduling cases")
     args = parser.parse_args()
+    if set(args.modes).intersection(GL_MODES) and set(args.modes).difference(GL_MODES):
+        parser.error("run GLX cases separately")
     if args.workers < 1:
         parser.error("--workers must be positive")
     for values in (args.pages, args.bits, args.modes):
         if len(set(values)) != len(values):
             parser.error("duplicate page, word size or mode")
     versions = version_info(args.pages, args.engine)
+    if args.pages and set(args.modes).intersection(GL_MODES):
+        mesa = Path(os.environ.get("PINGUIN_MESA_ARCHIVE", NATIVE_CACHE / "mesa-pinguin-release.tar"))
+        for component in (mesa, ROOT / "opt/pinguin/vk/libvulkan.so.1"):
+            with component.open("rb") as stream:
+                versions.append(f"{component.name} SHA256 {hashlib.file_digest(stream, 'sha256').hexdigest()}")
     runs = args.output or OUT / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     runs.mkdir(parents=True)
     summary = runs / "results.md"

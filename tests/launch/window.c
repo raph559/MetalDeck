@@ -13,6 +13,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#ifdef TEST_GLX
+#include <GL/glx.h>
+#endif
+
 static void check(int ok, const char *step) {
     if (!ok) {
         fprintf(stderr, "fixture failed at %s\n", step);
@@ -79,9 +83,52 @@ static void *relay_thread(void *argument) {
     return argument;
 }
 
-static void run_relay(const char *mode) {
+#ifdef TEST_GLX
+static Window make_gl_window(Display *display) {
+    int config[] = {GLX_RGBA, GLX_DOUBLEBUFFER, None};
+    XVisualInfo *visual = glXChooseVisual(display, DefaultScreen(display), config);
+    check(visual != NULL, "GLX visual");
+    Window root = DefaultRootWindow(display);
+    XSetWindowAttributes attributes = {.colormap = XCreateColormap(display, root, visual->visual, AllocNone)};
+    Window window = XCreateWindow(display, root, 550, 330, 64, 64, 0, visual->depth, InputOutput,
+                                  visual->visual, CWColormap, &attributes);
+    GLXContext context = glXCreateContext(display, visual, NULL, True);
+    XFree(visual);
+    XMapWindow(display, window);
+    XSync(display, False);
+    check(context && glXMakeCurrent(display, window, context), "GLX context");
+    printf("fixture GL renderer %s\n", glGetString(GL_RENDERER));
+    XFreeColormap(display, attributes.colormap);
+    return window;
+}
+
+static void draw_gl(Display *display, Window window, int second) {
+    unsigned char rgba[4] = {0};
+    printf("fixture GL draw %d\n", second + 1);
+    glClearColor(!second, second, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    check(glGetError() == GL_NO_ERROR && rgba[second] > 240 && rgba[!second] < 15 && rgba[2] < 15, "GL pixel");
+    glXSwapBuffers(display, window);
+    glFinish();
+    printf("fixture GL verified %d\n", second + 1);
+}
+#endif
+
+static void run_relay(const char *mode, Display *display) {
+    const int graphics = !strcmp(mode, "relay-gl") || !strcmp(mode, "relay-gl-after");
+#ifdef TEST_GLX
+    Window gl_window = 0;
+    if (graphics) {
+        gl_window = make_gl_window(display);
+        draw_gl(display, gl_window, 0);
+    }
+#else
+    (void)display;
+    check(!graphics, "GLX unavailable");
+#endif
     const int thread_reply = !strcmp(mode, "relay-thread");
-    const int spawn = thread_reply || !strcmp(mode, "relay-spawn");
+    const int spawn = graphics || thread_reply || !strcmp(mode, "relay-spawn");
     const int release = spawn || !strcmp(mode, "relay-unmap");
     const int memory = release || !strcmp(mode, "relay-retain");
     const size_t size = 64 * 1024;
@@ -148,7 +195,13 @@ static void run_relay(const char *mode) {
         check(pthread_create(&thread, NULL, relay_thread, &channel) == 0, "parent thread creation");
         puts("fixture relay thread created");
     }
+#ifdef TEST_GLX
+    if (graphics && !strcmp(mode, "relay-gl"))
+        draw_gl(display, gl_window, 1);
+#endif
     if (!thread_reply) {
+        if (graphics)
+            puts("fixture relay command");
         reply(command[0], 'x');
         close(command[0]);
     }
@@ -161,6 +214,16 @@ static void run_relay(const char *mode) {
     }
     if (thread_reply)
         close(command[0]);
+#ifdef TEST_GLX
+    if (graphics) {
+        if (!strcmp(mode, "relay-gl-after"))
+            draw_gl(display, gl_window, 1);
+        GLXContext context = glXGetCurrentContext();
+        glXMakeCurrent(display, None, NULL);
+        glXDestroyContext(display, context);
+        XDestroyWindow(display, gl_window);
+    }
+#endif
     close(packet[0]);
     if (memory) {
         if (!release)
@@ -181,7 +244,8 @@ int main(int argc, char **argv) {
     const int interactive = burst ? 1 : turns;
     const int relay = !strcmp(argv[1], "relay-x11") || !strcmp(argv[1], "relay") ||
                       !strcmp(argv[1], "relay-retain") || !strcmp(argv[1], "relay-unmap") ||
-                      !strcmp(argv[1], "relay-spawn") || !strcmp(argv[1], "relay-thread");
+                      !strcmp(argv[1], "relay-spawn") || !strcmp(argv[1], "relay-thread") ||
+                      !strcmp(argv[1], "relay-gl") || !strcmp(argv[1], "relay-gl-after");
     if (!strcmp(argv[1], "path"))
         check_executable_path();
     else
@@ -218,7 +282,7 @@ int main(int argc, char **argv) {
         } while (event.type != MotionNotify || event.xmotion.x != 100 + stage || event.xmotion.y != 90);
         printf("fixture input %d\n", stage + 1);
         if (!stage && relay)
-            run_relay(argv[1]);
+            run_relay(argv[1], display);
         if (stage < interactive)
             reply(channel, stage + 1);
         if (stage + 1 == interactive) {

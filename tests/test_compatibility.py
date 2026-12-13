@@ -302,6 +302,28 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(last_observation(start + wait + created), "thread created, no start reported")
         self.assertEqual(last_observation(start + "fixture relay thread running\n" + created), "relay thread created")
 
+    def test_graphics_before_and_after_the_relay_command(self):
+        begin = (b"viewer confirmed 1\nfixture input 1\nfixture GL verified 1\nfixture relay started\n"
+                 b"fixture relay unmap complete\nfixture relay thread requested\nfixture relay thread created\n")
+        command = (b"fixture relay command\nfixture relay thread running\n"
+                   b"fixture worker mapping intact\nfixture relay thread joined\n")
+        draw = b"fixture GL draw 2\nfixture GL verified 2\n"
+        end = b"viewer confirmed 2\nfixture input 2\nviewer confirmed 3\nfixture input 3\nfixture complete\n"
+        before = begin + draw + command + end
+        after = begin + command + draw + end
+        self.assertTrue(confirmed(before, "relay-gl"))
+        self.assertTrue(confirmed(after, "relay-gl-after"))
+        self.assertFalse(confirmed(before, "relay-gl-after"))
+        self.assertFalse(confirmed(after, "relay-gl"))
+        for marker in (b"fixture GL verified 1\n", draw, b"fixture GL verified 2\n", b"fixture relay command\n"):
+            self.assertFalse(confirmed(before.replace(marker, b""), "relay-gl"))
+            self.assertFalse(confirmed(after.replace(marker, b""), "relay-gl-after"))
+        wait = "fork: pid 107 waits for child before syscall 19780\n"
+        started = "fixture GL draw 2\n"
+        self.assertEqual(last_observation(started + wait), "waiting for child before graphics host call")
+        self.assertEqual(last_observation(wait + started), "second GL draw started")
+        self.assertEqual(last_observation(started + wait.replace("19780", "215")), "second GL draw started")
+
 
 if __name__ == "__main__":
     unittest.main()
