@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/eventfd.h>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -69,7 +70,17 @@ static void collect(pid_t child) {
     check(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0, "worker exit");
 }
 
-static void run_relay(int open_display) {
+static void run_relay(const char *mode) {
+    const int release = !strcmp(mode, "relay-unmap");
+    const int memory = release || !strcmp(mode, "relay-retain");
+    const size_t size = 64 * 1024;
+    volatile unsigned char *region = NULL;
+    if (memory) {
+        region = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        check(region != MAP_FAILED, "private mapping");
+        for (size_t i = 0; i < size; i += 4096)
+            region[i] = 1 + i / 4096;
+    }
     int packet[2], command[2];
     check(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, packet) == 0, "packet channel");
     pid_t worker = fork();
@@ -82,6 +93,12 @@ static void run_relay(int open_display) {
         if (wake < 0 || ppoll(fds, 2, NULL, NULL) != 1 || !(fds[0].revents & POLLIN) ||
             read(packet[1], &byte, 1) != 1 || byte != 'y')
             _exit(2);
+        if (memory) {
+            for (size_t i = 0; i < size; i += 4096)
+                if (region[i] != 1 + i / 4096)
+                    _exit(5);
+            puts("fixture worker mapping intact");
+        }
         _exit(0);
     }
     close(packet[1]);
@@ -99,18 +116,30 @@ static void run_relay(int open_display) {
     }
     close(command[1]);
     puts("fixture relay started");
-    if (open_display) {
-        Display *second = XOpenDisplay(NULL);
+    Display *second = NULL;
+    if (strcmp(mode, "relay")) {
+        second = XOpenDisplay(NULL);
         check(second != NULL, "second display");
         XSync(second, False);
-        XCloseDisplay(second);
+        if (!memory)
+            XCloseDisplay(second);
         puts("fixture relay display ready");
+    }
+    if (release) {
+        puts("fixture relay unmap started");
+        check(munmap((void *)region, size) == 0, "parent unmap");
+        puts("fixture relay unmap complete");
     }
     reply(command[0], 'x');
     close(command[0]);
     collect(worker);
     collect(relay);
     close(packet[0]);
+    if (memory) {
+        if (!release)
+            check(munmap((void *)region, size) == 0, "parent cleanup");
+        XCloseDisplay(second);
+    }
     puts("fixture relay complete");
 }
 
@@ -123,8 +152,8 @@ int main(int argc, char **argv) {
     const int twice = burst || flush || !strcmp(argv[1], "worker");
     const int turns = twice ? 2 : !strcmp(argv[1], "once") ? 1 : 0;
     const int interactive = burst ? 1 : turns;
-    const int relay_x11 = !strcmp(argv[1], "relay-x11");
-    const int relay = relay_x11 || !strcmp(argv[1], "relay");
+    const int relay = !strcmp(argv[1], "relay-x11") || !strcmp(argv[1], "relay") ||
+                      !strcmp(argv[1], "relay-retain") || !strcmp(argv[1], "relay-unmap");
     if (!strcmp(argv[1], "path"))
         check_executable_path();
     else
@@ -161,7 +190,7 @@ int main(int argc, char **argv) {
         } while (event.type != MotionNotify || event.xmotion.x != 100 + stage || event.xmotion.y != 90);
         printf("fixture input %d\n", stage + 1);
         if (!stage && relay)
-            run_relay(relay_x11);
+            run_relay(argv[1]);
         if (stage < interactive)
             reply(channel, stage + 1);
         if (stage + 1 == interactive) {

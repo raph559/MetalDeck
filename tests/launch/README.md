@@ -47,6 +47,20 @@ Both cases enable process tracing under Pinguin. A queued X11 reply in a stalled
 means the suspended client was still waiting with bytes available on that connection.
 The byte count varies with the server configuration.
 
+For the focused check of a parent releasing memory while a reply is pending, run
+
+```sh
+python3 -B tests/launch/run.py --bits 32 --pages 16384 --modes relay-retain relay-unmap --workers 2
+```
+
+These two diagnostic modes keep the second X connection open through the exchange.
+The parent allocates a private 64 KiB region before the first fork. In `relay-retain`
+it releases the region after both children exit. In `relay-unmap` it releases the
+region before sending the relay command. In both cases the worker checks the original
+value in each 4 KiB page after receiving the reply. A pass also requires all three
+frames, all three input acknowledgements and a clean exit. These modes are opt-in
+while the engine cannot complete the early release.
+
 For the SDL2 window and keyboard test, install `libsdl2-dev` and `binutils`, then run
 
 ```sh

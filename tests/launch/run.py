@@ -32,6 +32,7 @@ FEX = Path(os.environ.get("PINGUIN_FEX", NATIVE_CACHE / "fex-pinguin-192"))
 RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
 ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
 MODES = ["direct", "path", "once", "burst", "sync", "flush", "worker", "relay", "relay-x11"]
+DIAGNOSTICS = ["relay-retain", "relay-unmap"]
 SDL_ENV = {"SDL_VIDEODRIVER": "x11", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/md-test/no-bus"}
 
 
@@ -88,7 +89,7 @@ def build(bits, root, translated, modes, engine):
         crt = dev / "lib32/Scrt1.o" if bit == 32 else Path("/usr/lib/x86_64-linux-gnu/Scrt1.o")
         headers = ["-isystem", dev / "include/x86_64-linux-gnu", "-isystem", "/usr/include/x86_64-linux-gnu"]
         clients = {}
-        if any(mode in MODES for mode in modes):
+        if any(mode != "sdl2" for mode in modes):
             clients["window"] = "libX11.so.6"
         if "sdl2" in modes:
             copy_sdl(RUNTIME / arch, libs)
@@ -153,13 +154,19 @@ def start(stack, root, path, bit, mode, page, log):
         (root / stale).unlink(missing_ok=True)
     env = {**os.environ, "PINGUIN_NATIVE_PAGE_SIZE": str(page), "PINGUIN_NATIVE_EMULATE_LOW4G": "1",
            "PINGUIN_NATIVE_FEX_JIT": "native", "PINGUIN_NATIVE_FEX_JIT_MB": "272"}
-    if mode in ("relay", "relay-x11"):
+    if mode.startswith("relay"):
         env.update(PINGUIN_NATIVE_IPC_TRACE="1", PINGUIN_NATIVE_PROFILE="1")
     return stack.enter_context(process(cmd, env=env, stdout=log, stderr=log))
 
 
-def confirmed(lines):
+def confirmed(lines, mode=None):
     stages = [b"1", b"2", b"3"]
+    if mode in DIAGNOSTICS:
+        intact = lines.find(b"fixture worker mapping intact\n")
+        if intact < 0:
+            return False
+        if mode == "relay-unmap" and not 0 <= lines.find(b"fixture relay unmap complete\n") < intact:
+            return False
     return (re.findall(rb"viewer confirmed (\d+)", lines) == stages
             and re.findall(rb"fixture input (\d+)", lines) == stages
             and b"fixture complete" in lines)
@@ -169,11 +176,16 @@ def last_observation(data):
     failure = re.search(r"^fixture executable path failed with errno (\d+)$", data, re.M)
     if failure:
         return f"executable path resolution failed with errno {failure[1]}"
-    markers = re.findall(r"^fixture (started|relay (?:started|display ready|complete)|video driver \w+|"
+    markers = re.findall(r"^fixture (started|relay (?:started|display ready|unmap started|unmap complete|complete)|"
+                         r"video driver \w+|"
                          r"window created|surface \d+x\d+|filled \d+|drew \d+|input \d+|complete)$", data, re.M)
     last = markers[-1] if markers else "before client output"
     if "fork deadlock:" in data:
         return f"{last}, fork deadlock"
+    if last == "relay unmap started":
+        trace = data.rsplit("fixture relay unmap started", 1)[-1]
+        if re.search(r"fork: pid \d+ waits for child before syscall 215\b", trace):
+            return "parent waiting for child before munmap"
     if last == "relay started":
         trace = data.rsplit("fixture relay started", 1)[-1]
         connections = set(re.findall(r"x11 connect: pid (\d+) fd (\d+) socket (\d+)", trace))
@@ -224,7 +236,7 @@ def run(root, bit, mode, page, timeout, logfile):
         if viewer and clean:
             viewer.wait(timeout=2)
             lines = logfile.read_bytes()
-        if not (viewer and viewer.returncode == 0 and confirmed(lines) and clean):
+        if not (viewer and viewer.returncode == 0 and confirmed(lines, mode) and clean):
             raise RuntimeError("launch did not complete")
 
 
@@ -288,7 +300,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, default=ENGINE, help="engine checkout to test")
     parser.add_argument("--bits", type=int, nargs="+", choices=ARCH, default=list(ARCH))
-    parser.add_argument("--modes", nargs="+", choices=[*MODES, "sdl2"], default=MODES)
+    parser.add_argument("--modes", nargs="+", choices=[*MODES, *DIAGNOSTICS, "sdl2"], default=MODES)
     parser.add_argument("--pages", type=int, nargs="*", choices=[4096, 16384], default=[4096, 16384],
                         help="include these translated page sizes in addition to the native reference")
     parser.add_argument("--timeout", type=int, default=60)

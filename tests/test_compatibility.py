@@ -189,6 +189,13 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse(confirmed(trace))
         trace += b"fixture complete\n"
         self.assertTrue(confirmed(trace))
+        released = b"fixture relay unmap complete\n"
+        intact = b"fixture worker mapping intact\n"
+        self.assertTrue(confirmed(intact + trace, "relay-retain"))
+        self.assertFalse(confirmed(trace, "relay-retain"))
+        self.assertFalse(confirmed(intact + trace, "relay-unmap"))
+        self.assertFalse(confirmed(intact + released + trace, "relay-unmap"))
+        self.assertTrue(confirmed(released + intact + trace, "relay-unmap"))
         for marker in (b"fixture input ", b"viewer confirmed "):
             self.assertFalse(confirmed(trace.replace(marker + b"2", b"")))
             self.assertFalse(confirmed(trace.replace(marker + b"2", marker + b"1")))
@@ -218,6 +225,14 @@ class EvidenceTests(unittest.TestCase):
                          ("frozen", "running"), ("queued 2596", "queued 0")):
             self.assertEqual(last_observation(started + opened + wait.replace(old, new)), "relay started")
         self.assertEqual(last_observation(trace + "fixture relay display ready\n"), "relay display ready")
+
+    def test_wait_before_unmap_has_to_follow_the_marker(self):
+        wait = "PINGUIN fork: pid 107 waits for child before syscall 215\n"
+        started = "fixture relay display ready\nfixture relay unmap started\n"
+        self.assertEqual(last_observation(started + wait), "parent waiting for child before munmap")
+        self.assertEqual(last_observation(wait + started), "relay unmap started")
+        self.assertEqual(last_observation(started + wait.replace("215", "222")), "relay unmap started")
+        self.assertEqual(last_observation(started + wait + "fixture relay unmap complete\n"), "relay unmap complete")
 
 
 if __name__ == "__main__":
