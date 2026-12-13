@@ -302,6 +302,31 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(last_observation(start + wait + created), "thread created, no start reported")
         self.assertEqual(last_observation(start + "fixture relay thread running\n" + created), "relay thread created")
 
+    def test_renderer_must_remain_alive_for_input(self):
+        for kind in ("direct", "fork"):
+            mode = "relay-gl-" + kind
+            steps = ["input 1", "GL verified 1", "GL verified 2", "chain command", "renderer " + kind,
+                     "chain request a", "chain request b", "chain request c", "chain launched",
+                     "chain request d", "chain window received d", "input 2",
+                     "chain request e", "chain window received e", "input 3",
+                     "renderer complete", "chain collected", "complete"]
+            trace = []
+            for step in steps:
+                if step.startswith("input"):
+                    trace.append(f"viewer confirmed {step[-1]}\n")
+                trace.append(f"fixture {step}\n")
+            log = "".join(trace).encode()
+            self.assertTrue(confirmed(log, mode))
+            for step in steps:
+                self.assertFalse(confirmed(log.replace(f"fixture {step}\n".encode(), b""), mode))
+            finished = b"fixture renderer complete\n"
+            self.assertFalse(confirmed(finished + log.replace(finished, b""), mode))
+            self.assertFalse(confirmed(log + b"fork deadlock: pid 4\n", mode))
+        stalled = "fixture chain request c\nfork deadlock: pid 4 waits\n"
+        self.assertEqual(last_observation(stalled), "chain request c, fork deadlock")
+        failed = "fixture renderer failed at start companion (11)\nfixture chain launched\n"
+        self.assertEqual(last_observation(failed), "renderer failed at start companion (11)")
+
     def test_graphics_before_and_after_the_relay_command(self):
         begin = (b"viewer confirmed 1\nfixture input 1\nfixture GL verified 1\nfixture relay started\n"
                  b"fixture relay unmap complete\nfixture relay thread requested\nfixture relay thread created\n")

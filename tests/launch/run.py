@@ -32,7 +32,8 @@ FEX = Path(os.environ.get("PINGUIN_FEX", NATIVE_CACHE / "fex-pinguin-192"))
 RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
 ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
 MAPPING_MODES = ["relay-retain", "relay-unmap"]
-GL_MODES = ["relay-gl-after", "relay-gl"]
+CHAIN_MODES = ["relay-gl-direct", "relay-gl-fork"]
+GL_MODES = ["relay-gl-after", "relay-gl", *CHAIN_MODES]
 THREAD_MODES = ["relay-spawn", "relay-thread"]
 MODES = ["direct", *MAPPING_MODES, *THREAD_MODES, "path", "once", "burst", "sync", "flush", "worker",
          "relay", "relay-x11"]
@@ -113,6 +114,10 @@ def build(bits, root, translated, modes, engine):
         dev = OUT / "dev/usr" if (OUT / "dev/usr/lib32/Scrt1.o").exists() else Path("/usr")
         crt = dev / "lib32/Scrt1.o" if bit == 32 else Path("/usr/lib/x86_64-linux-gnu/Scrt1.o")
         headers = ["-isystem", dev / "include/x86_64-linux-gnu", "-isystem", "/usr/include/x86_64-linux-gnu"]
+        if any(mode in CHAIN_MODES for mode in modes):
+            subprocess.run(["gcc", *flags, f"-m{bit}", *headers, "-pthread", "-fPIE", "-pie", "-nostdlib",
+                            crt, HERE / "renderer.c", f"-Wl,--dynamic-linker=/{interpreter}",
+                            libs / "libc.so.6", "-o", root / f"tmp/renderer{bit}"], check=True)
         clients = {}
         if any(mode != "sdl2" for mode in modes):
             clients["window"] = "libX11.so.6"
@@ -166,7 +171,8 @@ def start(stack, root, path, bit, mode, page, log):
             drivers = Path(os.environ.get("METALDECK_GL_LIBS", "/usr/lib")) / arch
             search = f"{libs}:{drivers}:{RUNTIME / arch}"
             extra["LIBGL_DRIVERS_PATH"] = str(drivers / "dri")
-        return stack.enter_context(process([libs / loader, "--library-path", search, root / "tmp" / client, mode],
+        helper = [root / f"tmp/renderer{bit}", libs / loader, libs] if mode in CHAIN_MODES else []
+        return stack.enter_context(process([libs / loader, "--library-path", search, root / "tmp" / client, mode, *helper],
                                            env={**os.environ, **extra, "DISPLAY": ":" + number.decode()},
                                            stdout=log, stderr=log))
 
@@ -176,6 +182,7 @@ def start(stack, root, path, bit, mode, page, log):
     wait = (f"n=0; until [ -e /{server}/1000.FEXServer.Socket ]; do "
             'n=$((n+1)); if [ "$n" -gt 100 ]; then echo FEXServer-timeout; exit 1; fi; sleep 0.1; done')
     host = ROOT if mode in GL_MODES else SYSROOT / "usr/aarch64-linux-gnu"
+    helper = f" /tmp/renderer{bit}" if mode in CHAIN_MODES else ""
     cmd = [QEMU, "-L", host, root.parent / "linux/pinguin-linux", "--root", root,
            "--env", "DISPLAY=:0", "--env", "FEX_PORTABLE=1", "--env", "PINGUIN_FEX_DIR=/tmp/fex",
            "--env", "FEX_ROOTFS=/opt/pinguin/x86root",
@@ -183,7 +190,7 @@ def start(stack, root, path, bit, mode, page, log):
            "--wait-unix", "/tmp/.X11-unix/X0", "--export-unix", f"/tmp/screen={path}",
            "--", "/opt/pinguin/Xtigervnc", ":0", *display, "/tmp/screen",
            ":::", "/tmp/fex/usr/bin/FEXServer", "-f", "-p", "20",
-           ":::", "/bin/sh", "-c", f"{wait}; /bin/bash /tmp/x86-exec /tmp/{client} {mode}; echo fixture-status=$?"]
+           ":::", "/bin/sh", "-c", f"{wait}; /bin/bash /tmp/x86-exec /tmp/{client} {mode}{helper}; echo fixture-status=$?"]
     for stale in ("tmp/.X0-lock", "tmp/.X11-unix/X0", "tmp/screen"):
         (root / stale).unlink(missing_ok=True)
     env = {**os.environ, "PINGUIN_NATIVE_PAGE_SIZE": str(page), "PINGUIN_NATIVE_EMULATE_LOW4G": "1",
@@ -198,7 +205,21 @@ def start(stack, root, path, bit, mode, page, log):
 
 def confirmed(lines, mode=None):
     stages = [b"1", b"2", b"3"]
-    if mode in GL_MODES:
+    if mode in CHAIN_MODES:
+        order = [b"input 1", b"GL verified 1", b"GL verified 2", b"chain command",
+                 b"renderer " + mode.rsplit("-", 1)[1].encode(), b"chain request a",
+                 b"chain request b", b"chain request c", b"chain request d", b"chain window received d",
+                 b"input 2", b"chain request e", b"chain window received e", b"input 3",
+                 b"renderer complete", b"chain collected", b"complete"]
+        indices = [lines.find(b"fixture " + marker + b"\n") for marker in order]
+        if -1 in indices or indices != sorted(indices) or b"fork deadlock:" in lines:
+            return False
+        launched = lines.find(b"fixture chain launched\n")
+        if not lines.find(b"fixture chain command\n") < launched < lines.find(b"fixture chain request d\n"):
+            return False
+        if re.findall(rb"fixture chain request ([a-z])\n", lines) != [b"a", b"b", b"c", b"d", b"e"]:
+            return False
+    elif mode in GL_MODES:
         order = [b"GL verified 1", b"relay started", b"relay thread created"]
         second = [b"GL draw 2", b"GL verified 2"]
         response = [b"relay command", b"worker mapping intact", b"relay thread joined"]
@@ -229,6 +250,9 @@ def confirmed(lines, mode=None):
 
 
 def last_observation(data):
+    failure = re.search(r"^fixture renderer failed at (.*)$", data, re.M)
+    if failure:
+        return f"renderer failed at {failure[1]}"
     if "fixture GL draw 2" in data and "fixture GL verified 2" not in data:
         trace = data.rsplit("fixture GL draw 2", 1)[-1]
         if re.search(r"fork: pid \d+ waits for child before syscall 19780\b", trace):
@@ -239,10 +263,14 @@ def last_observation(data):
         return f"executable path resolution failed with errno {failure[1]}"
     markers = re.findall(r"^fixture (started|relay (?:started|display ready|unmap started|unmap complete|complete)|"
                          r"relay thread (?:requested|created|running|joined)|video driver \w+|"
+                         r"chain (?:command|launched|request [a-e]|sent [de] to window|window received [de]|collected)|"
+                         r"renderer (?:direct|fork|complete)|"
                          r"window created|surface \d+x\d+|filled \d+|drew \d+|input \d+|complete)$", data, re.M)
     last = markers[-1] if markers else "before client output"
     if "fork deadlock:" in data:
         return f"{last}, fork deadlock"
+    if last.startswith("chain "):
+        return last
     if last == "relay thread requested":
         trace = data.rsplit("fixture relay thread requested", 1)[-1]
         wait = re.search(r"fork: pid \d+ waits for child before (?:shared )?clone \(flags (0x[0-9a-f]+)\)", trace)

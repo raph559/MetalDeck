@@ -98,6 +98,30 @@ A wait before syscall 19780 during the second draw indicates that the engine
 deferred a host call while the child was waiting. That number alone cannot identify
 the Vulkan function.
 
+### Input while a renderer is alive
+
+These focused cases use the same GLX dependencies and private display as the
+preceding pair. Run them with
+
+```sh
+python3 -B tests/launch/run.py --bits 32 --pages 16384 --modes relay-gl-direct relay-gl-fork
+```
+
+The window creates its GL context and two threads, forks a worker waiting for
+packets, then starts a separate program. In `relay-gl-direct` that program handles
+the rendering protocol itself. In `relay-gl-fork` it forks a renderer that runs
+without another exec, reports its creation to the window and collects it at exit.
+The helper checks private data on both sides of that fork. Actual GL drawing
+stays in the original window process in both cases.
+
+The renderer keeps three threads alive. Its I/O thread waits in epoll for each
+reply and sends the worker a packet after each one. The window can answer the
+first two requests immediately. The third needs the launch acknowledgement.
+The fourth and fifth each need a new frame confirmed by the viewer and a pointer
+event received by the window. All five replies, successful collection of the
+children and a clean exit are required. A fork deadlock fails the case even if a
+later retry succeeds.
+
 ### SDL2
 
 For the SDL2 window and keyboard test, install `libsdl2-dev` and `binutils`, then run

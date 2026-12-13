@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <X11/Xlib.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <pthread.h>
@@ -113,6 +114,120 @@ static void draw_gl(Display *display, Window window, int second) {
     glFinish();
     printf("fixture GL verified %d\n", second + 1);
 }
+
+static void close_gl_window(Display *display, Window window) {
+    GLXContext context = glXGetCurrentContext();
+    glXMakeCurrent(display, None, NULL);
+    glXDestroyContext(display, context);
+    XDestroyWindow(display, window);
+}
+
+struct chain {
+    int command[2], stream[2], launched[2], view[2];
+    pthread_t launcher, io;
+    pid_t worker, helper;
+    Window gl_window;
+};
+
+static void *launch_renderer(void *argument) {
+    struct chain *c = argument;
+    receive_request(c->command[0], 'P');
+    puts("fixture chain launched");
+    reply(c->launched[1], 'P');
+    return NULL;
+}
+
+static void *serve_renderer(void *argument) {
+    struct chain *c = argument;
+    for (char request = 'a'; request <= 'e'; ++request) {
+        receive_request(c->stream[0], request);
+        printf("fixture chain request %c\n", request);
+        if (request == 'c')
+            receive_request(c->launched[0], 'P');
+        if (request >= 'd') {
+            reply(c->view[1], request);
+            printf("fixture chain sent %c to window\n", request);
+            receive_request(c->view[1], request);
+        }
+        reply(c->stream[0], request - 'a' + 'A');
+    }
+    return NULL;
+}
+
+static void start_chain(struct chain *c, Display *display, int argc, char **argv) {
+    c->gl_window = make_gl_window(display);
+    draw_gl(display, c->gl_window, 0);
+    int packet[2];
+    check(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, packet) == 0 &&
+          socketpair(AF_UNIX, SOCK_SEQPACKET, 0, c->command) == 0 &&
+          socketpair(AF_UNIX, SOCK_STREAM, 0, c->stream) == 0 &&
+          socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, c->view) == 0 &&
+          pipe2(c->launched, O_CLOEXEC) == 0, "chain channels");
+    check(pthread_create(&c->launcher, NULL, launch_renderer, c) == 0 &&
+          pthread_create(&c->io, NULL, serve_renderer, c) == 0, "chain threads");
+    c->worker = fork();
+    check(c->worker >= 0, "chain worker");
+    if (!c->worker) {
+        close(packet[0]);
+        for (int i = 0; i < 2; i++) {
+            close(c->command[i]);
+            close(c->stream[i]);
+            close(c->view[i]);
+            close(c->launched[i]);
+        }
+        int wake = eventfd(0, EFD_CLOEXEC);
+        struct pollfd fds[] = {{packet[1], POLLIN, 0}, {wake, POLLIN, 0}};
+        for (const char *next = "!abcde"; *next; next++) {
+            char byte;
+            if (wake < 0 || ppoll(fds, 2, NULL, NULL) != 1 || !(fds[0].revents & POLLIN) ||
+                read(packet[1], &byte, 1) != 1 || byte != *next)
+                _exit(2);
+        }
+        _exit(0);
+    }
+    close(packet[1]);
+    char command[16], stream[16], notify[16];
+    snprintf(command, sizeof(command), "%d", c->command[1]);
+    snprintf(stream, sizeof(stream), "%d", c->stream[1]);
+    snprintf(notify, sizeof(notify), "%d", packet[0]);
+    const char *kind = !strcmp(argv[1], "relay-gl-fork") ? "fork" : "direct";
+    c->helper = fork();
+    check(c->helper >= 0, "chain helper");
+    if (!c->helper) {
+        close(c->command[0]);
+        close(c->stream[0]);
+        if (argc == 5)
+            execl(argv[3], argv[3], "--library-path", argv[4], argv[2], kind, command, stream, notify, NULL);
+        else
+            execl(argv[2], argv[2], kind, command, stream, notify, NULL);
+        _exit(3);
+    }
+    close(c->command[1]);
+    close(c->stream[1]);
+    draw_gl(display, c->gl_window, 1);
+    reply(packet[0], '!');
+    close(packet[0]);
+    puts("fixture chain command");
+    reply(c->command[0], 'F');
+    receive_request(c->view[0], 'd');
+    puts("fixture chain window received d");
+}
+
+static void finish_chain(struct chain *c, Display *display) {
+    reply(c->view[0], 'e');
+    check(pthread_join(c->launcher, NULL) == 0 && pthread_join(c->io, NULL) == 0, "join chain threads");
+    receive_request(c->command[0], 'D');
+    collect(c->worker);
+    collect(c->helper);
+    close(c->command[0]);
+    close(c->stream[0]);
+    for (int i = 0; i < 2; i++) {
+        close(c->view[i]);
+        close(c->launched[i]);
+    }
+    close_gl_window(display, c->gl_window);
+    puts("fixture chain collected");
+}
 #endif
 
 static void run_relay(const char *mode, Display *display) {
@@ -218,10 +333,7 @@ static void run_relay(const char *mode, Display *display) {
     if (graphics) {
         if (!strcmp(mode, "relay-gl-after"))
             draw_gl(display, gl_window, 1);
-        GLXContext context = glXGetCurrentContext();
-        glXMakeCurrent(display, None, NULL);
-        glXDestroyContext(display, context);
-        XDestroyWindow(display, gl_window);
+        close_gl_window(display, gl_window);
     }
 #endif
     close(packet[0]);
@@ -235,7 +347,12 @@ static void run_relay(const char *mode, Display *display) {
 
 int main(int argc, char **argv) {
     setbuf(stdout, NULL);
-    check(argc == 2, "mode");
+    int chain = 0;
+#ifdef TEST_GLX
+    struct chain session = {0};
+    chain = argc > 1 && (!strcmp(argv[1], "relay-gl-fork") || !strcmp(argv[1], "relay-gl-direct"));
+#endif
+    check(chain ? (argc == 3 || argc == 5) : argc == 2, "mode");
     const int sync = !strcmp(argv[1], "sync");
     const int flush = !strcmp(argv[1], "flush");
     const int burst = sync || !strcmp(argv[1], "burst");
@@ -249,7 +366,7 @@ int main(int argc, char **argv) {
     if (!strcmp(argv[1], "path"))
         check_executable_path();
     else
-        check(turns || relay || !strcmp(argv[1], "direct"), "unknown mode");
+        check(turns || relay || chain || !strcmp(argv[1], "direct"), "unknown mode");
     Display *display = XOpenDisplay(NULL);
     check(display != NULL, "open display");
     Window window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 240, 160, 0, 0, 0);
@@ -281,6 +398,18 @@ int main(int argc, char **argv) {
             XNextEvent(display, &event);
         } while (event.type != MotionNotify || event.xmotion.x != 100 + stage || event.xmotion.y != 90);
         printf("fixture input %d\n", stage + 1);
+#ifdef TEST_GLX
+        if (chain) {
+            if (stage == 0)
+                start_chain(&session, display, argc, argv);
+            else if (stage == 1) {
+                reply(session.view[0], 'd');
+                receive_request(session.view[0], 'e');
+                puts("fixture chain window received e");
+            } else
+                finish_chain(&session, display);
+        }
+#endif
         if (!stage && relay)
             run_relay(argv[1], display);
         if (stage < interactive)
