@@ -31,8 +31,8 @@ ROOT = Path(os.environ.get("PINGUIN_ROOT", NATIVE_CACHE / "root")).resolve()
 FEX = Path(os.environ.get("PINGUIN_FEX", NATIVE_CACHE / "fex-pinguin-192"))
 RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
 ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
-MODES = ["direct", "path", "once", "burst", "sync", "flush", "worker", "relay", "relay-x11"]
-DIAGNOSTICS = ["relay-retain", "relay-unmap"]
+MAPPING_MODES = ["relay-retain", "relay-unmap"]
+MODES = ["direct", "path", "once", "burst", "sync", "flush", "worker", "relay", "relay-x11", *MAPPING_MODES]
 SDL_ENV = {"SDL_VIDEODRIVER": "x11", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/md-test/no-bus"}
 
 
@@ -161,7 +161,7 @@ def start(stack, root, path, bit, mode, page, log):
 
 def confirmed(lines, mode=None):
     stages = [b"1", b"2", b"3"]
-    if mode in DIAGNOSTICS:
+    if mode in MAPPING_MODES:
         intact = lines.find(b"fixture worker mapping intact\n")
         if intact < 0:
             return False
@@ -300,7 +300,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, default=ENGINE, help="engine checkout to test")
     parser.add_argument("--bits", type=int, nargs="+", choices=ARCH, default=list(ARCH))
-    parser.add_argument("--modes", nargs="+", choices=[*MODES, *DIAGNOSTICS, "sdl2"], default=MODES)
+    parser.add_argument("--modes", nargs="+", choices=[*MODES, "sdl2"], default=MODES)
     parser.add_argument("--pages", type=int, nargs="*", choices=[4096, 16384], default=[4096, 16384],
                         help="include these translated page sizes in addition to the native reference")
     parser.add_argument("--timeout", type=int, default=60)

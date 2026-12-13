@@ -53,13 +53,13 @@ For the focused check of a parent releasing memory while a reply is pending, run
 python3 -B tests/launch/run.py --bits 32 --pages 16384 --modes relay-retain relay-unmap --workers 2
 ```
 
-These two diagnostic modes keep the second X connection open through the exchange.
+Both modes keep the second X connection open through the exchange.
 The parent allocates a private 64 KiB region before the first fork. In `relay-retain`
 it releases the region after both children exit. In `relay-unmap` it releases the
 region before sending the relay command. In both cases the worker checks the original
 value in each 4 KiB page after receiving the reply. A pass also requires all three
-frames, all three input acknowledgements and a clean exit. These modes are opt-in
-while the engine cannot complete the early release.
+frames, all three input acknowledgements and a clean exit. The default run includes
+both cases in 32 and 64 bits.
 
 For the SDL2 window and keyboard test, install `libsdl2-dev` and `binutils`, then run
 
@@ -71,7 +71,7 @@ The SDL2 test uses the Steam runtime's SDL2 compatibility library and its SDL3 b
 It fills a software surface in a borderless window. Once the viewer recognises each
 colour, it sends a pointer movement and presses and releases A, B or C in turn.
 The client must receive all three events for that stage before drawing the next frame.
-This group runs separately from the nine Xlib modes below.
+This group runs separately from the eleven Xlib modes below.
 
 An empty `--pages` runs only the native reference. The default timeout is 60 seconds per case.
 The runner returns a nonzero status on failure and writes a timestamped `results.md` and
@@ -90,6 +90,8 @@ one log per case under `build/launch-matrix/`. The logs contain only the synthet
 | `flush` | Same as `worker` with XFlush in place of the second frame's XSync. |
 | `relay` | Have a second process deliver the reply to a worker waiting on two descriptors. |
 | `relay-x11` | Open, synchronise and close a second X connection before asking the relay to reply. |
+| `relay-retain` | Keep a private region mapped until the worker has checked its contents and exited. |
+| `relay-unmap` | Release the private region before replying and verify the worker can still read its copy. |
 
 Check the native reference for each mode first. A failed reference marks the translated
 comparison `INCONCLUSIVE`. A missing first frame, a missing response after a resize and a
