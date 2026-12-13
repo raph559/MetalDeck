@@ -33,6 +33,7 @@ pub const LATENCY_HOLD_FACTOR: f64 = 2.5;
 pub const LATENCY_MIN_EXCESS_MS: f64 = 250.0;
 pub const LATENCY_GAIN_EPS: f64 = 0.25;
 pub const LATENCY_SHRINK_FACTOR: f64 = 0.85;
+pub const WINDOW_FALLING_REBASE: u32 = 3;
 
 pub const HOST_STALL_MS: u64 = if cfg!(test) { 1_500 } else { 10_000 };
 pub const HOST_STALL_COOLDOWN_MS: u64 = 30_000;
@@ -1653,6 +1654,7 @@ struct AdaptiveWindow {
     plateau_streak: u32,
     plateau_since: Option<Instant>,
     plateau_rearm_ms: u64,
+    falling_streak: u32,
     ok_count: u32,
     err_count: u32,
     budget_stalls: u32,
@@ -1689,6 +1691,7 @@ impl AdaptiveWindow {
             plateau_streak: 0,
             plateau_since: None,
             plateau_rearm_ms: WINDOW_PLATEAU_REARM_MS,
+            falling_streak: 0,
             ok_count: 0,
             err_count: 0,
             budget_stalls: 0,
@@ -1731,6 +1734,8 @@ impl AdaptiveWindow {
         self.current = scaled.min(self.current.saturating_sub(1)).max(self.min);
         self.cooldown_until = Some(now + Duration::from_millis(WINDOW_COOLDOWN_MS));
         self.slow_start = false;
+        // A smaller window moves less: measured against the old best, the throughput would read as falling for good.
+        self.best_bps = self.bps_ewma;
         self.plateau_streak = 0;
         self.plateau_since = None;
         self.last_reason = WindowReason::ShrinkLatency;
@@ -1846,6 +1851,9 @@ impl AdaptiveWindow {
         } else {
             let improving = self.bps_ewma > self.best_bps * (1.0 + WINDOW_IMPROVE_EPS);
             let falling = self.bps_ewma < self.best_bps * (1.0 - WINDOW_DECLINE_EPS);
+            if !falling {
+                self.falling_streak = 0;
+            }
             if improving {
                 self.best_bps = self.bps_ewma;
                 self.plateau_streak = 0;
@@ -1859,6 +1867,13 @@ impl AdaptiveWindow {
                 };
                 self.grow(reason, doubling);
             } else if falling {
+                // A best from another moment of the link (a faster server, a quieter network) can't be reached again
+                // by holding: after a few probes it becomes the current rate, so probing up can start over.
+                self.falling_streak += 1;
+                if self.falling_streak >= WINDOW_FALLING_REBASE {
+                    self.falling_streak = 0;
+                    self.best_bps = self.bps_ewma;
+                }
                 self.last_reason = WindowReason::HoldThroughputDown;
             } else if self.plateau_streak < WINDOW_PLATEAU_PATIENCE {
                 self.plateau_streak += 1;
@@ -2169,6 +2184,27 @@ mod tests {
         assert!(seen.last().unwrap().1 < before, "{seen:?}");
         let line = w.summary_line("t", 0, t0);
         assert!(line.contains(" ttfb_base=400ms"), "{line}");
+    }
+
+    // Tomb Raider on the iPhone, build 308: a delay spike shrank the window from 12 to 2, and once the delay came back
+    // down the window held at 2 against the best of before, near 0 MB/s for minutes.
+    #[test]
+    fn the_window_grows_back_after_a_delay_spike() {
+        let t0 = Instant::now();
+        let mut w = AdaptiveWindow::new(8, 2, 12, t0);
+        let mut probes: Vec<(f64, u64)> = vec![(40.0, 20 * MIB); 6];
+        probes.extend([300.0, 600.0, 1200.0, 2000.0, 2500.0, 3000.0, 3500.0, 4000.0].iter().map(|&t| (t, 8 * MIB)));
+        let spike_end = probes.len();
+        probes.extend(vec![(40.0, 3 * MIB); 10]);
+        let seen = run_probes(&mut w, t0, &probes);
+        let lowest = seen[..spike_end].iter().map(|&(_, n)| n).min().unwrap();
+        assert!(lowest < 8, "the spike should shrink the window: {seen:?}");
+        let after = &seen[spike_end..];
+        assert!(
+            after.iter().any(|&(r, _)| matches!(r, WindowReason::GrowProbe | WindowReason::GrowThroughputUp)),
+            "{seen:?}"
+        );
+        assert!(after.last().unwrap().1 > lowest, "{seen:?}");
     }
 
     #[test]
