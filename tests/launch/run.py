@@ -33,7 +33,8 @@ RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
 ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
 MAPPING_MODES = ["relay-retain", "relay-unmap"]
 THREAD_MODES = ["relay-spawn", "relay-thread"]
-MODES = ["direct", "path", "once", "burst", "sync", "flush", "worker", "relay", "relay-x11", *MAPPING_MODES]
+MODES = ["direct", *MAPPING_MODES, *THREAD_MODES, "path", "once", "burst", "sync", "flush", "worker",
+         "relay", "relay-x11"]
 SDL_ENV = {"SDL_VIDEODRIVER": "x11", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/md-test/no-bus"}
 
 
@@ -322,8 +323,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path, default=ENGINE, help="engine checkout to test")
     parser.add_argument("--bits", type=int, nargs="+", choices=ARCH, default=list(ARCH))
-    parser.add_argument("--modes", nargs="+", choices=[*MODES, *THREAD_MODES, "sdl2"], default=MODES)
-    parser.add_argument("--pages", type=int, nargs="*", choices=[4096, 16384], default=[4096, 16384],
+    parser.add_argument("--modes", nargs="+", choices=[*MODES, "sdl2"], default=MODES)
+    parser.add_argument("--pages", type=int, nargs="*", choices=[4096, 16384], default=[16384, 4096],
                         help="include these translated page sizes in addition to the native reference")
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--workers", type=int, default=1, help="concurrent translated cases in separate guest roots")

@@ -71,7 +71,7 @@ All three clients open the second display and release the parent's private regio
 before replying. In the control, `relay-unmap`, the main thread sends the command.
 In `relay-spawn` it first creates another thread, then sends the command itself.
 In `relay-thread` only the new thread can send it. This distinguishes a thread that
-can start later from one that must run before the worker can finish. Both optional
+can start later from one that must run before the worker can finish. Both thread
 cases require the new thread to run and join, and the worker to retain its data.
 The new thread may start running before `pthread_create` returns to its caller.
 
@@ -85,9 +85,11 @@ The SDL2 test uses the Steam runtime's SDL2 compatibility library and its SDL3 b
 It fills a software surface in a borderless window. Once the viewer recognises each
 colour, it sends a pointer movement and presses and releases A, B or C in turn.
 The client must receive all three events for that stage before drawing the next frame.
-This group runs separately from the eleven Xlib modes below.
+This group runs separately from the thirteen Xlib modes below.
 
 An empty `--pages` runs only the native reference. The default timeout is 60 seconds per case.
+After the native references, the default run starts with 16 KiB pages and the 32-bit
+client so the phone's process and memory checks finish early.
 The runner returns a nonzero status on failure and writes a timestamped `results.md` and
 one log per case under `build/launch-matrix/`. The logs contain only the synthetic session.
 
@@ -106,6 +108,8 @@ one log per case under `build/launch-matrix/`. The logs contain only the synthet
 | `relay-x11` | Open, synchronise and close a second X connection before asking the relay to reply. |
 | `relay-retain` | Keep a private region mapped until the worker has checked its contents and exited. |
 | `relay-unmap` | Release the private region before replying and verify the worker can still read its copy. |
+| `relay-spawn` | Start a thread after releasing the region and send the command from the main thread. |
+| `relay-thread` | Start a thread after releasing the region and have that thread send the command. |
 
 Check the native reference for each mode first. A failed reference marks the translated
 comparison `INCONCLUSIVE`. A missing first frame, a missing response after a resize and a
