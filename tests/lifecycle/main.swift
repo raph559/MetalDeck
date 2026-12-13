@@ -135,6 +135,18 @@ private func failuresAndRecovery() {
     retry.record("epoll_wait: Resource deadlock avoided", at: 6)
     check(retry.pending && retry.detail(at: 6) != nil, "repeated wait by the same process pair")
 
+    let report = wait + " (tid 33, syscall 22, 3 threads, exchanged 1); pid 22 gave its turn back in syscall "
+    var diagnostic = LaunchFailureWatch()
+    diagnostic.record(report + "73", at: 0)
+    var mismatched = diagnostic
+    mismatched.record(report.replacingOccurrences(of: "pid 22 gave", with: "pid 23 gave") + "63", at: 6)
+    mismatched.record("epoll_wait: Resource deadlock avoided", at: 6)
+    check(!mismatched.pending, "a different parent cannot confirm the wait")
+    diagnostic.record(report + "63", at: 6)
+    check(!diagnostic.pending, "a parent yielding is insufficient to confirm a failed launch")
+    diagnostic.record("epoll_wait: Resource deadlock avoided", at: 6)
+    check(diagnostic.pending, "changing parent syscalls preserve the stalled process pair")
+
     let renderer = "[599.8] [ERROR:zygote_host_impl_linux.cc(486)] Failed to adjust OOM score of renderer with pid 243: No such file or directory"
     let fault = "[602.4] I guest fault 1: signal 7 code 1 address 0xa167a81d, host pc 0x118adf9b0, guest rip 0xfa2f70b0 (libcef.so+0xde50b0)"
     let ended = "[602.5] pid 243 (/usr/bin/FEX, 32-bit x86) ended with signal 7 (core); parent 216, forked without exec"

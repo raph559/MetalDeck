@@ -1393,7 +1393,8 @@ struct LaunchFailureWatch {
         // The thread diagnostics can change between retries of the same two processes.
         let deadlock = line.contains("fork deadlock: pid ")
         if deadlock, let match = line.range(
-            of: #"fork deadlock: pid [0-9]+ waits while pid [0-9]+ is frozen(?=$| \(tid [^()"]+\)$)"#,
+            of: #"fork deadlock: pid [0-9]+ waits while pid ([0-9]+) is frozen"# +
+                #"(?=$| \(tid [^()"]+\)(?:; pid \1 gave its turn back in syscall -?[0-9]+)?$)"#,
             options: .regularExpression) {
             let pair = String(line[match])
             if let wait, wait.pair == pair, time - wait.last <= 12 {
