@@ -1,4 +1,5 @@
-"""Run selected integration tests from the pinned Pinguin source in a private Linux root."""
+"""Run selected integration tests from the pinned Pinguin source in private Linux roots."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
@@ -69,13 +70,13 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def prepare(work, source, root, revision, env, log):
+def prepare(work, source, root, revision, env, log, engine):
     def run(*cmd, cwd=work):
         subprocess.run(cmd, check=True, env=env, cwd=cwd, stdout=log, stderr=subprocess.STDOUT)
 
     source.mkdir()
     root.mkdir()
-    run("git", "-C", ENGINE, "archive", f"--output={work / 'source.tar'}", revision)
+    run("git", "-C", engine, "archive", f"--output={work / 'source.tar'}", revision)
     run("tar", "xf", "source.tar", "-C", source)
     run("cp", "-a", "--reflink=auto", "--parents", "bin", "lib", "etc", "usr",
         "opt/pinguin/Xtigervnc", "opt/pinguin/glxgears", root, cwd=ROOT)
@@ -97,25 +98,60 @@ def prepare(work, source, root, revision, env, log):
     return count
 
 
-def runtime(report, revision):
+def worker_env(work):
+    return dict(os.environ, PINGUIN_ROOT=str(work / "root"), PINGUIN_FEX=str(FEX.resolve()), LP_NUM_THREADS="2",
+                XDG_CACHE_HOME=str(work / "cache"), TMPDIR=str(work))
+
+
+def run_checks(report, work, size, unit_count, suites):
+    source = work / "src"
+    env = worker_env(work)
+    env["PINGUIN_NATIVE_PAGE_SIZE"] = str(1024 * size)
+    suffix = f"-{size}k"
+    if unit_count:
+        report.run("units" + suffix, ["make", "-s", "check", "T="], cwd=source, env=env,
+                   pattern=rf"\b{unit_count} run, 0 failed")
+        report.run("translation" + suffix,
+                   [QEMU, "-L", SYSROOT / "usr/aarch64-linux-gnu", "build/linux/translation-index"],
+                   cwd=source, env=env, pattern=r"blocks 315000 probes 2520000 time [\d.]+ sec resets \d+")
+    for suite in suites:
+        cases = CASES[suite] + (PHONE_CASES.get(suite, []) if size == 16 else [])
+        names = [f"test_native_{suite}.test_{case}" for case in cases]
+        report.run(suite.split(".")[0] + suffix, [sys.executable, "-B", "-m", "unittest", "-v", *names],
+                   cwd=source / "tests", env=env, pattern=rf"Ran {len(names)} tests? in ", required=len(names))
+
+
+def partitions(workers):
+    if workers < 3:
+        return [[(size, True, list(CASES))] for size in (4, 16)]
+    # The two Vulkan suites take about as long as all other checks at one page size.
+    gpu = [suite for suite in CASES if suite.startswith("vk.")]
+    cpu = [suite for suite in CASES if suite not in gpu]
+    return [[(16, True, cpu)], [(4, True, cpu)], [(size, False, gpu) for size in (4, 16)]]
+
+
+def runtime(report, revision, workers=1, engine=ENGINE):
     with tempfile.TemporaryDirectory(prefix="md-") as directory:
-        work = Path(directory)
+        batches = partitions(workers)
+        paths = [Path(directory) / str(i) for i in range(min(workers, len(batches)))]
+        work = paths[0]
+        work.mkdir()
         source, root = work / "src", work / "root"
-        env = dict(os.environ, PINGUIN_ROOT=str(root), PINGUIN_FEX=str(FEX.resolve()), LP_NUM_THREADS="2",
-                   XDG_CACHE_HOME=str(work / "cache"), TMPDIR=str(work))
         with (report.out / "runtime-build.log").open("w") as log:
-            unit_count = prepare(work, source, root, revision, env, log)
-        for size in (4, 16):
-            env["PINGUIN_NATIVE_PAGE_SIZE"] = str(1024 * size)
-            suffix = f"-{size}k"
-            report.run("units" + suffix, ["make", "-s", "check", "T="], cwd=source, env=env,
-                       pattern=rf"\b{unit_count} run, 0 failed")
-            report.run("translation" + suffix,
-                       [QEMU, "-L", SYSROOT / "usr/aarch64-linux-gnu", "build/linux/translation-index"],
-                       cwd=source, env=env, pattern=r"blocks 315000 probes 2520000 time [\d.]+ sec resets \d+")
-            for suite, cases in CASES.items():
-                if size == 16:
-                    cases = cases + PHONE_CASES.get(suite, [])
-                names = [f"test_native_{suite}.test_{case}" for case in cases]
-                report.run(suite.split(".")[0] + suffix, [sys.executable, "-B", "-m", "unittest", "-v", *names],
-                           cwd=source / "tests", env=env, pattern=rf"Ran {len(names)} tests? in ", required=len(names))
+            unit_count = prepare(work, source, root, revision, worker_env(work), log, engine)
+            for other in paths[1:]:
+                # Suites install guest fixtures and build additional targets in their source tree.
+                other.mkdir()
+                subprocess.run(["cp", "-a", "--reflink=auto", source, root, other],
+                               check=True, stdout=log, stderr=subprocess.STDOUT)
+
+        def run_batch(path, batch):
+            for size, base, suites in batch:
+                run_checks(report, path, size, unit_count if base else None, suites)
+
+        if workers == 1:
+            for batch in batches:
+                run_batch(work, batch)
+        else:
+            with ThreadPoolExecutor(max_workers=len(paths)) as pool:
+                list(pool.map(run_batch, paths, batches))

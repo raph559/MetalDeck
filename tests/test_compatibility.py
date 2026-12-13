@@ -1,11 +1,158 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import itertools
 import json
+import os
 from pathlib import Path
+import shutil
+from threading import Barrier
+from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from compatibility import graphical_verdict, verdict
-from launch.run import confirmed, last_observation
+import compatibility
+from compatibility import graphical_verdict, verdict, worker_counts
+from evidence import artifacts, fingerprint, restore, save, verify_mesa
+from launch.run import confirmed, last_observation, run_cases
+from runtime import CASES, partitions
+
+
+class ParallelTests(unittest.TestCase):
+    def test_native_reference_precedes_isolated_translations(self):
+        args = SimpleNamespace(pages=[4096, 16384], bits=[32], modes=["direct"], workers=2, timeout=1)
+        together = Barrier(2, timeout=5)
+        observed = {}
+
+        def clone(command, check):
+            shutil.copytree(*command[-2:])
+
+        def execute(root, bit, mode, page, timeout, log):
+            if page:
+                self.assertIn(0, observed)
+                together.wait()
+            observed[page] = root
+            log.write_text(f"{page}")
+
+        with (tempfile.TemporaryDirectory() as work, patch("launch.run.subprocess.run", clone),
+              patch("launch.run.run", execute)):
+            root, runs = Path(work) / "root", Path(work) / "reports"
+            root.mkdir()
+            runs.mkdir()
+            results = list(run_cases(root, args, runs))
+            self.assertNotEqual(observed[4096], observed[16384])
+            self.assertEqual([row[1].read_text() for row in results], ["0", "4096", "16384"])
+
+    def test_guest_budget(self):
+        for slots in range(2, 9):
+            runtime, graphics = worker_counts(["runtime", "launch", "sdl2"], slots)
+            self.assertEqual(runtime + graphics, slots)
+            self.assertTrue(1 <= runtime <= 3)
+            self.assertGreater(graphics, 0)
+        self.assertEqual(worker_counts(["app"], 2), (0, 0))
+        self.assertEqual(worker_counts(["launch", "sdl2"], 3), (0, 3))
+        self.assertEqual(worker_counts(["runtime"], 4), (3, 0))
+
+    def test_all_partitions_cover_every_suite_and_page_size_once(self):
+        for slots in (1, 2, 3):
+            checks = [item for batch in partitions(slots) for item in batch]
+            self.assertCountEqual([size for size, base, _ in checks if base], [4, 16])
+            self.assertCountEqual([(size, suite) for size, _, suites in checks for suite in suites],
+                                  itertools.product([4, 16], CASES))
+
+
+class ReuseTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.repo = Path(work.name)
+        self.base = self.repo / "build/compatibility"
+        source = self.base / "20261212T154102.000123Z"
+        source.mkdir(parents=True)
+        rows = []
+        for path in artifacts(source):
+            if path.suffix == ".log":
+                path.write_text("test results\n")
+                if path.name != "runtime-build.log":
+                    rows.append(dict(name=path.stem, result="PASS"))
+            else:
+                path.mkdir()
+                (path / "results.json").write_text("frames")
+        self.source = SimpleNamespace(out=source)
+        self.inputs = dict(engine="abc", Mesa="123", FEX="xyz")
+        self.data = dict(pinguin="abc", status="PASS", rows=rows, reused_guests=None)
+        self.publish()
+
+    def publish(self):
+        (self.source.out / "results.json").write_text(json.dumps(self.data))
+        save(self.source, self.inputs)
+
+    def reuse(self, **changes):
+        out = Path(tempfile.mkdtemp(dir=self.base))
+        report = SimpleNamespace(out=out, rows=[], reused=None, revision="abc")
+        with redirect_stdout(StringIO()):
+            restore(report, dict(self.inputs, **changes))
+        return report
+
+    def test_only_matching_complete_guest_results_are_restored(self):
+        for field in self.inputs:
+            self.assertIsNone(self.reuse(**{field: "changed"}).reused)
+        report = self.reuse()
+        self.assertEqual(report.reused, self.source.out.name)
+        self.assertEqual(report.rows, self.data["rows"])
+        self.assertEqual((report.out / "launch/results.json").read_text(), "frames")
+        self.data["rows"][0]["result"] = "FAIL"
+        self.publish()
+        self.assertIsNone(self.reuse().reused)
+        self.data["rows"].pop(0)
+        self.publish()
+        self.assertIsNone(self.reuse().reused)
+
+    def test_changed_evidence_is_never_reused(self):
+        log = self.source.out / "vk-16k.log"
+        old = log.stat()
+        log.write_text("test failure\n")
+        os.utime(log, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertIsNone(self.reuse().reused)
+        self.publish()
+        (self.source.out / "sdl2/results.json").unlink()
+        self.assertIsNone(self.reuse().reused)
+        (self.base / "last-guest-pass.json").write_text("{")
+        self.assertIsNone(self.reuse().reused)
+
+    def test_failed_fresh_run_invalidates_previous_pass(self):
+        with (patch.dict(os.environ), redirect_stdout(StringIO()),
+              patch("sys.argv", ["compatibility.py", "--groups", "runtime", "launch", "sdl2"]),
+              patch.object(compatibility, "engine_revision", return_value="abc"),
+              patch.object(compatibility, "engine_modified", return_value=False),
+              patch.object(compatibility, "REPO", self.repo),
+              patch.object(compatibility.Report, "run"),
+              patch.object(compatibility, "verify_fex"), patch.object(compatibility, "verify_mesa"),
+              patch.object(compatibility, "guest_inputs", return_value=self.inputs),
+              patch.object(compatibility, "runtime", side_effect=ValueError("incomplete run"))):
+            self.assertEqual(compatibility.main(), 1)
+        self.assertIsNone(self.reuse().reused)
+
+    def test_changed_inputs_with_identical_size_and_date(self):
+        path = self.base / "FEX"
+        path.write_bytes(b"old")
+        before = fingerprint(self.base)
+        stamp = path.stat().st_mtime_ns
+        path.write_bytes(b"new")
+        os.utime(path, ns=(stamp, stamp))
+        self.assertNotEqual(fingerprint(self.base), before)
+
+    def test_outdated_mesa_fails_before_launch(self):
+        patches = self.base / "tools/mesa/patches"
+        patches.mkdir(parents=True)
+        (patches / "0019.patch").touch()
+        with patch("evidence.tarfile.open") as archive:
+            tar = archive.return_value.__enter__.return_value
+            tar.extractfile.return_value.read.return_value = b"Zink patch: tools/mesa/patches/0019.patch\n"
+            verify_mesa(self.base)
+            (patches / "0020.patch").touch()
+            with self.assertRaisesRegex(ValueError, "Mesa patch list differs"):
+                verify_mesa(self.base)
 
 
 class EvidenceTests(unittest.TestCase):

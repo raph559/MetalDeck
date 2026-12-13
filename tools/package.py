@@ -7,7 +7,8 @@ unsigned: LiveContainer signs it on install.
 
     python3 tools/package.py             # the IPA
     python3 tools/package.py --check     # only compile and link the app binary
-    python3 tools/package.py --compatibility  # run the Linux suites before packaging
+    python3 tools/package.py --compatibility  # check compatibility before packaging
+    python3 tools/package.py --fresh-compatibility  # repeat all checks even for unchanged inputs
     python3 tools/package.py -j 2        # limit concurrent compiler jobs
 """
 
@@ -347,10 +348,13 @@ if __name__ == "__main__":
     parser.add_argument("--build", default=defaults["CFBundleVersion"], help="CFBundleVersion")
     parser.add_argument("--trace-launch", action="store_true", help="include host IPC and game launch diagnostics")
     parser.add_argument("--check", action="store_true", help="only compile and link the app binary into build/")
-    parser.add_argument("--compatibility", action="store_true",
-                        help="run app, runtime and graphical checks before building")
-    parser.add_argument("-j", "--jobs", type=int,
-                        help="compiler job limit. With --compatibility, 2 or more also runs two test groups at once")
+    checks = parser.add_mutually_exclusive_group()
+    checks.add_argument("--compatibility", action="store_true",
+                        help="check the app and reuse verified guest checks when all inputs match")
+    checks.add_argument("--fresh-compatibility", action="store_true",
+                        help="run all app, runtime and graphical checks from scratch")
+    parser.add_argument("--test-workers", type=int, help="override the automatic limit on concurrent guest tests")
+    parser.add_argument("-j", "--jobs", type=int, help="compiler job limit. Use 1 for serial tests by default")
     mesa = parser.add_mutually_exclusive_group()
     mesa.add_argument("--mesa", type=Path, default=pinguin.RELEASE_MESA, metavar="ARCHIVE",
                       help=f"use the Mesa overlay in ARCHIVE (default: {pinguin.RELEASE_MESA})")
@@ -358,16 +362,24 @@ if __name__ == "__main__":
     options = parser.parse_args()
     if options.jobs is not None and options.jobs < 1:
         parser.error("--jobs must be positive")
-    if options.compatibility:
+    if options.test_workers is not None and (options.test_workers < 1 or
+                                             not (options.compatibility or options.fresh_compatibility)):
+        parser.error("--test-workers needs a positive count and compatibility checks")
+    if options.compatibility or options.fresh_compatibility:
         if options.stock_mesa:
             parser.error("The compatibility suite requires the bundled Mesa overlay.")
+        print("Checking Mesa SHA-256", pinguin.mesa_digest(options.mesa), flush=True)
         root = Path(os.environ.get("PINGUIN_ROOT", pinguin.NATIVE_CACHE / "root"))
         fex = Path(os.environ.get("PINGUIN_FEX", pinguin.NATIVE_CACHE / "fex-pinguin-192"))
         env = dict(os.environ, PINGUIN_NATIVE_CACHE=str(pinguin.NATIVE_CACHE.resolve()),
                    PINGUIN_ROOT=str(root.resolve()), PINGUIN_MESA_ARCHIVE=str(options.mesa.resolve()),
                    PINGUIN_FEX=str(fex.resolve()))
         command = [sys.executable, "-B", REPO / "tests/compatibility.py"]
-        if options.jobs and options.jobs >= 2:
+        if options.compatibility:
+            command.append("--reuse")
+        if options.test_workers:
+            command.extend(["--workers", str(options.test_workers)])
+        elif options.jobs != 1:
             command.append("--parallel")
         subprocess.run(command, env=env, cwd=REPO, check=True)
     if options.check:

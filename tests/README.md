@@ -18,19 +18,58 @@ python3 -B tests/compatibility.py --groups launch sdl2
 python3 -B tests/compatibility.py --groups runtime
 ```
 
+While debugging, run only the affected group or a small pair of launch cases.
+For example, the following command compares a process handoff with and without
+a second X11 connection. Both cases include the native reference.
+
+```sh
+python3 -B tests/launch/run.py --bits 32 --pages 16384 --modes relay relay-x11 --workers 2
+```
+
 Set `PINGUIN_QEMU` to the AArch64 user executable. The reference version is 10.0.13.
 For a standalone check, `PINGUIN_FEX` and `PINGUIN_MESA_ARCHIVE` select the FEX directory and
 the Mesa release archive. FEX must match the revision and patch fingerprint in the
 engine's build recipe. The runner records the hashes of FEX and FEXServer.
-The test runner compiles the engine in temporary storage and copies the guest files it needs.
-The runtime cases share one temporary root and run in sequence. Add `--parallel` to
-run up to two groups at once in separate roots. Leave it off for timing comparisons.
+Check the Mesa archive against the intended release. The runtime checks compare its
+declared patch list with the engine recipe before starting the guests.
 
-Use `python3 tools/package.py --compatibility` to run all groups before packaging.
-This takes FEX from `PINGUIN_FEX` or the packaging cache and uses the same Mesa archive as the IPA,
-including an explicit `--mesa` argument. Specifying `-j 2` or higher also runs two
-independent test groups in parallel. A failed or incomplete check stops this command
-before packaging. The regular compile and package commands are unchanged.
+The standalone runner uses one worker by default. Use `--parallel` for up to four
+concurrent guests depending on available memory and CPUs, or `--workers N` to set
+the total budget. Each worker has its own temporary root. The runtime tests share
+one initial compilation. The graphics runner finishes the native references first.
+Use one worker when comparing translation timings.
+
+## Release workflow
+
+Run one complete compatibility pass per final engine revision and set of guest
+components. To start while the engine's own matrix is running, use a clean, committed
+candidate checkout and divide the worker budget between both runs. The following
+example uses two workers here while two more run the upstream checks.
+
+```sh
+python3 -B tests/compatibility.py --engine ../Pinguin --workers 2
+```
+
+Only the standalone tests accept a candidate checkout. After publication, update
+the submodule as usual. Package from the submodule with the same FEX, QEMU, guest
+root and Mesa release. The package command uses `--mesa` for both validation and the IPA.
+
+```sh
+git submodule update --remote external/pinguin
+python3 -B tools/package.py --compatibility --mesa "$PINGUIN_MESA_ARCHIVE" -j 2
+```
+
+The package command always runs the Swift checks. It can reuse a previous successful
+run of **all three guest groups**. The revision, test sources, guest files, FEX,
+Mesa, QEMU, build tools and evidence must match. A missing or changed record causes
+a fresh run. The report names the original run and preserves its guest timings.
+Use `--fresh-compatibility` instead of `--compatibility` to force a new pass.
+The standalone runner only reads previous results with `--reuse`. Focused checks
+never qualify for a release. Failed or incomplete checks block packaging.
+
+Packaging chooses the worker count automatically. Use `--test-workers N` to override
+it, or `-j 1` for a serial build and tests. The regular compile and package commands
+without compatibility checks are unchanged.
 
 ## Evidence
 

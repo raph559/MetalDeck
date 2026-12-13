@@ -1,5 +1,6 @@
 """Exercise a graphical launch on Linux and through MetalDeck's pinned engine."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone
 import hashlib
@@ -7,6 +8,7 @@ import itertools
 import json
 import os
 from pathlib import Path
+from queue import SimpleQueue
 import re
 import select
 import shutil
@@ -48,15 +50,15 @@ def copy_sdl(source, libs):
         pending.update(re.findall(r"\(NEEDED\).*\[([^\]]+)\]", dynamic))
 
 
-def build(bits, root, translated, modes):
+def build(bits, root, translated, modes, engine):
     flags = ["-O2", "-Wall", "-Wextra", "-Werror"]
-    ios = ENGINE / "ios/Engine"
+    ios = engine / "ios/Engine"
     subprocess.run(["cc", *flags, "-pthread", "-I", ios, HERE / "viewer.c", ios / "RFB.c",
                     "-o", root.parent / "viewer"], check=True)
     (root / "tmp").mkdir(parents=True)
     if translated:
         target = root.parent / "linux"
-        subprocess.run(["make", "-s", "-j2", "-C", ENGINE, f"BUILD={target}", target / "pinguin-linux"],
+        subprocess.run(["make", "-s", "-j2", "-C", engine, f"BUILD={target}", target / "pinguin-linux"],
                        check=True)
         paths = ["bin", "lib", "etc", "usr/bin", "usr/lib/aarch64-linux-gnu", "usr/lib/ld-linux-aarch64.so.1",
                  "usr/share/X11", "opt/pinguin/Xtigervnc"]
@@ -70,7 +72,7 @@ def build(bits, root, translated, modes):
         (root / "tmp/fex/usr/bin").mkdir(exist_ok=True)
         for program in ("FEX", "FEXServer"):
             shutil.copy(FEX / program, root / "tmp/fex/usr/bin")
-        shutil.copy(ENGINE / "steam/x86-exec", root / "tmp/x86-exec")
+        shutil.copy(engine / "steam/x86-exec", root / "tmp/x86-exec")
     for bit in bits:
         arch, loader = ARCH[bit]
         runtime = root / "opt/pinguin/x86root"
@@ -226,15 +228,15 @@ def run(root, bit, mode, page, timeout, logfile):
             raise RuntimeError("launch did not complete")
 
 
-def verify_fex():
-    subprocess.run([sys.executable, "-B", ENGINE / "tools/fex/verify-build.py", FEX], check=True)
+def verify_fex(engine):
+    subprocess.run([sys.executable, "-B", engine / "tools/fex/verify-build.py", FEX], check=True)
 
 
-def version_info(translated):
-    head = subprocess.check_output(["git", "-C", ENGINE, "rev-parse", "HEAD"], text=True).strip()
+def version_info(translated, engine):
+    head = subprocess.check_output(["git", "-C", engine, "rev-parse", "HEAD"], text=True).strip()
     versions = [f"Pinguin {head}"]
     if translated:
-        verify_fex()
+        verify_fex(engine)
         versions += ["FEX " + (FEX / "COMMIT").read_text().strip(),
                      subprocess.check_output([QEMU, "--version"], text=True).splitlines()[0]]
         for program in ("FEX", "FEXServer"):
@@ -243,16 +245,62 @@ def version_info(translated):
     return versions
 
 
+def run_cases(root, args, runs):
+    translated = list(itertools.product(args.pages, args.bits, args.modes))
+    workers = min(args.workers, len(translated))
+    roots = SimpleQueue()
+    roots.put(root)
+    for index in range(1, workers):
+        private = root.with_name(f"root-{index}")
+        subprocess.run(["cp", "-a", "--reflink=auto", root, private], check=True)
+        roots.put(private)
+
+    def execute(case):
+        page, bit, mode = case
+        logfile = runs / f"{page or 'native'}-{bit}-{mode}.log"
+        local = root.parent / logfile.name
+        result = "PASS"
+        private = roots.get()
+        began = time.monotonic()
+        try:
+            run(private, bit, mode, page, args.timeout, local)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            with local.open("a") as log:
+                traceback.print_exc(file=log)
+            print(error, flush=True)
+            result = "FAIL"
+        finally:
+            roots.put(private)
+        elapsed = time.monotonic() - began
+        data = local.read_text(errors="replace")
+        shutil.copyfile(local, logfile)
+        return case, logfile, result, elapsed, data
+
+    yield from map(execute, itertools.product([0], args.bits, args.modes))
+    if workers <= 1:
+        yield from map(execute, translated)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            yield from pool.map(execute, translated)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", type=Path, default=ENGINE, help="engine checkout to test")
     parser.add_argument("--bits", type=int, nargs="+", choices=ARCH, default=list(ARCH))
     parser.add_argument("--modes", nargs="+", choices=[*MODES, "sdl2"], default=MODES)
     parser.add_argument("--pages", type=int, nargs="*", choices=[4096, 16384], default=[4096, 16384],
                         help="include these translated page sizes in addition to the native reference")
     parser.add_argument("--timeout", type=int, default=60)
+    parser.add_argument("--workers", type=int, default=1, help="concurrent translated cases in separate guest roots")
     parser.add_argument("--output", type=Path, help="new directory for the logs and report")
     args = parser.parse_args()
-    versions = version_info(args.pages)
+    if args.workers < 1:
+        parser.error("--workers must be positive")
+    for values in (args.pages, args.bits, args.modes):
+        if len(set(values)) != len(values):
+            parser.error("duplicate page, word size or mode")
+    versions = version_info(args.pages, args.engine)
     runs = args.output or OUT / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
     runs.mkdir(parents=True)
     summary = runs / "results.md"
@@ -266,24 +314,9 @@ def main():
     cases = []
     with tempfile.TemporaryDirectory() as work:
         root = Path(work) / "root"
-        build(args.bits, root, args.pages, args.modes)
-        for page, bit, mode in itertools.product([0, *args.pages], args.bits, args.modes):
+        build(args.bits, root, args.pages, args.modes, args.engine.resolve())
+        for (page, bit, mode), logfile, result, elapsed, data in run_cases(root, args, runs):
             total += 1
-            label = f"{page or 'native'}-{bit}-{mode}"
-            logfile = runs / f"{label}.log"
-            result = "PASS"
-            local = root.parent / logfile.name
-            began = time.monotonic()
-            try:
-                run(root, bit, mode, page, args.timeout, local)
-            except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
-                with local.open("a") as log:
-                    traceback.print_exc(file=log)
-                print(error, flush=True)
-                result = "FAIL"
-            elapsed = time.monotonic() - began
-            data = local.read_text(errors="replace")
-            shutil.copyfile(local, logfile)
             if not page and result == "PASS":
                 references.add((bit, mode))
             if page and (bit, mode) not in references:
@@ -298,7 +331,7 @@ def main():
             cases.append(dict(target=page or "native", bits=bit, mode=mode, frames=frames, inputs=inputs,
                               exit=code, observation=observation, seconds=round(elapsed, 2),
                               result=result, log=logfile.name))
-            print(result, label, f"frames={frames} inputs={inputs} exit={code}", flush=True)
+            print(result, logfile.stem, f"frames={frames} inputs={inputs} exit={code}", flush=True)
             report.append(f"| {page or 'native'} | {bit} | {mode} | {frames} | {inputs} | {code} | "
                           f"{observation} | {elapsed:.2f} | [{result}]({logfile.name}) |")
             summary.write_text("\n".join(report) + "\n")
