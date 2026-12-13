@@ -706,7 +706,7 @@ final class SteamService: ObservableObject {
         if gameRunning, !closingFailedLaunch, !stopAsked, closeAsked == nil, let id = playing ?? launching,
            launching != nil || loadWatch != nil || now < watchStartupUntil {
             let name = line.hasSuffix(": Error") ? lastLibrary?.games[id]?.name : nil
-            launchFailure.record(line, at: now, gameName: name)
+            launchFailure.record(line, at: now, gameName: name, launchXFrames: launching != nil ? session.xFrames : nil)
             if loadWatch == nil, playing == id, launchFailure.pending, let game = lastLibrary?.games[id] {
                 watchLoading(game, initialXFrames: session.xFrames, initialGPUFrames: session.gameFrames,
                              failureOnly: true)
@@ -729,6 +729,7 @@ final class SteamService: ObservableObject {
         let silent = stopAsked || closeAsked == game.id || (closingFailedLaunch && !failedStart)
         closingFailedLaunch = false
         let drewFrames = session.gameFrames > initialGPUFrames || session.xFrames >= initialXFrames + 10
+        let failedLookup = starting && !drewFrames && !silent && launchFailure.failedExecutableLookup(at: now, exitStatus: status)
         let offerSteam = shouldOfferSteamForGames(steamForGames: steamForGames, steamMissing: steamClientMissing,
                                                   drewFrames: drewFrames, stopping: silent)
         steamClientMissing = false
@@ -767,7 +768,7 @@ final class SteamService: ObservableObject {
         }
         let crash: String?
         if case .crashed = end { crash = unityFolder } else { crash = nil }
-        endPlay(started: status != -1, unityCrash: crash)
+        endPlay(started: status != -1 && !failedLookup, unityCrash: crash)
         onGameEnded?(game.id)
         queueFoundUpdates()
         startNextUpdate()

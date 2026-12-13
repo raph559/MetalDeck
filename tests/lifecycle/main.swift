@@ -73,6 +73,7 @@ private func failuresAndRecovery() {
     let pathError = "Error 2 encountered while resolving executable path: No such file or directory"
     var unresolved = LaunchFailureWatch()
     unresolved.record("[0.1] " + pathError, at: 1)
+    check(unresolved.failedExecutableLookup(at: 1.1, exitStatus: 256), "failed path lookup preserves first launch")
     let detail = unresolved.detail(at: 1.1, exitStatus: 256)
     let failure = gameEndPrompt(game, end: .exited(code: 1), detail: detail)
     check(failure?.message.contains("executable") == true && failure?.message.contains("exit code 1") == true,
@@ -133,6 +134,35 @@ private func failuresAndRecovery() {
     retry.record(wait + " (tid 36, syscall 22, 3 threads, exchanged 1)", at: 6)
     retry.record("epoll_wait: Resource deadlock avoided", at: 6)
     check(retry.pending && retry.detail(at: 6) != nil, "repeated wait by the same process pair")
+
+    let renderer = "[599.8] [ERROR:zygote_host_impl_linux.cc(486)] Failed to adjust OOM score of renderer with pid 243: No such file or directory"
+    let fault = "[602.4] I guest fault 1: signal 7 code 1 address 0xa167a81d, host pc 0x118adf9b0, guest rip 0xfa2f70b0 (libcef.so+0xde50b0)"
+    let ended = "[602.5] pid 243 (/usr/bin/FEX, 32-bit x86) ended with signal 7 (core); parent 216, forked without exec"
+    func launch(_ lines: [String], frames: UInt64? = 4) -> LaunchFailureWatch {
+        var watch = LaunchFailureWatch()
+        for (index, line) in lines.enumerated() {
+            watch.record(line, at: Double(index), launchXFrames: frames)
+        }
+        return watch
+    }
+    let evidence = [renderer, fault, ended]
+    check(!launch(evidence, frames: nil).pending, "ignore a renderer failure after reveal")
+    for lines in [[renderer, fault], [renderer, ended], [fault, ended], [renderer, fault, summary(ended)],
+                  [renderer, fault, ended.replacingOccurrences(of: "243", with: "233")],
+                  [renderer, fault.replacingOccurrences(of: "libcef", with: "other"), ended]] {
+        check(!launch(lines).pending, "require a matching renderer crash \(lines)")
+    }
+    var crash = launch(evidence)
+    check(crash.pending && crash.detail(at: 3)?.contains("SIGBUS") == true, "diagnose a dead launcher renderer")
+    check(!close(&crash, 3, x: 4) && !close(&crash, 6, x: 4, cpu: 0.21), "hold the idle window during recovery")
+    var repaint = crash
+    check(!close(&repaint, 8, x: 5) && !repaint.pending, "a fresh X frame cancels closure")
+    var shown = crash
+    check(!close(&shown, 8, x: 4, gpu: 0) && !shown.pending, "a reveal cancels closure")
+    var replacement = crash
+    replacement.record("[ERROR:renderer_main.cc(212)] Starting", at: 7, launchXFrames: 4)
+    check(!replacement.pending && replacement.detail(at: 7) == nil, "allow a replacement renderer to start")
+    check(close(&crash, 8, x: 4), "close the stalled launcher after five quiet seconds")
 }
 
 private func graphics() {

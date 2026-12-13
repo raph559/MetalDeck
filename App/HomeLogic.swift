@@ -1349,6 +1349,9 @@ struct TextureExitWatch {
 struct LaunchFailureWatch {
     private var fatal: TimeInterval?
     private var pathFailure: TimeInterval?
+    private var rendererPID: Int32?
+    private var rendererFault: TimeInterval?
+    private var rendererCrashed = false
     private(set) var reason: String?
     private var blocked: TimeInterval?
     private var wait: (pair: String, first: TimeInterval, last: TimeInterval)?
@@ -1359,8 +1362,12 @@ struct LaunchFailureWatch {
     private var quietSince: TimeInterval?
     private var lastFrames: UInt64?
 
-    mutating func record(_ line: String, at time: TimeInterval, gameName: String? = nil) {
+    mutating func record(_ line: String, at time: TimeInterval, gameName: String? = nil,
+                         launchXFrames: UInt64? = nil) {
         guard !textureError, !isLogSummary(line) else { return }
+        if let launchXFrames {
+            recordRenderer(line, at: time, xFrames: launchXFrames)
+        }
         if line.hasSuffix("Error 2 encountered while resolving executable path: No such file or directory") {
             pathFailure = time
         }
@@ -1429,8 +1436,37 @@ struct LaunchFailureWatch {
         }
     }
 
+    private mutating func recordRenderer(_ line: String, at time: TimeInterval, xFrames: UInt64) {
+        // Chromium names the renderer in its OOM score warning. The warning alone is harmless.
+        let marker = "Failed to adjust OOM score of renderer with pid "
+        if line.contains(":renderer_main.cc(") || line.contains(marker) {
+            if rendererCrashed { self = LaunchFailureWatch() }
+            rendererFault = nil
+            rendererPID = line.range(of: marker).flatMap { Int32(line[$0.upperBound...].prefix(while: \.isNumber)) }
+            return
+        }
+        guard let rendererPID else { return }
+        if line.contains("guest fault "), line.contains(": signal 7 code 1 "), line.contains("(libcef.so+") {
+            rendererFault = time
+        } else if let rendererFault, time - rendererFault <= 2,
+                  line.contains("pid \(rendererPID) ("), line.contains(") ended with signal 7 (core); parent "),
+                  line.hasSuffix(", forked without exec") {
+            rendererCrashed = true
+            fatal = time
+            blocked = time
+            lastFrames = xFrames
+            quietSince = nil
+            reason = "The launcher's renderer crashed (SIGBUS) before the game appeared."
+        }
+    }
+
+    func failedExecutableLookup(at time: TimeInterval, exitStatus: Int32?) -> Bool {
+        guard exitStatus == 1 << 8, let pathFailure else { return false }
+        return time - pathFailure <= 5
+    }
+
     func detail(at time: TimeInterval, exitStatus: Int32? = nil) -> String? {
-        if exitStatus == 1 << 8, let pathFailure, time - pathFailure <= 5 {
+        if failedExecutableLookup(at: time, exitStatus: exitStatus) {
             return "The game started but couldn't find the path to its own executable."
         }
         guard let fatal, time - fatal <= 15 else { return nil }
@@ -1447,7 +1483,7 @@ struct LaunchFailureWatch {
         guard pending, let fatal, let blocked else { return false }
         let frames = xFrames &+ (gameFrames ?? 0)
         let drew = lastFrames.map { $0 != frames } ?? false
-        if time - max(fatal, blocked) > 15 || (drew && gameFrames == nil) {
+        if time - max(fatal, blocked) > 15 || (drew && gameFrames == nil) || (rendererCrashed && gameFrames != nil) {
             self = LaunchFailureWatch()
             return false
         }
