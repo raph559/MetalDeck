@@ -1,6 +1,7 @@
 # The methods MetalDeck serves: family, method, C function. Every other method of every interface version is a
 # stub that logs its first call and answers "unavailable". A method is bound in each version whose signature
-# matches the newest one; older signatures stay stubs.
+# matches the newest one; older signatures stay stubs, unless a fourth column names the interface version whose
+# signature that C function takes.
 
 ISteamClient CreateSteamPipe client_CreateSteamPipe
 ISteamClient BReleaseSteamPipe client_BReleaseSteamPipe
@@ -104,3 +105,28 @@ ISteamUserStats StoreStats userstats_StoreStats
 ISteamUserStats IndicateAchievementProgress userstats_IndicateAchievementProgress
 ISteamUserStats GetNumAchievements userstats_GetNumAchievements
 ISteamUserStats RequestUserStats userstats_RequestUserStats
+
+ISteamRemoteStorage FileWrite storage_FileWrite
+ISteamRemoteStorage FileRead storage_FileRead
+ISteamRemoteStorage FileWriteAsync storage_FileWriteAsync
+ISteamRemoteStorage FileReadAsync storage_FileReadAsync
+ISteamRemoteStorage FileReadAsyncComplete storage_FileReadAsyncComplete
+ISteamRemoteStorage FileForget storage_FileForget
+ISteamRemoteStorage FileDelete storage_FileDelete
+ISteamRemoteStorage SetSyncPlatforms storage_SetSyncPlatforms
+ISteamRemoteStorage FileWriteStreamOpen storage_FileWriteStreamOpen
+ISteamRemoteStorage FileWriteStreamWriteChunk storage_FileWriteStreamWriteChunk
+ISteamRemoteStorage FileWriteStreamClose storage_FileWriteStreamClose
+ISteamRemoteStorage FileWriteStreamCancel storage_FileWriteStreamCancel
+ISteamRemoteStorage FileExists storage_FileExists
+ISteamRemoteStorage FilePersisted storage_FilePersisted
+ISteamRemoteStorage GetFileSize storage_GetFileSize
+ISteamRemoteStorage GetFileTimestamp storage_GetFileTimestamp
+ISteamRemoteStorage GetSyncPlatforms storage_GetSyncPlatforms
+ISteamRemoteStorage GetFileCount storage_GetFileCount
+ISteamRemoteStorage GetFileNameAndSize storage_GetFileNameAndSize
+ISteamRemoteStorage GetQuota storage_GetQuota
+ISteamRemoteStorage GetQuota storage_GetQuota32 STEAMREMOTESTORAGE_INTERFACE_VERSION013
+ISteamRemoteStorage IsCloudEnabledForAccount storage_IsCloudEnabledForAccount
+ISteamRemoteStorage IsCloudEnabledForApp storage_IsCloudEnabledForApp
+ISteamRemoteStorage SetCloudEnabledForApp storage_SetCloudEnabledForApp

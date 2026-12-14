@@ -45,11 +45,16 @@ void md_post_callback(int32_t callback, const void *data, uint32_t size) {
 }
 
 uint64_t md_complete_call(int32_t callback, const void *data, uint32_t size) {
+    return md_complete_call_naming(callback, data, size, UINT32_MAX);
+}
+
+uint64_t md_complete_call_naming(int32_t callback, const void *data, uint32_t size, uint32_t handle_at) {
     struct entry *result = make(callback, data, size);
     if (!result) return 0;
     pthread_mutex_lock(&lock);
     uint64_t call = next_call++;
     result->call = call;
+    if (handle_at <= size && size - handle_at >= sizeof(call)) memcpy(result->data + handle_at, &call, sizeof(call));
     result->next = calls;
     calls = result;
     pthread_mutex_unlock(&lock);

@@ -22,6 +22,8 @@ _Static_assert(sizeof(struct md_callback_message) == 24, "CallbackMsg_t is 24 by
 void md_post_callback(int32_t callback, const void *data, uint32_t size);
 // Completes a SteamAPICall_t now with this result and queues SteamAPICallCompleted_t; returns the call's handle.
 uint64_t md_complete_call(int32_t callback, const void *data, uint32_t size);
+// The same, for a result that carries its own call's handle: it is written at byte `handle_at` of the result.
+uint64_t md_complete_call_naming(int32_t callback, const void *data, uint32_t size, uint32_t handle_at);
 int8_t md_next_callback(struct md_callback_message *message);
 void md_free_last_callback(void);
 bool md_call_known(uint64_t call);
