@@ -289,6 +289,54 @@ private func checkRouting() {
           "of two zones over each other the one on top takes the finger")
 }
 
+private func checkZones() {
+    func near(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) < 0.001 && abs(a.minY - b.minY) < 0.001 && abs(a.width - b.width) < 0.001
+            && abs(a.height - b.height) < 0.001
+    }
+    for screen in [compact, phone, window, tablet] {
+        let bounds = screen.bounds, scale = screen.scale
+        for family in TouchFamily.allCases {
+            let label = "\(family) at \(bounds.size)"
+            let controls = TouchLayout.builtIn(family, on: screen).controls
+            let zones = controls.filter(\.hasArea)
+            guard zones.count == 2, let left = zones.first(where: { $0.mode == .floating }),
+                  let right = zones.first(where: { $0.mode == .swipe }),
+                  let dpad = controls.first(where: { $0.kind == .dpad }),
+                  let faceB = controls.first(where: { $0.outputs == (family == .controller ? [.pad(.b)] : [.key(0xffe1)]) })
+            else {
+                check(false, "a floating and a swipe zone, the d-pad and B for \(label)")
+                continue
+            }
+            let leftArea = left.frame(on: screen), rightArea = right.frame(on: screen), pad = dpad.frame(on: screen)
+            check(near(leftArea, CGRect(x: bounds.minX, y: bounds.minY + 0.25 * bounds.height, width: 0.4 * bounds.width,
+                                        height: 0.75 * bounds.height)), "the left zone for \(label): \(leftArea)")
+            check(near(rightArea, CGRect(x: bounds.minX + 0.5 * bounds.width, y: bounds.minY + 0.25 * bounds.height,
+                                         width: 0.5 * bounds.width, height: 0.75 * bounds.height)),
+                  "the right zone for \(label): \(rightArea)")
+            check(family == .controller ? left.target == .leftStick
+                      : left.target == .keys && left.keys == [0x77, 0x73, 0x61, 0x64],
+                  "the left zone moves the left stick or WASD for \(label)")
+            check(right.swipes && right.target == (family == .controller ? .rightStick : .mouse),
+                  "the right zone swipes the right stick or the mouse for \(label)")
+            check(!leftArea.intersects(rightArea), "the zones don't overlap for \(label)")
+            check(abs(pad.midX - (bounds.minX + 178 * scale)) < 0.001 && abs(pad.midY - (bounds.maxY - 60 * scale)) < 0.001,
+                  "the d-pad keeps its place for \(label)")
+            check(abs(bounds.maxX - faceB.frame(on: screen).maxX - 16 * scale) < 0.001, "B keeps its place for \(label)")
+            check(leftArea.maxX - pad.maxX >= 44, "the left zone leaves the thumb room past the d-pad for \(label)")
+            check(controls.allSatisfy { TouchValue.width.range.contains($0.width) && TouchValue.height.range.contains($0.height) },
+                  "the editor takes every default size as it is for \(label)")
+        }
+    }
+    for family in TouchFamily.allCases {
+        let kept = TouchLayout.builtIn(family, on: tablet)
+        let targets = kept.controls.map { (control: $0, frame: $0.frame(on: compact)) }
+        check(targets.filter { !$0.control.hasArea }.allSatisfy { control, frame in
+            touchedControl(targets, at: CGPoint(x: frame.midX, y: frame.midY), margin: 0)?.id == control.id
+        }, "a \(family) layout kept on the iPad keeps every button on the iPhone SE")
+    }
+}
+
 checkScreens()
 try checkSavedLayout()
 checkControllerChanges()
@@ -297,6 +345,7 @@ checkPointer()
 try checkModes()
 checkSwipe()
 checkRouting()
+checkZones()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)

@@ -610,11 +610,12 @@ extension TouchLayout: Codable {
     }
 }
 
-// MetalDeck's own layouts on a screen, from the whole screen's edges: the sticks, the d-pad and the face buttons low
-// and near the sides, where the thumbs fall; the triggers and bumpers in the top corners; Back, Guide and Start close
-// together at the top in the middle; the middle of the screen left to the game. The sticks and buttons stand in from
-// the sides as little as the screen's room allows, the same on both sides, and so do the triggers and bumpers. A notch
-// or Dynamic Island takes no room of its own, by design: the controls stand as near the sides beside one.
+// MetalDeck's own layouts on a screen, from the whole screen's edges: the d-pad and the face buttons low and near the
+// sides, where the thumbs fall; the triggers and bumpers in the top corners; Back, Guide and Start close together at
+// the top in the middle. The sticks are zones over the lower three quarters, where a thumb lands anywhere: the left one
+// floats, across 40% of the width from the left edge; the right one swipes, over the right half. The buttons stand in
+// from the sides as little as the screen's room allows, the same on both sides, and so do the triggers and bumpers. A
+// notch or Dynamic Island takes no room of its own, by design: the controls stand as near the sides beside one.
 extension TouchLayout {
     static func builtIn(_ family: TouchFamily, on screen: TouchScreen) -> TouchLayout {
         let keys = family == .keyboard
@@ -640,26 +641,32 @@ extension TouchLayout {
                 .first { $0.allSatisfy(room.allows) } ?? moved(16)
         }
 
+        let zoneHeight = 0.75 * Double(screen.bounds.height) / screen.scale
+        let leftWidth = 0.4 * Double(screen.bounds.width) / screen.scale
+        let rightWidth = 0.5 * Double(screen.bounds.width) / screen.scale
+        let leftZone = control(.stick, .start, leftWidth / 2, .end, zoneHeight / 2, leftWidth, zoneHeight) {
+            $0.mode = .floating
+            $0.target = keys ? .keys : .leftStick
+            $0.keys = keys ? [0x77, 0x73, 0x61, 0x64] : []
+            $0.outputs = keys ? key(0xffe3) : [.pad(.ls)]
+        }
+        let rightZone = control(.stick, .end, rightWidth / 2, .end, zoneHeight / 2, rightWidth, zoneHeight) {
+            $0.mode = .swipe
+            $0.target = keys ? .mouse : .rightStick
+            $0.outputs = keys ? [.mouse(.middle)] : [.pad(.rs)]
+        }
         let face: [(GamepadInput, Double, Double, UInt32)] = [
             (.a, 75, 92, 0x20), (.b, 27, 140, 0xffe1), (.x, 123, 140, 0x65), (.y, 75, 188, 0x71),
         ]
-        let low = nearSides([
-            control(.stick, .start, 62, .end, 132, 124, 124) {
-                $0.target = keys ? .keys : .leftStick
-                $0.keys = keys ? [0x77, 0x73, 0x61, 0x64] : []
-                $0.outputs = keys ? key(0xffe3) : [.pad(.ls)]
-            },
+        let buttons = nearSides([
             control(.dpad, .start, 162, .end, 60, 104, 104) {
                 $0.arms = keys ? [key(0xff52), key(0xff54), key(0xff51), key(0xff53)]
                     : [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
             },
-            control(.stick, .end, 162, .end, 60, 104, 104) {
-                $0.target = keys ? .mouse : .rightStick
-                $0.outputs = keys ? [.mouse(.middle)] : [.pad(.rs)]
-            },
         ] + face.map { input, x, y, keysym in
             control(.button, .end, x, .end, y, 54, 54) { $0.outputs = keys ? key(keysym) : [.pad(input)] }
         })
+        let low = [leftZone, buttons[0], rightZone] + buttons.dropFirst()
         let high = nearSides([
             control(.trigger, .start, 42, .start, 30, 84, 46) { $0.outputs = keys ? [.mouse(.right)] : [.pad(.lt)] },
             control(.button, .start, 42, .start, 79, 84, 38) { $0.outputs = keys ? [.mouse(.wheelUp)] : [.pad(.lb)] },

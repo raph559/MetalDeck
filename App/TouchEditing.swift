@@ -30,7 +30,7 @@ enum TouchValue: CaseIterable {
 
     var range: ClosedRange<Double> {
         switch self {
-        case .width, .height: return 24...400
+        case .width, .height: return 24...1000
         case .size, .stickSize: return 48...400
         case .opacity: return 0.05...1
         case .deadZone: return 0...0.9
