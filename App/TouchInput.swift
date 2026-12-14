@@ -101,18 +101,82 @@ struct MotionCarry {
     private var y = 0.0
 
     mutating func step(vx: Double, vy: Double, seconds: Double) -> (dx: Int32, dy: Int32) {
-        x += vx * seconds
-        y += vy * seconds
-        let dx = x.rounded(.towardZero), dy = y.rounded(.towardZero)
-        x -= dx
-        y -= dy
-        return (Int32(dx), Int32(dy))
+        move(dx: vx * seconds, dy: vy * seconds)
+    }
+
+    mutating func move(dx: Double, dy: Double) -> (dx: Int32, dy: Int32) {
+        x += dx
+        y += dy
+        let wholeX = x.rounded(.towardZero), wholeY = y.rounded(.towardZero)
+        x -= wholeX
+        y -= wholeY
+        return (Int32(wholeX), Int32(wholeY))
     }
 
     mutating func reset() {
         x = 0
         y = 0
     }
+}
+
+// A swipe tilting a stick: the finger's speed over the last `window` tilts it, all the way at `fullSpeed` points a second
+// divided by the stick's speed. A moving finger tilts it at least `start`, past where games' own dead zones end, so a
+// slow swipe still aims; under `still` points a second the finger rests. The stick is centred `window` after the finger
+// stops.
+struct SwipeTracker {
+    static let window: TimeInterval = 0.05
+    static let fullSpeed = 900.0
+    static let start = 0.2
+    static let still = 20.0
+    private var samples: [(time: TimeInterval, x: Double, y: Double)] = []
+
+    mutating func begin(at point: CGPoint, time: TimeInterval) {
+        samples = [(time, Double(point.x), Double(point.y))]
+    }
+
+    // A sample no later than the last one is left out.
+    mutating func move(to point: CGPoint, time: TimeInterval) {
+        guard let last = samples.last, time > last.time else { return }
+        samples.append((time, Double(point.x), Double(point.y)))
+        while samples.count > 2 && samples[1].time <= time - Self.window { samples.removeFirst() }
+    }
+
+    mutating func end() {
+        samples = []
+    }
+
+    func deflection(at time: TimeInterval, speed: Double) -> (x: Double, y: Double) {
+        guard let last = samples.last else { return (0, 0) }
+        let then = position(at: time - Self.window)
+        let vx = (last.x - then.x) / Self.window, vy = (last.y - then.y) / Self.window
+        let velocity = (vx * vx + vy * vy).squareRoot()
+        guard velocity >= Self.still else { return (0, 0) }
+        let tilt = Self.start + (1 - Self.start) * min(velocity / (Self.fullSpeed / max(speed, 0.05)), 1)
+        return (vx / velocity * tilt, vy / velocity * tilt)
+    }
+
+    // Where the finger was: on the line between the samples around that time, before the first at the first.
+    private func position(at time: TimeInterval) -> (x: Double, y: Double) {
+        guard let first = samples.first else { return (0, 0) }
+        if time <= first.time { return (first.x, first.y) }
+        for (a, b) in zip(samples, samples.dropFirst()) where time < b.time {
+            let share = (time - a.time) / (b.time - a.time)
+            return (a.x + (b.x - a.x) * share, a.y + (b.y - a.y) * share)
+        }
+        return (samples[samples.count - 1].x, samples[samples.count - 1].y)
+    }
+}
+
+// A swipe on the mouse moves it as far as the finger goes, in the X screen's pixels, times the stick's speed.
+func swipeMouseMotion(dx: Double, dy: Double, pixelsPerPoint: Double, speed: Double) -> (x: Double, y: Double) {
+    (dx * pixelsPerPoint * speed, dy * pixelsPerPoint * speed)
+}
+
+// The X screen's pixels in a point of the screen showing it, which keeps the X screen's shape inside its own; 1 until
+// both sizes are known.
+func pixelsPerPoint(xScreen: CGSize, shown: CGSize) -> Double {
+    guard xScreen.width > 0, xScreen.height > 0, shown.width > 0, shown.height > 0 else { return 1 }
+    return max(Double(xScreen.width / shown.width), Double(xScreen.height / shown.height))
 }
 
 // A stick's click: a second touch landing soon after a short first one holds it until that finger lifts.

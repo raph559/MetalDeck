@@ -203,12 +203,77 @@ private func checkModes() throws {
     check(back == layout, "a layout of every mode reads back as written")
 }
 
+private func checkSwipe() {
+    func near(_ a: (x: Double, y: Double), _ b: (x: Double, y: Double)) -> Bool {
+        abs(a.x - b.x) <= 0.001 && abs(a.y - b.y) <= 0.001
+    }
+    func swipe(to point: CGPoint) -> SwipeTracker {
+        var tracker = SwipeTracker()
+        tracker.begin(at: .zero, time: 0)
+        tracker.move(to: point, time: 0.05)
+        return tracker
+    }
+    check(near(swipe(to: CGPoint(x: 10, y: 0)).deflection(at: 0.05, speed: 1), (0.2 + 0.8 * 200 / 900, 0)),
+          "a slow swipe tilts the stick a little, past games' dead zones")
+    check(near(swipe(to: CGPoint(x: 60, y: 0)).deflection(at: 0.05, speed: 1), (1, 0)),
+          "a swipe faster than 900 points a second tilts it all the way")
+    let tilt = swipe(to: CGPoint(x: 30, y: -30)).deflection(at: 0.05, speed: 1)
+    check(tilt.x > 0 && abs(tilt.x + tilt.y) < 1e-9 && tilt.x * tilt.x + tilt.y * tilt.y <= 1 + 1e-9,
+          "a diagonal swipe keeps its direction")
+    let quick = swipe(to: CGPoint(x: 0, y: 22.5))
+    check(near(quick.deflection(at: 0.05, speed: 2), (0, 1)), "at speed 2 the full tilt comes at 450 points a second")
+    check(near(quick.deflection(at: 0.05, speed: 1), (0, 0.6)), "at speed 1 that swipe tilts it part way")
+
+    var stopping = SwipeTracker()
+    stopping.begin(at: .zero, time: 0)
+    for step in 1...10 { stopping.move(to: CGPoint(x: Double(step) * 5, y: 0), time: Double(step) * 0.01) }
+    check(stopping.deflection(at: 0.12, speed: 1).x > 0, "still tilted 20 ms after the finger stops")
+    check(near(stopping.deflection(at: 0.15, speed: 1), (0, 0)), "centred 50 ms after the finger stops")
+
+    var resting = SwipeTracker()
+    resting.begin(at: CGPoint(x: 100, y: 100), time: 0)
+    for step in 1...20 {
+        resting.move(to: CGPoint(x: 100 + (step % 2 == 0 ? 0.3 : -0.3), y: 100), time: Double(step) * 0.008)
+    }
+    check(near(resting.deflection(at: 0.16, speed: 1), (0, 0)), "a resting thumb's tremor leaves it centred")
+
+    var ordered = SwipeTracker()
+    ordered.begin(at: .zero, time: 1)
+    ordered.move(to: CGPoint(x: 100, y: 0), time: 1)
+    ordered.move(to: CGPoint(x: 100, y: 0), time: 0.9)
+    check(near(ordered.deflection(at: 1, speed: 1), (0, 0)), "samples out of order or at the same time are left out")
+
+    var lifted = swipe(to: CGPoint(x: 60, y: 0))
+    lifted.end()
+    check(near(lifted.deflection(at: 0.05, speed: 1), (0, 0)), "lifting the finger centres it at once")
+    lifted.begin(at: CGPoint(x: 500, y: 0), time: 0.06)
+    check(near(lifted.deflection(at: 0.06, speed: 1), (0, 0)), "a new touch doesn't remember the last")
+
+    let motion = swipeMouseMotion(dx: 10, dy: -5, pixelsPerPoint: 2, speed: 1.5)
+    check(motion.x == 30 && motion.y == -15, "a swipe moves the mouse the finger's points in X pixels, times its speed")
+    let phoneSize = CGSize(width: 874, height: 402)
+    check(pixelsPerPoint(xScreen: .zero, shown: phoneSize) == 1
+          && pixelsPerPoint(xScreen: CGSize(width: 1748, height: 804), shown: .zero) == 1,
+          "a point is a pixel until the game's first frame")
+    check(pixelsPerPoint(xScreen: CGSize(width: 1748, height: 804), shown: phoneSize) == 2,
+          "the X screen's pixels in a point of the screen showing it")
+    check(pixelsPerPoint(xScreen: CGSize(width: 1280, height: 800), shown: phoneSize) == 800.0 / 402,
+          "an X screen of another shape takes the larger share")
+
+    var carry = MotionCarry()
+    var steps: [(dx: Int32, dy: Int32)] = []
+    for _ in 0..<8 { steps.append(carry.move(dx: 0.25, dy: -0.5)) }
+    check(steps.map(\.dx) == [0, 0, 0, 1, 0, 0, 0, 1] && steps.map(\.dy).reduce(0, +) == -4
+          && carry.move(dx: 0, dy: 0) == (0, 0), "a swipe's fractions of a pixel add up, none lost")
+}
+
 checkScreens()
 try checkSavedLayout()
 checkControllerChanges()
 checkReleaseAndReentry()
 checkPointer()
 try checkModes()
+checkSwipe()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)
