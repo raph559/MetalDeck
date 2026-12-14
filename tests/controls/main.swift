@@ -159,11 +159,56 @@ private func checkPointer() {
     check(motion == (0, 0), "release clears fractional movement")
 }
 
+private func checkModes() throws {
+    func stick(_ extra: String) throws -> TouchControl {
+        let json = #"{"id": 1, "kind": "stick", "place": {"h": "start", "x": 80, "v": "end", "y": 80}, "#
+            + #""width": 200, "height": 160\#(extra)}"#
+        return try JSONDecoder().decode(TouchControl.self, from: Data(json.utf8))
+    }
+    func written(_ control: TouchControl) throws -> String {
+        String(decoding: try JSONEncoder().encode(control), as: UTF8.self)
+    }
+    check(try stick(#", "floating": true"#).mode == .floating, "a version 3 floating stick stays floating")
+    check(try stick(#", "floating": false"#).mode == .fixed, "a version 3 fixed stick stays fixed")
+    check(try stick("").mode == .fixed, "a stick that says nothing is fixed")
+    check(try stick(#", "mode": "swipe", "floating": true"#).mode == .swipe, "a swipe stick reads back")
+    check(try stick(#", "mode": "glide", "floating": true"#).mode == .floating,
+          "an unknown mode falls back to the floating flag")
+    var swipe = try stick(#", "mode": "swipe""#)
+    let swipeText = try written(swipe)
+    check(swipeText.contains(#""mode":"swipe""#) && swipeText.contains(#""floating":true"#),
+          "a swipe stick is written as floating for a MetalDeck that has no swipe")
+    let fixed = try stick("")
+    check(try written(fixed).contains(#""floating":false"#), "a fixed stick is written as not floating")
+    check(StickMode.allCases.map(\.title) == ["Fixed", "Floating", "Swipe"], "the modes' titles")
+
+    check(swipe.hasArea && swipe.swipes, "a swipe stick on the left stick has an area and swipes")
+    swipe.target = .mouse
+    check(swipe.swipes, "a swipe stick on the mouse swipes")
+    swipe.target = .keys
+    check(swipe.hasArea && !swipe.swipes, "a swipe stick on keys floats")
+    swipe.target = .dpad
+    check(!swipe.swipes, "a swipe stick on the d-pad floats")
+    check(!fixed.hasArea && !fixed.swipes, "a fixed stick has no area")
+    var floating = fixed
+    floating.mode = .floating
+    check(floating.hasArea && !floating.swipes, "a floating stick has an area and doesn't swipe")
+    var button = TouchControl(id: 2, kind: .button, place: TouchPlacement(h: .end, x: 80, v: .end, y: 80),
+                              width: 54, height: 54)
+    button.mode = .swipe
+    check(!button.hasArea && !button.swipes, "only a stick has an area")
+
+    let layout = TouchLayout(controls: [fixed, floating, swipe, button])
+    let back = try JSONDecoder().decode(TouchLayout.self, from: JSONEncoder().encode(layout))
+    check(back == layout, "a layout of every mode reads back as written")
+}
+
 checkScreens()
 try checkSavedLayout()
 checkControllerChanges()
 checkReleaseAndReentry()
 checkPointer()
+try checkModes()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)

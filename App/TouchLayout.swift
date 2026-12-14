@@ -276,6 +276,20 @@ enum StickTarget: String, CaseIterable, Codable {
     }
 }
 
+// How a stick takes a finger: at its own place, or anywhere in its area, where it floats from where the finger lands or
+// follows the finger's swipes.
+enum StickMode: String, CaseIterable, Codable {
+    case fixed, floating, swipe
+
+    var title: String {
+        switch self {
+        case .fixed: return "Fixed"
+        case .floating: return "Floating"
+        case .swipe: return "Swipe"
+        }
+    }
+}
+
 enum TouchAnchor: String, Codable {
     case start, center, end
 }
@@ -402,8 +416,8 @@ struct TouchControl: Equatable, Identifiable {
     var id: Int
     var kind: TouchControlKind
     var place: TouchPlacement
-    // A fixed stick and a d-pad are round: their width is their size. A floating stick's width and height are the
-    // area a finger starts it in.
+    // A fixed stick and a d-pad are round: their width is their size. A floating or swipe stick's width and height are
+    // the area a finger starts it in.
     var width: Double
     var height: Double
     var opacity = 0.8
@@ -412,7 +426,7 @@ struct TouchControl: Equatable, Identifiable {
     // A d-pad: what its arms press, up, down, left, right.
     var arms: [[TouchOutput]] = []
     var target = StickTarget.leftStick
-    var floating = false
+    var mode = StickMode.fixed
     // A floating stick's size, where the finger lands.
     var stickSize = 120.0
     // The share of the stick's reach in which it stays centred.
@@ -433,6 +447,11 @@ struct TouchControl: Equatable, Identifiable {
     }
 
     var size: CGSize { CGSize(width: width, height: height) }
+
+    var hasArea: Bool { kind == .stick && mode != .fixed }
+
+    // A swipe drives the controller's sticks or the mouse; keys and the d-pad can't follow a swipe, so there it floats.
+    var swipes: Bool { kind == .stick && mode == .swipe && [.leftStick, .rightStick, .mouse].contains(target) }
 
     // Where it is drawn on a screen, in points.
     func frame(on screen: TouchScreen) -> CGRect {
@@ -482,8 +501,8 @@ struct TouchControl: Equatable, Identifiable {
 
 extension TouchControl: Codable {
     private enum CodingKeys: String, CodingKey {
-        case id, kind, place, width, height, opacity, outputs, arms, target, floating, stickSize, deadZone, keys, speed,
-             travel
+        case id, kind, place, width, height, opacity, outputs, arms, target, mode, floating, stickSize, deadZone, keys,
+             speed, travel
     }
 
     // A field a later MetalDeck added, or one missing, takes its default; an output this one doesn't know is left out.
@@ -496,12 +515,35 @@ extension TouchControl: Codable {
         outputs = (try c.decodeIfPresent([Lenient<TouchOutput>].self, forKey: .outputs) ?? []).compactMap(\.value)
         arms = (try c.decodeIfPresent([[Lenient<TouchOutput>]].self, forKey: .arms) ?? []).map { $0.compactMap(\.value) }
         target = (try? c.decodeIfPresent(StickTarget.self, forKey: .target)) ?? target
-        floating = try c.decodeIfPresent(Bool.self, forKey: .floating) ?? floating
+        // Files from before swipe sticks only say whether a stick floats.
+        let floating = try c.decodeIfPresent(Bool.self, forKey: .floating) ?? false
+        mode = (try? c.decodeIfPresent(StickMode.self, forKey: .mode)) ?? (floating ? .floating : .fixed)
         stickSize = try c.decodeIfPresent(Double.self, forKey: .stickSize) ?? stickSize
         deadZone = try c.decodeIfPresent(Double.self, forKey: .deadZone) ?? deadZone
         keys = try c.decodeIfPresent([UInt32].self, forKey: .keys) ?? keys
         speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? speed
         travel = try c.decodeIfPresent(Double.self, forKey: .travel) ?? travel
+    }
+
+    // A MetalDeck from before swipe sticks reads `floating` alone, and takes a swipe stick as a floating one.
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(place, forKey: .place)
+        try c.encode(width, forKey: .width)
+        try c.encode(height, forKey: .height)
+        try c.encode(opacity, forKey: .opacity)
+        try c.encode(outputs, forKey: .outputs)
+        try c.encode(arms, forKey: .arms)
+        try c.encode(target, forKey: .target)
+        try c.encode(mode, forKey: .mode)
+        try c.encode(mode != .fixed, forKey: .floating)
+        try c.encode(stickSize, forKey: .stickSize)
+        try c.encode(deadZone, forKey: .deadZone)
+        try c.encode(keys, forKey: .keys)
+        try c.encode(speed, forKey: .speed)
+        try c.encode(travel, forKey: .travel)
     }
 }
 

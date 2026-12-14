@@ -107,7 +107,7 @@ final class TouchControlsView: UIView {
             if control.kind == .stick {
                 // A stick follows one finger; another landing on it does nothing.
                 guard !holds.values.contains(where: { $0.control == control.id }) else { continue }
-                let origin = control.floating ? point : view.center
+                let origin = control.hasArea ? point : view.center
                 if taps[control.id, default: DoubleTap()].down(at: touch.timestamp) { clicking.insert(control.id) }
                 holds[ObjectIdentifier(touch)] = Hold(control: control.id, location: point, origin: origin)
                 tap(0.45)
@@ -237,7 +237,7 @@ final class TouchControlsView: UIView {
     }
 
     private func drive(_ control: TouchControl, finger: Hold, view: TouchControlView, frame: inout TouchFrame) {
-        let radius = control.floating ? control.stickSize * screen.scale / 2 : Double(resting(view).width) / 2
+        let radius = control.hasArea ? control.stickSize * screen.scale / 2 : Double(resting(view).width) / 2
         let dx = Double(finger.location.x - finger.origin.x), dy = Double(finger.location.y - finger.origin.y)
         let position = stickPosition(dx: dx, dy: dy, radius: radius, deadZone: control.deadZone)
         if position.x != 0 || position.y != 0 { taps[control.id]?.move() }
@@ -258,7 +258,7 @@ final class TouchControlsView: UIView {
         let clicked = clicking.contains(control.id)
         if clicked { frame.press(control.outputs) }
         let origin = convert(finger.origin, to: view)
-        view.showStick(origin: control.floating ? origin : CGPoint(x: view.bounds.midX, y: view.bounds.midY),
+        view.showStick(origin: control.hasArea ? origin : CGPoint(x: view.bounds.midX, y: view.bounds.midY),
                        offset: CGPoint(x: dx, y: dy), clicked: clicked)
     }
 

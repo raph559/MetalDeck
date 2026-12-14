@@ -347,7 +347,7 @@ private struct ControlPanel: View {
                     }
                 }
                 Labeled("Stays", metrics: m) {
-                    Chips(titles: ["Fixed", "Floating"], chosen: control.floating ? 1 : 0, metrics: m) {
+                    Chips(titles: ["Fixed", "Floating"], chosen: control.hasArea ? 1 : 0, metrics: m) {
                         model.setFloating($0 == 1)
                         Feedback.play(.move)
                     }
@@ -392,7 +392,7 @@ private struct ControlPanel: View {
         switch control.kind {
         case .button: return "Drag it to move it; the round handle or a pinch resizes it. A finger sliding onto another button presses that one."
         case .trigger: return "With travel, the trigger pulls further as the finger goes down it; at 0 a touch pulls it all the way."
-        case .stick: return control.floating ? "A floating stick starts where the finger lands in its area." : "Double tap the stick and hold to press its click."
+        case .stick: return control.hasArea ? "A floating stick starts where the finger lands in its area." : "Double tap the stick and hold to press its click."
         case .dpad: return "Between two arms, the d-pad presses both."
         }
     }

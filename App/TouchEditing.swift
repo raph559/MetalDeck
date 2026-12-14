@@ -114,14 +114,14 @@ func touchValues(for control: TouchControl) -> [TouchValue] {
     case .trigger: return [.width, .height, .travel, .opacity]
     case .dpad: return [.size, .opacity]
     case .stick:
-        let size: [TouchValue] = control.floating ? [.width, .height, .stickSize] : [.size]
+        let size: [TouchValue] = control.hasArea ? [.width, .height, .stickSize] : [.size]
         return size + [.deadZone] + (control.target == .mouse ? [.speed] : []) + [.opacity]
     }
 }
 
 // Whether the control is drawn round: a fixed stick and a d-pad are, at their width.
 func isRound(_ control: TouchControl) -> Bool {
-    control.kind == .dpad || (control.kind == .stick && !control.floating)
+    control.kind == .dpad || (control.kind == .stick && !control.hasArea)
 }
 
 // A centre that keeps a control of `size` wholly on the screen.
@@ -173,11 +173,11 @@ func resizingControl(_ control: TouchControl, to size: CGSize, scale: Double) ->
 // A stick turned floating keeps its place and gets an area around it for a finger to start it in; turned fixed, it is
 // its stick's size again, where the area's middle was.
 func settingFloating(_ floating: Bool, on control: TouchControl, screen: TouchScreen) -> TouchControl {
-    guard control.kind == .stick, control.floating != floating else { return control }
+    guard control.kind == .stick, control.hasArea != floating else { return control }
     let center = control.place.center(on: screen)
     let room = (width: Double(screen.bounds.width) / screen.scale, height: Double(screen.bounds.height) / screen.scale)
     var changed = control
-    changed.floating = floating
+    changed.mode = floating ? .floating : .fixed
     if floating {
         changed.stickSize = control.width
         changed.width = TouchValue.width.clamped(min(max(control.width * 2.4, 220), room.width / 2))

@@ -120,7 +120,7 @@ final class TouchControlView: UIView {
         CATransaction.setDisableActions(true)
         let bounds = self.bounds
         let short = min(bounds.width, bounds.height)
-        let floating = control.kind == .stick && control.floating
+        let floating = control.hasArea
         area.path = floating && editing ? UIBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerRadius: 18).cgPath : nil
         switch control.kind {
         case .button:
@@ -152,7 +152,7 @@ final class TouchControlView: UIView {
     }
 
     private var stickRadius: CGFloat {
-        control.floating ? CGFloat(control.stickSize * scale) / 2 : min(bounds.width, bounds.height) / 2
+        control.hasArea ? CGFloat(control.stickSize * scale) / 2 : min(bounds.width, bounds.height) / 2
     }
 
     // The stick's base where the finger landed, or for a floating stick at rest, in its area's middle; the knob at the
@@ -160,7 +160,7 @@ final class TouchControlView: UIView {
     private func layoutStick() {
         let radius = stickRadius
         let middle = stickOrigin ?? CGPoint(x: bounds.midX, y: bounds.midY)
-        base.path = control.floating ? UIBezierPath(ovalIn: CGRect(x: middle.x - radius, y: middle.y - radius,
+        base.path = control.hasArea ? UIBezierPath(ovalIn: CGRect(x: middle.x - radius, y: middle.y - radius,
                                                                   width: radius * 2, height: radius * 2)).cgPath : nil
         var offset = knobOffset
         let distance = (offset.x * offset.x + offset.y * offset.y).squareRoot()
@@ -178,7 +178,7 @@ final class TouchControlView: UIView {
 
     // Colours for the state shown.
     private func paint() {
-        let floating = control.kind == .stick && control.floating
+        let floating = control.hasArea
         let held = control.kind == .stick ? stickOrigin != nil : pressed
         let plateLit = control.kind == .button || (control.kind == .stick && pressed)
         for shape in [plate, base] {

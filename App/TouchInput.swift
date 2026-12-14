@@ -273,7 +273,7 @@ func touchZone(_ frame: CGRect) -> CGRect {
 // the whole area a finger starts it in.
 func shapeDistance(_ control: TouchControl, frame: CGRect, point: CGPoint) -> Double {
     let width = Double(frame.width), height = Double(frame.height)
-    let radius = control.kind == .stick && control.floating ? 0 : min(width, height) / 2
+    let radius = control.hasArea ? 0 : min(width, height) / 2
     let inner = (x: Double(frame.minX) + radius, y: Double(frame.minY) + radius,
                  maxX: Double(frame.maxX) - radius, maxY: Double(frame.maxY) - radius)
     let px = Double(point.x), py = Double(point.y)
