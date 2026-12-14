@@ -267,6 +267,28 @@ private func checkSwipe() {
           && carry.move(dx: 0, dy: 0) == (0, 0), "a swipe's fractions of a pixel add up, none lost")
 }
 
+private func checkRouting() {
+    let place = TouchPlacement(h: .start, x: 150, v: .end, y: 150)
+    var zone = TouchControl(id: 1, kind: .stick, place: place, width: 300, height: 300)
+    zone.mode = .floating
+    var button = TouchControl(id: 2, kind: .button, place: place, width: 54, height: 54)
+    button.outputs = [.pad(.a)]
+    let area = zone.frame(on: phone), key = button.frame(on: phone)
+    let drawn = [(control: button, frame: key), (control: zone, frame: area)]
+    check(touchedControl(drawn, at: CGPoint(x: key.midX, y: key.midY), margin: 8)?.id == 2,
+          "a button in a zone drawn over it takes the finger")
+    check(touchedControl(drawn, at: CGPoint(x: key.maxX + 6, y: key.midY), margin: 8)?.id == 2,
+          "a finger just off the button, within its margin, is still the button's")
+    check(touchedControl(drawn, at: CGPoint(x: area.minX + 10, y: area.minY + 10), margin: 8)?.id == 1,
+          "the zone takes a finger off every other control")
+    var swipe = zone
+    swipe.id = 3
+    swipe.mode = .swipe
+    check(touchedControl([(control: zone, frame: area), (control: swipe, frame: area)],
+                         at: CGPoint(x: area.minX + 10, y: area.minY + 10), margin: 8)?.id == 3,
+          "of two zones over each other the one on top takes the finger")
+}
+
 checkScreens()
 try checkSavedLayout()
 checkControllerChanges()
@@ -274,6 +296,7 @@ checkReleaseAndReentry()
 checkPointer()
 try checkModes()
 checkSwipe()
+checkRouting()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)

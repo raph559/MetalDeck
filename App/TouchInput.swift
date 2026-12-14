@@ -353,15 +353,18 @@ func controlContains(_ control: TouchControl, frame: CGRect, point: CGPoint, mar
 
 // The control a finger lands on, among controls drawn in this order: of those whose target takes the point, the one
 // whose own shape is nearest, the one drawn on top when two are as near. A small control's grown target never takes a
-// finger off its neighbour's shape.
+// finger off its neighbour's shape. A stick's area takes only a finger no other control takes.
 func touchedControl(_ controls: [(control: TouchControl, frame: CGRect)], at point: CGPoint,
                     margin: Double) -> TouchControl? {
-    var nearest: (control: TouchControl, distance: Double)?
-    for (control, frame) in controls where controlContains(control, frame: frame, point: point, margin: margin) {
-        let distance = shapeDistance(control, frame: frame, point: point)
-        if distance <= nearest?.distance ?? .infinity { nearest = (control, distance) }
+    func nearest(_ candidates: [(control: TouchControl, frame: CGRect)]) -> TouchControl? {
+        var nearest: (control: TouchControl, distance: Double)?
+        for (control, frame) in candidates where controlContains(control, frame: frame, point: point, margin: margin) {
+            let distance = shapeDistance(control, frame: frame, point: point)
+            if distance <= nearest?.distance ?? .infinity { nearest = (control, distance) }
+        }
+        return nearest?.control
     }
-    return nearest?.control
+    return nearest(controls.filter { !$0.control.hasArea }) ?? nearest(controls.filter { $0.control.hasArea })
 }
 
 // On, off, or shown while no controller is connected.
