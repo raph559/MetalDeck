@@ -326,8 +326,20 @@ private func checkZones() {
             check(leftArea.maxX - pad.maxX >= 44, "the left zone leaves the thumb room past the d-pad for \(label)")
             check(controls.allSatisfy { TouchValue.width.range.contains($0.width) && TouchValue.height.range.contains($0.height) },
                   "the editor takes every default size as it is for \(label)")
+            let radius = left.stickSize * scale / 2
+            let others = controls.filter { !$0.hasArea }.map { $0.frame(on: screen) }
+            let rest = restingCenter(in: leftArea, radius: radius, clearOf: others)
+            check(others.allSatisfy { frame in
+                let dx = max(Double(frame.minX) - Double(rest.x), 0, Double(rest.x) - Double(frame.maxX))
+                let dy = max(Double(frame.minY) - Double(rest.y), 0, Double(rest.y) - Double(frame.maxY))
+                return dx * dx + dy * dy >= radius * radius
+            } && Double(rest.y) - radius >= Double(leftArea.minY) && Double(rest.y) + radius <= Double(leftArea.maxY),
+                  "the left stick rests in its zone clear of the d-pad and every button for \(label): \(rest)")
         }
     }
+    let open = CGRect(x: 0, y: 100, width: 300, height: 300)
+    check(restingCenter(in: open, radius: 60, clearOf: []) == CGPoint(x: 150, y: 250),
+          "with nothing in its area a floating stick rests in the middle")
     for family in TouchFamily.allCases {
         let kept = TouchLayout.builtIn(family, on: tablet)
         let targets = kept.controls.map { (control: $0, frame: $0.frame(on: compact)) }

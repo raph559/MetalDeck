@@ -77,6 +77,12 @@ final class TouchControlsView: UIView {
             view.bounds = CGRect(origin: .zero, size: frame.size)
             view.center = center
         }
+        let others = layout.controls.filter { !$0.hasArea }.compactMap { views[$0.id].map(resting) }
+        for control in layout.controls where control.hasArea && !control.swipes {
+            guard let view = views[control.id] else { continue }
+            let center = restingCenter(in: resting(view), radius: control.stickSize * screen.scale / 2, clearOf: others)
+            view.restingOrigin = convert(center, to: view)
+        }
         if changed { screenChanged?() }
     }
 

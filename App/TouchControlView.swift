@@ -42,6 +42,10 @@ final class TouchControlView: UIView {
     // A stick: its middle for the finger on it, nil while none is; the knob's offset from there.
     private var stickOrigin: CGPoint?
     private var knobOffset = CGPoint.zero
+    // Where a floating stick rests over the game, clear of the other controls; its area's middle when nil.
+    var restingOrigin: CGPoint? {
+        didSet { if restingOrigin != oldValue { setNeedsLayout() } }
+    }
     // In the editor a floating stick's area is drawn.
     // The screen's scale, for a floating stick's size; the rest follows the view's own size.
     var scale = 1.0 {
@@ -159,7 +163,7 @@ final class TouchControlView: UIView {
     // finger, no further than the base's edge. A swipe stick has no base: its knob is under the finger.
     private func layoutStick() {
         let radius = stickRadius
-        let middle = stickOrigin ?? CGPoint(x: bounds.midX, y: bounds.midY)
+        let middle = stickOrigin ?? restingOrigin ?? CGPoint(x: bounds.midX, y: bounds.midY)
         let based = control.hasArea && !control.swipes
         base.path = based ? UIBezierPath(ovalIn: CGRect(x: middle.x - radius, y: middle.y - radius,
                                                         width: radius * 2, height: radius * 2)).cgPath : nil

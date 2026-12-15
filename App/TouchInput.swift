@@ -346,6 +346,28 @@ func shapeDistance(_ control: TouchControl, frame: CGRect, point: CGPoint) -> Do
     return max((dx * dx + dy * dy).squareRoot() - radius, 0)
 }
 
+// Where a floating stick's base rests in its area over the game: the area's middle, or the nearest spot above or below
+// it where a base of this radius clears every other control; the middle when none does.
+func restingCenter(in area: CGRect, radius: Double, clearOf others: [CGRect]) -> CGPoint {
+    let middle = CGPoint(x: area.midX, y: area.midY)
+    func clear(_ center: CGPoint) -> Bool {
+        others.allSatisfy { frame in
+            let dx = max(Double(frame.minX) - Double(center.x), 0, Double(center.x) - Double(frame.maxX))
+            let dy = max(Double(frame.minY) - Double(center.y), 0, Double(center.y) - Double(frame.maxY))
+            return dx * dx + dy * dy >= radius * radius
+        }
+    }
+    if clear(middle) { return middle }
+    let top = Double(area.minY) + radius, bottom = Double(area.maxY) - radius
+    for offset in stride(from: 2.0, through: Double(area.height), by: 2) {
+        for y in [Double(middle.y) - offset, Double(middle.y) + offset] where y >= top && y <= bottom {
+            let center = CGPoint(x: middle.x, y: y)
+            if clear(center) { return center }
+        }
+    }
+    return middle
+}
+
 // Whether a point is on a control: in its shape grown to the smallest target, give or take a margin.
 func controlContains(_ control: TouchControl, frame: CGRect, point: CGPoint, margin: Double) -> Bool {
     shapeDistance(control, frame: touchZone(frame), point: point) <= margin
