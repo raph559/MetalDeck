@@ -15,7 +15,7 @@ enum TouchValue: CaseIterable {
         case .opacity: return "Opacity"
         case .deadZone: return "Dead zone"
         case .travel: return "Trigger travel"
-        case .speed: return "Mouse speed"
+        case .speed: return "Speed"
         }
     }
 
@@ -114,6 +114,7 @@ func touchValues(for control: TouchControl) -> [TouchValue] {
     case .trigger: return [.width, .height, .travel, .opacity]
     case .dpad: return [.size, .opacity]
     case .stick:
+        if control.swipes { return [.width, .height, .speed, .opacity] }
         let size: [TouchValue] = control.hasArea ? [.width, .height, .stickSize] : [.size]
         return size + [.deadZone] + (control.target == .mouse ? [.speed] : []) + [.opacity]
     }
@@ -170,15 +171,16 @@ func resizingControl(_ control: TouchControl, to size: CGSize, scale: Double) ->
     return TouchValue.height.setting(height, on: TouchValue.width.setting(width, on: control))
 }
 
-// A stick turned floating keeps its place and gets an area around it for a finger to start it in; turned fixed, it is
-// its stick's size again, where the area's middle was.
-func settingFloating(_ floating: Bool, on control: TouchControl, screen: TouchScreen) -> TouchControl {
-    guard control.kind == .stick, control.hasArea != floating else { return control }
+// A stick given an area keeps its place and gets one around it for a finger to start it in; one that has an area keeps
+// it from floating to swipe and back; turned fixed, it is its stick's size again, where the area's middle was.
+func settingMode(_ mode: StickMode, on control: TouchControl, screen: TouchScreen) -> TouchControl {
+    guard control.kind == .stick, control.mode != mode else { return control }
+    var changed = control
+    changed.mode = mode
+    guard changed.hasArea != control.hasArea else { return changed }
     let center = control.place.center(on: screen)
     let room = (width: Double(screen.bounds.width) / screen.scale, height: Double(screen.bounds.height) / screen.scale)
-    var changed = control
-    changed.mode = floating ? .floating : .fixed
-    if floating {
+    if changed.hasArea {
         changed.stickSize = control.width
         changed.width = TouchValue.width.clamped(min(max(control.width * 2.4, 220), room.width / 2))
         changed.height = TouchValue.height.clamped(min(max(control.height * 2, 200), room.height))

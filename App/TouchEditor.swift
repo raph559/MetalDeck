@@ -135,9 +135,9 @@ final class TouchEditorModel: ObservableObject {
         note?(asked == .reset ? "reset not done" : "kept editing")
     }
 
-    func setFloating(_ floating: Bool) {
+    func setMode(_ mode: StickMode) {
         guard let control else { return }
-        update(settingFloating(floating, on: control, screen: screen))
+        update(settingMode(mode, on: control, screen: screen))
     }
 
     func setTarget(_ target: StickTarget) {

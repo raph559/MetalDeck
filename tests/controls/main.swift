@@ -337,6 +337,32 @@ private func checkZones() {
     }
 }
 
+private func checkEditor() {
+    let fixed = TouchControl(id: 1, kind: .stick, place: TouchPlacement(h: .start, x: 200, v: .end, y: 150),
+                             width: 104, height: 104)
+    let was = fixed.frame(on: phone)
+    let swiping = settingMode(.swipe, on: fixed, screen: phone)
+    let area = swiping.frame(on: phone)
+    check(swiping.mode == .swipe && swiping.stickSize == 104 && swiping.width > 104 && swiping.height > 104
+          && abs(area.midX - was.midX) < 0.5 && abs(area.midY - was.midY) < 0.5,
+          "a fixed stick turned swipe gets an area around where it was")
+    let floating = settingMode(.floating, on: swiping, screen: phone)
+    check(floating.mode == .floating && floating.width == swiping.width && floating.height == swiping.height
+          && floating.place == swiping.place, "a swipe stick turned floating keeps its area")
+    check(settingMode(.swipe, on: floating, screen: phone) == swiping, "and turned swipe again it is as it was")
+    let back = settingMode(.fixed, on: floating, screen: phone)
+    check(back.mode == .fixed && back.width == 104 && back.height == 104, "turned fixed it is the stick's size again")
+
+    check(touchValues(for: swiping) == [.width, .height, .speed, .opacity], "a swipe stick shows its area and speed")
+    check(touchValues(for: settingTarget(.keys, on: swiping)) == [.width, .height, .stickSize, .deadZone, .opacity],
+          "a swipe stick on keys shows a floating stick's values")
+    check(touchValues(for: settingTarget(.mouse, on: floating))
+              == [.width, .height, .stickSize, .deadZone, .speed, .opacity], "a floating stick on the mouse")
+    check(touchValues(for: back) == [.size, .deadZone, .opacity], "a fixed stick shows its size")
+    check(!isRound(swiping) && !isRound(floating) && isRound(back), "only a fixed stick is drawn round")
+    check(TouchValue.speed.title == "Speed", "the speed is a swipe's as much as the mouse's")
+}
+
 checkScreens()
 try checkSavedLayout()
 checkControllerChanges()
@@ -346,6 +372,7 @@ try checkModes()
 checkSwipe()
 checkRouting()
 checkZones()
+checkEditor()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)

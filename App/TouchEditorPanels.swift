@@ -346,9 +346,10 @@ private struct ControlPanel: View {
                         }
                     }
                 }
-                Labeled("Stays", metrics: m) {
-                    Chips(titles: ["Fixed", "Floating"], chosen: control.hasArea ? 1 : 0, metrics: m) {
-                        model.setFloating($0 == 1)
+                Labeled("Mode", metrics: m) {
+                    Chips(titles: StickMode.allCases.map(\.title),
+                          chosen: StickMode.allCases.firstIndex(of: control.mode) ?? 0, metrics: m) {
+                        model.setMode(StickMode.allCases[$0])
                         Feedback.play(.move)
                     }
                 }
@@ -392,8 +393,19 @@ private struct ControlPanel: View {
         switch control.kind {
         case .button: return "Drag it to move it; the round handle or a pinch resizes it. A finger sliding onto another button presses that one."
         case .trigger: return "With travel, the trigger pulls further as the finger goes down it; at 0 a touch pulls it all the way."
-        case .stick: return control.hasArea ? "A floating stick starts where the finger lands in its area." : "Double tap the stick and hold to press its click."
+        case .stick: return stickNote
         case .dpad: return "Between two arms, the d-pad presses both."
+        }
+    }
+
+    private var stickNote: String {
+        switch control.mode {
+        case .fixed: return "Double tap the stick and hold to press its click."
+        case .floating: return "A floating stick starts where the finger lands in its area."
+        case .swipe:
+            if !control.swipes { return "On keys or the d-pad, a swipe stick floats." }
+            return control.target == .mouse ? "A swipe in its area moves the mouse with the finger."
+                : "A swipe in its area tilts the stick with the finger's speed; it centres when the finger stops."
         }
     }
 
