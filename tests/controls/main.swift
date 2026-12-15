@@ -300,33 +300,51 @@ private func checkZones() {
         for family in TouchFamily.allCases {
             let label = "\(family) at \(bounds.size)"
             let controls = TouchLayout.builtIn(family, on: screen).controls
-            let zones = controls.filter(\.hasArea)
-            guard zones.count == 2, let left = zones.first(where: { $0.mode == .floating }),
-                  let right = zones.first(where: { $0.mode == .swipe }),
-                  let dpad = controls.first(where: { $0.kind == .dpad }),
+            guard let dpad = controls.first(where: { $0.kind == .dpad }),
                   let faceB = controls.first(where: { $0.outputs == (family == .controller ? [.pad(.b)] : [.key(0xffe1)]) })
             else {
-                check(false, "a floating and a swipe zone, the d-pad and B for \(label)")
+                check(false, "the d-pad and B for \(label)")
                 continue
             }
-            let leftArea = left.frame(on: screen), rightArea = right.frame(on: screen), pad = dpad.frame(on: screen)
+            let pad = dpad.frame(on: screen)
+            check(abs(pad.midX - (bounds.minX + 178 * scale)) < 0.001 && abs(pad.midY - (bounds.maxY - 60 * scale)) < 0.001,
+                  "the d-pad keeps its place for \(label)")
+            check(abs(bounds.maxX - faceB.frame(on: screen).maxX - 16 * scale) < 0.001, "B keeps its place for \(label)")
+            check(controls.allSatisfy { TouchValue.width.range.contains($0.width) && TouchValue.height.range.contains($0.height) },
+                  "the editor takes every default size as it is for \(label)")
+            let sticks = controls.filter { $0.kind == .stick }
+            if family == .keyboard {
+                guard sticks.count == 2, let wasd = sticks.first(where: { $0.target == .keys }),
+                      let mouse = sticks.first(where: { $0.target == .mouse }) else {
+                    check(false, "a WASD stick and a mouse stick for \(label)")
+                    continue
+                }
+                check(sticks.allSatisfy { $0.mode == .fixed } && wasd.keys == [0x77, 0x73, 0x61, 0x64],
+                      "the keyboard and mouse layout keeps fixed sticks, so taps elsewhere click the game, for \(label)")
+                check(near(wasd.frame(on: screen), CGRect(x: bounds.minX + 16 * scale, y: bounds.maxY - 194 * scale,
+                                                          width: 124 * scale, height: 124 * scale)),
+                      "WASD keeps its place for \(label)")
+                check(near(mouse.frame(on: screen), CGRect(x: bounds.maxX - 230 * scale, y: bounds.maxY - 112 * scale,
+                                                           width: 104 * scale, height: 104 * scale)),
+                      "the mouse stick keeps its place for \(label)")
+                continue
+            }
+            let zones = controls.filter(\.hasArea)
+            guard zones.count == 2, let left = zones.first(where: { $0.mode == .floating }),
+                  let right = zones.first(where: { $0.mode == .swipe }) else {
+                check(false, "a floating and a swipe zone for \(label)")
+                continue
+            }
+            let leftArea = left.frame(on: screen), rightArea = right.frame(on: screen)
             check(near(leftArea, CGRect(x: bounds.minX, y: bounds.minY + 0.25 * bounds.height, width: 0.4 * bounds.width,
                                         height: 0.75 * bounds.height)), "the left zone for \(label): \(leftArea)")
             check(near(rightArea, CGRect(x: bounds.minX + 0.5 * bounds.width, y: bounds.minY + 0.25 * bounds.height,
                                          width: 0.5 * bounds.width, height: 0.75 * bounds.height)),
                   "the right zone for \(label): \(rightArea)")
-            check(family == .controller ? left.target == .leftStick
-                      : left.target == .keys && left.keys == [0x77, 0x73, 0x61, 0x64],
-                  "the left zone moves the left stick or WASD for \(label)")
-            check(right.swipes && right.target == (family == .controller ? .rightStick : .mouse),
-                  "the right zone swipes the right stick or the mouse for \(label)")
+            check(left.target == .leftStick, "the left zone moves the left stick for \(label)")
+            check(right.swipes && right.target == .rightStick, "the right zone swipes the right stick for \(label)")
             check(!leftArea.intersects(rightArea), "the zones don't overlap for \(label)")
-            check(abs(pad.midX - (bounds.minX + 178 * scale)) < 0.001 && abs(pad.midY - (bounds.maxY - 60 * scale)) < 0.001,
-                  "the d-pad keeps its place for \(label)")
-            check(abs(bounds.maxX - faceB.frame(on: screen).maxX - 16 * scale) < 0.001, "B keeps its place for \(label)")
             check(leftArea.maxX - pad.maxX >= 44, "the left zone leaves the thumb room past the d-pad for \(label)")
-            check(controls.allSatisfy { TouchValue.width.range.contains($0.width) && TouchValue.height.range.contains($0.height) },
-                  "the editor takes every default size as it is for \(label)")
             let radius = left.stickSize * scale / 2
             let others = controls.filter { !$0.hasArea }.map { $0.frame(on: screen) }
             let rest = restingCenter(in: leftArea, radius: radius, clearOf: others)
