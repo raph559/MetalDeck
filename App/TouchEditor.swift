@@ -369,7 +369,9 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped(_ gesture: UITapGestureRecognizer) {
-        let picked = control(at: gesture.location(in: self))?.id
+        let point = gesture.location(in: self)
+        if model.selected != nil && handle.frame.insetBy(dx: -14, dy: -14).contains(point) { return }
+        let picked = selectionAfterTap(on: control(at: point), selected: model.selected)
         model.adding = false
         model.ask = nil
         if picked != model.selected {

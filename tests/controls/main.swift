@@ -407,6 +407,15 @@ private func checkEditor() {
     check(touchValues(for: back) == [.size, .deadZone, .opacity], "a fixed stick shows its size")
     check(!isRound(swiping) && !isRound(floating) && isRound(back), "only a fixed stick is drawn round")
     check(TouchValue.speed.title == "Speed", "the speed is a swipe's as much as the mouse's")
+
+    var button = TouchControl(id: 2, kind: .button, place: TouchPlacement(h: .end, x: 80, v: .end, y: 80),
+                              width: 54, height: 54)
+    button.outputs = [.pad(.a)]
+    check(selectionAfterTap(on: nil, selected: 1) == nil, "a tap on nothing lets the picked control go")
+    check(selectionAfterTap(on: floating, selected: nil) == 1, "a tap on a zone picks it")
+    check(selectionAfterTap(on: floating, selected: 1) == nil, "a second tap on a picked zone's empty area lets it go")
+    check(selectionAfterTap(on: button, selected: 2) == 2, "a picked button stays picked")
+    check(selectionAfterTap(on: back, selected: 1) == 1, "a picked fixed stick stays picked")
 }
 
 checkScreens()

@@ -191,6 +191,13 @@ func settingMode(_ mode: StickMode, on control: TouchControl, screen: TouchScree
     return movingControl(changed, to: center, screen: screen)
 }
 
+// A tap in the editor picks the control under it. A zone can fill most of the screen, so a tap on a picked zone's empty
+// area lets it go.
+func selectionAfterTap(on control: TouchControl?, selected: Int?) -> Int? {
+    guard let control else { return nil }
+    return control.hasArea && control.id == selected ? nil : control.id
+}
+
 // What a stick's target needs: keys move it with W, A, S and D until others are chosen.
 func settingTarget(_ target: StickTarget, on control: TouchControl) -> TouchControl {
     var changed = control
