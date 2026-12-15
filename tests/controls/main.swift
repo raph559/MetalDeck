@@ -509,6 +509,8 @@ private func checkMenuDetection() {
     engine(captured: false, cursorShown: false)
     engine(captured: false, cursorShown: true)
     check(hiding.shown && kept == [4000], "a strategy game hiding its cursor through an intro is no game that aims")
+    engine(captured: true, cursorShown: true)
+    check(hiding.shown && kept == [4000], "nor one whose popup or drag grabs the pointer with its cursor drawn")
 
     hiding.gameChanged(4000)
     engine(captured: false, cursorShown: true)
@@ -525,6 +527,25 @@ private func checkMenuDetection() {
     engine(captured: false, cursorShown: true)
     engine(captured: true, cursorShown: false)
     check(!hiding.shown, "hidden by hand in play, they stay hidden after a menu")
+
+    hiding.choose(shown: true)
+    hiding.gameStarted(4000)
+    check(hiding.shown && hiding.choice == nil && hiding.pointer == .unknown,
+          "the same game started again forgets the last start's choice and pointer")
+
+    // A menu held open by a key, as GMod's spawn menu on Q: hiding would let the key go and close the menu.
+    engine(captured: true, cursorShown: false)
+    hiding.holdingChanged(true)
+    engine(captured: false, cursorShown: true)
+    check(hiding.shown, "a finger holding a control keeps them while the game shows a free cursor")
+    hiding.holdingChanged(false)
+    check(!hiding.shown, "they go as it lifts, if the cursor is still free")
+    engine(captured: true, cursorShown: false)
+    hiding.holdingChanged(true)
+    engine(captured: false, cursorShown: true)
+    engine(captured: true, cursorShown: false)
+    hiding.holdingChanged(false)
+    check(hiding.shown, "a menu closed before the finger lifts leaves them shown")
 
     hiding.gameChanged(nil)
     engine(captured: true, cursorShown: false)

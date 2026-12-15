@@ -10,9 +10,13 @@ The engine knows two facts about the game's pointer: whether a program captured 
 the cursor it draws is all transparent. A game's menu shows a free cursor, and play captures the pointer.
 
 - **The rule.** The controls go while the game leaves the pointer free with a cursor drawn, if that game has taken
-  the pointer at least once. MetalDeck keeps the games seen taking it from one start to the next.
+  the pointer to aim at least once: captured with its cursor hidden. MetalDeck keeps the games seen aiming from one
+  start to the next, and never forgets one; the switch below covers a game kept wrongly.
 - **Strategy games** never take the pointer and always show their cursor, so they keep their controls. A cursor hidden
-  through an intro is no capture, which is why the two facts come apart.
+  through an intro is no capture, and a popup or a drag that grabs the pointer with its cursor drawn is no aiming,
+  which is why the two facts come apart.
+- **A finger holding a control** keeps the controls, and the rule is weighed again as the last finger lifts. Hiding
+  them lets go of what they hold, and letting go of a key can close the menu it holds open, as GMod's spawn menu on Q.
 - **Pad-driven menus**, with no cursor drawn and the pointer free, keep the controls, so the d-pad can walk them.
 - **Before the engine says anything**, and in a game's first menu before it ever took the pointer, the controls show.
 - **Options left aside.**
@@ -24,8 +28,8 @@ the cursor it draws is all transparent. A game's menu shows a free cursor, and p
 Over a game whose controls the mode shows, Quick settings' Controls tab has a Hide on-screen controls switch.
 
 - It shows whether the controls are hidden over the game. Changing it hides or shows them, whatever the detection says.
-- The choice holds until it is changed or the game ends. The next start never begins with controls hidden by a choice
-  left from before.
+- The choice holds until it is changed or the game ends. The next start, of the same game too, never begins with
+  controls hidden by a choice left from before: the choice and the pointer go as a game starts.
 - Choosing what the detection would show gives the say back to it, so showing the controls again after hiding them
   for a while brings the detection back.
 - The mode's Off stays the lasting way to hide them in every game.

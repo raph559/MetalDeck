@@ -14,6 +14,9 @@ final class TouchControlsView: UIView {
     var note: ((String) -> Void)?
     // A tap on a floating or swipe stick's area, meant for the game: the screen under the controls takes it.
     var passTap: ((UITouch, UIEvent?) -> Void)?
+    // A finger came to hold a control, or the last one lifted.
+    var holdingChanged: ((Bool) -> Void)?
+    private var holding = false
     private(set) var layout = TouchLayout(controls: [])
     // The view's bounds and safe area, and the scale the controls take on them.
     private(set) var screen = TouchScreen(bounds: .zero)
@@ -304,6 +307,10 @@ final class TouchControlsView: UIView {
         sent = frame
         send(events)
         follow(sent.moving || swipeHeld)
+        if holds.isEmpty == holding {
+            holding = !holds.isEmpty
+            holdingChanged?(holding)
+        }
     }
 
     // A swipe stick on the controller's sticks, held: it is driven at the display's rate, so it centres as the finger

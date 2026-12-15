@@ -91,6 +91,7 @@ final class TouchControls: ObservableObject {
         }
         overlay.note = { [weak self] line in self?.log?("MetalDeck: on-screen controls: \(line)") }
         overlay.passTap = { [weak session] touch, event in session?.passTap(touch, event: event) }
+        overlay.holdingChanged = { [weak self] holding in self?.holdingChanged(holding) }
         pad.$connected
             .sink { [weak self] connected in
                 guard let self, connected != self.controllerConnected else { return }
@@ -167,17 +168,32 @@ final class TouchControls: ObservableObject {
         }
     }
 
-    // What the engine says of the game's pointer: a game seen taking it is kept, and its controls go while it shows a
-    // free cursor.
+    // A game started, the same one again too: what was chosen or seen over its last start goes.
+    func gameStarted(_ game: UInt32) {
+        hiding.gameStarted(game)
+    }
+
+    // What the engine says of the game's pointer: a game seen taking it to aim is kept, and its controls go while it
+    // shows a free cursor.
     func pointerChanged(captured: Bool, cursorShown: Bool) {
         let wasShown = hiding.shown
         if hiding.pointerChanged(GamePointer(captured: captured, cursorShown: cursorShown)), let game {
             UserDefaults.standard.set(hiding.aimingGames.sorted().map(Int.init), forKey: Self.aimingKey)
-            log?("MetalDeck: on-screen controls: game \(game) took the pointer, so they go while it shows a free cursor")
+            log?("MetalDeck: on-screen controls: game \(game) took the pointer to aim, so they go while it shows a free "
+                 + "cursor")
         }
+        hidingChanged(from: wasShown)
+    }
+
+    private func holdingChanged(_ holding: Bool) {
+        let wasShown = hiding.shown
+        hiding.holdingChanged(holding)
+        hidingChanged(from: wasShown)
+    }
+
+    private func hidingChanged(from wasShown: Bool) {
         guard hiding.shown != wasShown else { return }
-        log?("MetalDeck: on-screen controls " + (hiding.shown ? "back as the game takes the pointer or hides its cursor"
-                                                              : "go while the game shows a free cursor"))
+        log?("MetalDeck: on-screen controls " + (hiding.shown ? "back over the game" : "go while the game shows a free cursor"))
         objectWillChange.send()
         changed?()
         update()

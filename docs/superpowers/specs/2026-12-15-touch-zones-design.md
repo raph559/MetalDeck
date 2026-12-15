@@ -50,7 +50,7 @@ coordinator then kept the zones to the controller layout and settled the log and
 ### Swipe mode
 
 A stick's mode (fixed, floating, swipe) is stored as `mode`. The `floating` flag stays beside it, true for floating
-and swipe sticks. v3 files load unchanged, and an older MetalDeck reads a swipe stick as floating.
+and swipe sticks. v3 files load with their sticks' modes unchanged, and an older MetalDeck reads a swipe stick as floating.
 
 - **Target mouse.** Each finger movement goes out at once as relative mouse motion: the finger's points × the X
   screen's pixels per point × 2 × the stick's sensitivity. Fractions of a pixel carry over.

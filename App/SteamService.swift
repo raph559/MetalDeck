@@ -686,6 +686,7 @@ final class SteamService: ObservableObject {
     private func reveal(_ game: Game) {
         guard launching == game.id, !stopAsked, !closingFailedLaunch else { return }
         launching = nil
+        TouchControls.shared.gameStarted(game.id)
         playing = game.id
         session.mode = .game
         root?.showScreen(true, animated: true)

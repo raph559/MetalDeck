@@ -6,6 +6,10 @@
 
 **Status:** Built on branch `ui/touch-controls`. Tasks 1–6 are the plan as first written, with the final values. Tasks 7–13 came from review, from the coordinator's calls and from the user's request for taps in zones.
 
+**Later:** the stick's Speed became Sensitivity, and its 100% now does what the speed of 2 below did: full tilt at 450
+points a second, the mouse at 2800 pixels a second, two X pixels per swipe pixel. The numbers below are this plan's own,
+in the first units. See the spec's Sensitivity section.
+
 **Architecture:** A stick's mode is a stored `StickMode`. The swipe math is Foundation-only, in `App/TouchInput.swift`, so the tracked Linux checks cover it. The defaults, the touch routing and the editor's rules stay in their Foundation files. `TouchControlsView` and `TouchControlView` only apply the result.
 
 **Tech Stack:** Swift 5 (Foundation, UIKit), Objective-C for the session screen, `tests/swift.py controls` on Linux (WSL), and `python3 tools/package.py --check` for the iOS compile.

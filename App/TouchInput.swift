@@ -486,26 +486,34 @@ func touchControlsShown(mode: TouchControlsMode, controllerConnected: Bool, game
     }
 }
 
-// What the game in front does with the pointer, as the engine says: it took it to aim, it leaves it free with no
-// cursor drawn, or with one drawn. Nothing is known until the engine says.
+// What the game in front does with the pointer, as the engine says: it took it with its cursor hidden to aim, or
+// with a cursor drawn, as a popup or a drag does; or it leaves it free, with no cursor drawn or with one. Nothing is
+// known until the engine says.
 enum GamePointer: Equatable {
-    case unknown, captured, hidden, free
+    case unknown, aiming, grabbed, hidden, free
 
     init(captured: Bool, cursorShown: Bool) {
-        self = captured ? .captured : cursorShown ? .free : .hidden
+        switch (captured, cursorShown) {
+        case (true, false): self = .aiming
+        case (true, true): self = .grabbed
+        case (false, false): self = .hidden
+        case (false, true): self = .free
+        }
     }
 }
 
 // Whether the controls show over the game in front, as far as that game goes. MetalDeck hides them while a game that
 // once took the pointer to aim leaves it free with a cursor drawn, its menus, and shows them again as it takes it back.
-// A game that never took it keeps them, as a strategy game whose cursor always shows, and so does a cursor hidden and
-// free, as a menu walked with the pad. The player's choice comes first; it holds until it is changed or the game ends,
-// and choosing what MetalDeck would show gives the say back to MetalDeck.
+// A game that never aimed keeps them, as a strategy game whose cursor always shows, and so does a cursor hidden and
+// free, as a menu walked with the pad. They stay while a finger holds one of them, since letting go of a key can close
+// the menu it holds open. The player's choice comes first; it holds until it is changed or the game ends, and choosing
+// what MetalDeck would show gives the say back to MetalDeck.
 struct MenuHiding {
     // The games seen taking the pointer, kept from one start to the next.
     private(set) var aimingGames: Set<UInt32>
     private(set) var game: UInt32?
     private(set) var pointer = GamePointer.unknown
+    private(set) var holding = false
     // Shown or hidden by hand.
     private(set) var choice: Bool?
 
@@ -514,7 +522,7 @@ struct MenuHiding {
     }
 
     var detectedShown: Bool {
-        guard pointer == .free, let game else { return true }
+        guard pointer == .free, !holding, let game else { return true }
         return !aimingGames.contains(game)
     }
 
@@ -522,15 +530,24 @@ struct MenuHiding {
 
     mutating func gameChanged(_ game: UInt32?) {
         guard game != self.game else { return }
+        gameStarted(game)
+    }
+
+    // A game started, the same one again too: nothing is known of its pointer and nothing was chosen.
+    mutating func gameStarted(_ game: UInt32?) {
         self.game = game
         pointer = .unknown
         choice = nil
     }
 
+    mutating func holdingChanged(_ holding: Bool) {
+        self.holding = holding
+    }
+
     // Whether the game in front joined the games that aim, to keep.
     mutating func pointerChanged(_ pointer: GamePointer) -> Bool {
         self.pointer = pointer
-        guard pointer == .captured, let game else { return false }
+        guard pointer == .aiming, let game else { return false }
         return aimingGames.insert(game).inserted
     }
 
