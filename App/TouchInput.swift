@@ -167,6 +167,32 @@ struct SwipeTracker {
     }
 }
 
+// A game's touches on its swipe sticks, for the log in place of a line per touch: whether a touch is the first on its
+// target, and one line per target when the game ends or the layout changes.
+struct SwipeTally {
+    private var touches: [StickTarget: (count: Int, seconds: Double)] = [:]
+
+    mutating func begin(_ target: StickTarget) -> Bool {
+        let first = touches[target] == nil
+        touches[target, default: (0, 0)].count += 1
+        return first
+    }
+
+    mutating func end(_ target: StickTarget, seconds: Double) {
+        touches[target, default: (0, 0)].seconds += max(seconds, 0)
+    }
+
+    mutating func flush() -> [String] {
+        defer { touches = [:] }
+        return StickTarget.allCases.compactMap { target in
+            guard let tally = touches[target] else { return nil }
+            let count = tally.count == 1 ? "1 touch" : "\(tally.count) touches"
+            return "swipe stick on the \(target.title.lowercased()): \(count), "
+                + String(format: "%.1f s in all", tally.seconds)
+        }
+    }
+}
+
 // A swipe on the mouse moves it as far as the finger goes, in the X screen's pixels, times the stick's speed.
 func swipeMouseMotion(dx: Double, dy: Double, pixelsPerPoint: Double, speed: Double) -> (x: Double, y: Double) {
     (dx * pixelsPerPoint * speed, dy * pixelsPerPoint * speed)

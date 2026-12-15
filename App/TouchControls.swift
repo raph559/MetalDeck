@@ -109,6 +109,7 @@ final class TouchControls: ObservableObject {
     // What is in front: a game with nothing over it, which game, and Steam's rule for it.
     func gameChanged(free: Bool, game: UInt32?, steam: TouchFamily) {
         guard free != gameFree || game != self.game || steam != steamFamily else { return }
+        if game != self.game { overlay.flushSwipes() }
         gameFree = free
         self.game = game
         steamFamily = steam

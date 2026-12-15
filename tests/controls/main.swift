@@ -268,6 +268,21 @@ private func checkSwipe() {
           && carry.move(dx: 0, dy: 0) == (0, 0), "a swipe's fractions of a pixel add up, none lost")
 }
 
+private func checkSwipeTally() {
+    var tally = SwipeTally()
+    check(tally.flush().isEmpty, "a game without swipes logs nothing")
+    check(tally.begin(.rightStick), "the game's first swipe on the right stick is logged")
+    tally.end(.rightStick, seconds: 0.5)
+    check(!tally.begin(.rightStick), "the next swipes on it aren't")
+    tally.end(.rightStick, seconds: 1)
+    check(tally.begin(.mouse), "the first swipe on another target is")
+    tally.end(.mouse, seconds: 0.4)
+    check(tally.flush() == ["swipe stick on the right stick: 2 touches, 1.5 s in all",
+                            "swipe stick on the mouse: 1 touch, 0.4 s in all"],
+          "when the game ends, one line per target with its touches and their time")
+    check(tally.flush().isEmpty && tally.begin(.rightStick), "the next game counts from nothing")
+}
+
 private func checkRouting() {
     let place = TouchPlacement(h: .start, x: 150, v: .end, y: 150)
     var zone = TouchControl(id: 1, kind: .stick, place: place, width: 300, height: 300)
@@ -401,6 +416,7 @@ checkReleaseAndReentry()
 checkPointer()
 try checkModes()
 checkSwipe()
+checkSwipeTally()
 checkRouting()
 checkZones()
 checkEditor()

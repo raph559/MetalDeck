@@ -10,7 +10,7 @@ final class TouchControlsView: UIView {
     var keyboardToggled: (() -> Void)?
     // The X screen's pixels in a point, for a swipe on the mouse.
     var xPixelsPerPoint: (() -> Double)?
-    // A line for the log as a swipe stick starts and ends a touch.
+    // A line for the log: a game's first touch on a swipe stick, and its touches in all when it ends.
     var note: ((String) -> Void)?
     private(set) var layout = TouchLayout(controls: [])
     // The view's bounds and safe area, and the scale the controls take on them.
@@ -28,6 +28,7 @@ final class TouchControlsView: UIView {
     private var swipes: [Int: SwipeTracker] = [:]
     private var swipeStarts: [Int: TimeInterval] = [:]
     private var swipeCarry = MotionCarry()
+    private var swipeTally = SwipeTally()
     private var link: CADisplayLink?
     private var lastTick: CFTimeInterval = 0
     private let impact = UIImpactFeedbackGenerator(style: .light)
@@ -52,6 +53,7 @@ final class TouchControlsView: UIView {
     required init?(coder: NSCoder) { nil }
 
     func apply(_ layout: TouchLayout) {
+        flushSwipes()
         releaseAll()
         self.layout = layout
         for view in views.values { view.removeFromSuperview() }
@@ -126,7 +128,9 @@ final class TouchControlsView: UIView {
                 if control.swipes {
                     swipes[control.id, default: SwipeTracker()].begin(at: point, time: touch.timestamp)
                     swipeStarts[control.id] = touch.timestamp
-                    note?("swipe stick on the \(control.target.title.lowercased()): touch began")
+                    if swipeTally.begin(control.target) {
+                        note?("swipe stick on the \(control.target.title.lowercased()): first touch of the game")
+                    }
                 } else {
                     tap(0.45)
                 }
@@ -176,12 +180,16 @@ final class TouchControlsView: UIView {
                     swipes[hold.control] = nil
                     swipeCarry.reset()
                     let seconds = touch.timestamp - (swipeStarts.removeValue(forKey: hold.control) ?? touch.timestamp)
-                    note?("swipe stick on the \(control.target.title.lowercased()): touch ended after "
-                          + String(format: "%.1f s", seconds))
+                    swipeTally.end(control.target, seconds: seconds)
                 }
             }
         }
         refresh()
+    }
+
+    // The game ended or the layout changed: its swipe touches go to the log.
+    func flushSwipes() {
+        for line in swipeTally.flush() { note?(line) }
     }
 
     // Everything let go: the controls hide, a menu opens, a controller connects, MetalDeck leaves the screen.
