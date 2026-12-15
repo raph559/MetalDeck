@@ -338,7 +338,10 @@ final class TouchEditorCanvas: UIView, UIGestureRecognizerDelegate {
                 let frame = view.frame.insetBy(dx: -6, dy: -6)
                 let corner = isRound(view.control) ? CGPoint(x: frame.midX + frame.width * 0.354, y: frame.midY + frame.height * 0.354)
                     : CGPoint(x: frame.maxX, y: frame.maxY)
-                self.handle.center = corner
+                // A zone flush with the screen's corner keeps its handle on the screen.
+                let inset = self.bounds.insetBy(dx: 22, dy: 22)
+                self.handle.center = CGPoint(x: min(max(corner.x, inset.minX), inset.maxX),
+                                             y: min(max(corner.y, inset.minY), inset.maxY))
             }
             self.handle.alpha = view == nil ? 0 : 1
         }
