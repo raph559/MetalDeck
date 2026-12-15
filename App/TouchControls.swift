@@ -87,6 +87,7 @@ final class TouchControls: ObservableObject {
             session.map { pixelsPerPoint(xScreen: $0.xScreenSize, shown: $0.shownScreenSize) } ?? 1
         }
         overlay.note = { [weak self] line in self?.log?("MetalDeck: on-screen controls: \(line)") }
+        overlay.passTap = { [weak session] touch, event in session?.passTap(touch, event: event) }
         pad.$connected
             .sink { [weak self] connected in
                 guard let self, connected != self.controllerConnected else { return }

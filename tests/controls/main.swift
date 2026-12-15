@@ -283,6 +283,71 @@ private func checkSwipeTally() {
     check(tally.flush().isEmpty && tally.begin(.rightStick), "the next game counts from nothing")
 }
 
+private func checkZoneTouch() {
+    var tap = ZoneTouch()
+    tap.down(at: CGPoint(x: 100, y: 100), time: 0, slop: 10)
+    tap.update(to: CGPoint(x: 104, y: 103), time: 0.1)
+    check(!tap.stick, "a finger within the slop and the tap time may be a tap: the stick sends nothing")
+    check(tap.up(at: CGPoint(x: 104, y: 103), time: 0.2), "a short touch that stays put is a tap for the game")
+
+    var drag = ZoneTouch()
+    drag.down(at: .zero, time: 0, slop: 10)
+    drag.update(to: CGPoint(x: 12, y: 0), time: 0.05)
+    check(drag.stick && !drag.clicking, "a finger past the slop is the stick's at once")
+    check(!drag.up(at: CGPoint(x: 12, y: 0), time: 0.1), "a drag is no tap")
+    var flick = ZoneTouch()
+    flick.down(at: .zero, time: 0, slop: 10)
+    check(!flick.up(at: CGPoint(x: 0, y: 15), time: 0.1), "a quick flick past the slop is no tap")
+    var held = ZoneTouch()
+    held.down(at: .zero, time: 0, slop: 10)
+    held.update(to: .zero, time: 0.3)
+    check(held.stick && !held.up(at: .zero, time: 0.4), "a finger held past the tap time is the stick's, no tap")
+
+    var double = ZoneTouch()
+    double.down(at: .zero, time: 0, slop: 10)
+    check(double.up(at: .zero, time: 0.1), "the first tap of a double tap goes to the game")
+    double.down(at: .zero, time: 0.3, slop: 10)
+    check(!double.clicking, "the second touch doesn't click while it could still be a tap")
+    double.update(to: .zero, time: 0.6)
+    check(double.stick && double.clicking, "the second touch, held, presses the stick's click")
+    check(!double.up(at: .zero, time: 1), "and is no tap when it lifts")
+    var moved = ZoneTouch()
+    moved.down(at: .zero, time: 0, slop: 10)
+    _ = moved.up(at: .zero, time: 0.1)
+    moved.down(at: .zero, time: 0.2, slop: 10)
+    moved.update(to: CGPoint(x: 20, y: 0), time: 0.25)
+    check(moved.clicking, "the second touch moving the stick holds its click at once")
+
+    var twice = ZoneTouch()
+    twice.down(at: .zero, time: 0, slop: 10)
+    _ = twice.up(at: .zero, time: 0.1)
+    twice.down(at: .zero, time: 0.2, slop: 10)
+    check(twice.up(at: .zero, time: 0.3) && !twice.clicking, "a quick second tap is a tap too: a double click in the game")
+    var late = ZoneTouch()
+    late.down(at: .zero, time: 0, slop: 10)
+    _ = late.up(at: .zero, time: 0.1)
+    late.down(at: .zero, time: 0.5, slop: 10)
+    late.update(to: .zero, time: 0.9)
+    check(late.stick && !late.clicking, "a touch landing long after a tap is no double tap")
+    var afterDrag = ZoneTouch()
+    afterDrag.down(at: .zero, time: 0, slop: 10)
+    _ = afterDrag.up(at: CGPoint(x: 30, y: 0), time: 0.1)
+    afterDrag.down(at: .zero, time: 0.2, slop: 10)
+    afterDrag.update(to: .zero, time: 0.6)
+    check(!afterDrag.clicking, "after a drag, the next touch is no double tap")
+
+    var floating = TouchControl(id: 1, kind: .stick, place: TouchPlacement(h: .start, x: 150, v: .end, y: 150),
+                                width: 300, height: 300)
+    floating.mode = .floating
+    check(zoneTapSlop(floating, scale: 1) == 6, "a tap on a floating stick stays within its dead zone")
+    floating.deadZone = 0
+    check(zoneTapSlop(floating, scale: 1) == 4, "even a stick without a dead zone lets a tap shake a little")
+    var swiping = floating
+    swiping.mode = .swipe
+    swiping.target = .rightStick
+    check(zoneTapSlop(swiping, scale: 1.25) == 10, "a tap on a swipe stick stays within 10 points")
+}
+
 private func checkRouting() {
     let place = TouchPlacement(h: .start, x: 150, v: .end, y: 150)
     var zone = TouchControl(id: 1, kind: .stick, place: place, width: 300, height: 300)
@@ -426,6 +491,7 @@ checkPointer()
 try checkModes()
 checkSwipe()
 checkSwipeTally()
+checkZoneTouch()
 checkRouting()
 checkZones()
 checkEditor()

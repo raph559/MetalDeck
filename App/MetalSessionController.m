@@ -320,6 +320,12 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     return _screen.gpuFrames;
 }
 
+- (void)passTap:(UITouch *)touch event:(UIEvent *)event {
+    NSSet<UITouch *> *touches = [NSSet setWithObject:touch];
+    [_screen touchesBegan:touches withEvent:event];
+    [_screen touchesEnded:touches withEvent:event];
+}
+
 - (CGSize)xScreenSize {
     return _screen.frameSize;
 }

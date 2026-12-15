@@ -101,6 +101,9 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // Frames the game presented from the GPU so far, and X11 frames received from the X server.
 @property(nonatomic, readonly) uint64_t gameFrames;
 @property(nonatomic, readonly) uint64_t xFrames;
+// A tap the on-screen controls took on a stick's area but leave to the game: the screen takes it as its own touch, the
+// pointer going there and the left button clicking.
+- (void)passTap:(UITouch *)touch event:(nullable UIEvent *)event NS_SWIFT_NAME(passTap(_:event:));
 // The X screen's size in pixels, zero before its first frame, and the size in points of the view showing it.
 @property(nonatomic, readonly) CGSize xScreenSize;
 @property(nonatomic, readonly) CGSize shownScreenSize;

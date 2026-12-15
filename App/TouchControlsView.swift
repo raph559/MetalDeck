@@ -12,6 +12,8 @@ final class TouchControlsView: UIView {
     var xPixelsPerPoint: (() -> Double)?
     // A line for the log: a game's first touch on a swipe stick, and its touches in all when it ends.
     var note: ((String) -> Void)?
+    // A tap on a floating or swipe stick's area, meant for the game: the screen under the controls takes it.
+    var passTap: ((UITouch, UIEvent?) -> Void)?
     private(set) var layout = TouchLayout(controls: [])
     // The view's bounds and safe area, and the scale the controls take on them.
     private(set) var screen = TouchScreen(bounds: .zero)
@@ -29,6 +31,7 @@ final class TouchControlsView: UIView {
     private var swipeStarts: [Int: TimeInterval] = [:]
     private var swipeCarry = MotionCarry()
     private var swipeTally = SwipeTally()
+    private var zoneTouches: [Int: ZoneTouch] = [:]
     private var link: CADisplayLink?
     private var lastTick: CFTimeInterval = 0
     private let impact = UIImpactFeedbackGenerator(style: .light)
@@ -123,16 +126,21 @@ final class TouchControlsView: UIView {
                 // A stick follows one finger; another landing on it does nothing.
                 guard !holds.values.contains(where: { $0.control == control.id }) else { continue }
                 let origin = control.hasArea ? point : view.center
-                if taps[control.id, default: DoubleTap()].down(at: touch.timestamp) { clicking.insert(control.id) }
                 holds[ObjectIdentifier(touch)] = Hold(control: control.id, location: point, origin: origin)
+                if control.hasArea {
+                    zoneTouches[control.id, default: ZoneTouch()].down(at: point, time: touch.timestamp,
+                                                                       slop: zoneTapSlop(control, scale: screen.scale))
+                    // A finger that stays put is the stick's once the tap time is over: a double tap's click starts.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + DoubleTap.tapLength + 0.01) { [weak self] in
+                        self?.settleZones()
+                    }
+                } else {
+                    if taps[control.id, default: DoubleTap()].down(at: touch.timestamp) { clicking.insert(control.id) }
+                    tap(0.45)
+                }
                 if control.swipes {
                     swipes[control.id, default: SwipeTracker()].begin(at: point, time: touch.timestamp)
                     swipeStarts[control.id] = touch.timestamp
-                    if swipeTally.begin(control.target) {
-                        note?("swipe stick on the \(control.target.title.lowercased()): first touch of the game")
-                    }
-                } else {
-                    tap(0.45)
                 }
             } else {
                 holds[ObjectIdentifier(touch)] = Hold(control: control.id, location: point, origin: view.center)
@@ -147,8 +155,9 @@ final class TouchControlsView: UIView {
             guard var hold = holds[ObjectIdentifier(touch)] else { continue }
             let previous = hold.location
             hold.location = touch.location(in: self)
-            if let control = layout.control(hold.control), control.swipes {
-                swipe(control, from: previous, to: hold.location, origin: hold.origin, time: touch.timestamp)
+            if let control = layout.control(hold.control), control.hasArea {
+                zoneTouches[control.id]?.update(to: hold.location, time: touch.timestamp)
+                if control.swipes { swipe(control, from: previous, to: hold.location, time: touch.timestamp) }
             }
             // A finger sliding from one button onto another presses that one instead.
             if layout.control(hold.control)?.kind == .button, let other = control(at: hold.location),
@@ -162,27 +171,47 @@ final class TouchControlsView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        end(touches)
+        end(touches, event: event, cancelled: false)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        end(touches)
+        end(touches, event: event, cancelled: true)
     }
 
-    private func end(_ touches: Set<UITouch>) {
+    private func end(_ touches: Set<UITouch>, event: UIEvent?, cancelled: Bool) {
         for touch in touches {
-            guard let hold = holds.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
-            if let control = layout.control(hold.control), control.kind == .stick {
+            guard let hold = holds.removeValue(forKey: ObjectIdentifier(touch)),
+                  let control = layout.control(hold.control), control.kind == .stick else { continue }
+            clicking.remove(hold.control)
+            armsHeld[hold.control] = nil
+            var tapped = false
+            if !control.hasArea {
                 taps[hold.control]?.up(at: touch.timestamp)
-                clicking.remove(hold.control)
-                armsHeld[hold.control] = nil
-                if control.swipes {
-                    swipes[hold.control] = nil
-                    swipeCarry.reset()
-                    let seconds = touch.timestamp - (swipeStarts.removeValue(forKey: hold.control) ?? touch.timestamp)
-                    swipeTally.end(control.target, seconds: seconds)
-                }
+            } else if cancelled {
+                zoneTouches[hold.control] = nil
+            } else if zoneTouches[hold.control]?.up(at: touch.location(in: self), time: touch.timestamp) == true {
+                tapped = true
+                passTap?(touch, event)
             }
+            guard control.swipes else { continue }
+            swipes[hold.control] = nil
+            swipeCarry.reset()
+            let seconds = touch.timestamp - (swipeStarts.removeValue(forKey: hold.control) ?? touch.timestamp)
+            if !tapped {
+                if swipeTally.begin(control.target) {
+                    note?("swipe stick on the \(control.target.title.lowercased()): first touch of the game")
+                }
+                swipeTally.end(control.target, seconds: seconds)
+            }
+        }
+        refresh()
+    }
+
+    // The fingers on stick areas, as time passes: one held past the tap time is the stick's.
+    private func settleZones() {
+        let now = CACurrentMediaTime()
+        for hold in holds.values where layout.control(hold.control)?.hasArea == true {
+            zoneTouches[hold.control]?.update(to: hold.location, time: now)
         }
         refresh()
     }
@@ -199,6 +228,7 @@ final class TouchControlsView: UIView {
         clicking = []
         armsHeld = [:]
         taps = [:]
+        zoneTouches = [:]
         swipes = [:]
         swipeStarts = [:]
         swipeCarry.reset()
@@ -283,15 +313,14 @@ final class TouchControlsView: UIView {
         holds.values.contains { hold in layout.control(hold.control).map { $0.swipes && $0.target != .mouse } ?? false }
     }
 
-    // A swipe stick's finger moved: the mouse follows it at once; a stick's tracker takes the sample for the next
-    // refresh. Past 8 points the touch is no tap.
-    private func swipe(_ control: TouchControl, from previous: CGPoint, to point: CGPoint, origin: CGPoint,
-                       time: TimeInterval) {
-        if hypot(point.x - origin.x, point.y - origin.y) >= 8 { taps[control.id]?.move() }
+    // A swipe stick's finger moved: a stick's tracker takes the sample for the next refresh; the mouse follows the
+    // finger at once, once the touch is no tap.
+    private func swipe(_ control: TouchControl, from previous: CGPoint, to point: CGPoint, time: TimeInterval) {
         guard control.target == .mouse else {
             swipes[control.id]?.move(to: point, time: time)
             return
         }
+        guard zoneTouches[control.id]?.stick == true else { return }
         let motion = swipeMouseMotion(dx: Double(point.x - previous.x), dy: Double(point.y - previous.y),
                                       pixelsPerPoint: xPixelsPerPoint?() ?? 1, speed: control.speed)
         let step = swipeCarry.move(dx: motion.x, dy: motion.y)
@@ -299,9 +328,12 @@ final class TouchControlsView: UIView {
     }
 
     private func drive(_ control: TouchControl, finger: Hold, view: TouchControlView, frame: inout TouchFrame) {
-        let clicked = clicking.contains(control.id)
+        // A finger on a stick's area that may still be a tap for the game moves nothing.
+        let zone = control.hasArea ? zoneTouches[control.id] : nil
+        let live = zone?.stick ?? true
+        let clicked = zone?.clicking ?? clicking.contains(control.id)
         if control.swipes {
-            if control.target != .mouse, let tracker = swipes[control.id] {
+            if live, control.target != .mouse, let tracker = swipes[control.id] {
                 let tilt = tracker.deflection(at: CACurrentMediaTime(), speed: control.speed)
                 frame.move(control.target, x: tilt.x, y: tilt.y)
             }
@@ -313,19 +345,21 @@ final class TouchControlsView: UIView {
         let dx = Double(finger.location.x - finger.origin.x), dy = Double(finger.location.y - finger.origin.y)
         let position = stickPosition(dx: dx, dy: dy, radius: radius, deadZone: control.deadZone)
         if position.x != 0 || position.y != 0 { taps[control.id]?.move() }
-        switch control.target {
-        case .leftStick, .rightStick:
-            frame.move(control.target, x: position.x, y: position.y)
-        case .dpad, .keys:
-            let arms = stickArms(x: position.x, y: position.y, held: armsHeld[control.id] ?? Arms())
-            armsHeld[control.id] = arms
-            let outputs: [[TouchOutput]] = control.target == .dpad
-                ? [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
-                : control.keys.map { [.key($0)] }
-            frame.press(arms: arms, outputs: outputs)
-        case .mouse:
-            let velocity = mouseVelocity(x: position.x, y: position.y, speed: control.speed)
-            frame.moveMouse(x: velocity.x, y: velocity.y)
+        if live {
+            switch control.target {
+            case .leftStick, .rightStick:
+                frame.move(control.target, x: position.x, y: position.y)
+            case .dpad, .keys:
+                let arms = stickArms(x: position.x, y: position.y, held: armsHeld[control.id] ?? Arms())
+                armsHeld[control.id] = arms
+                let outputs: [[TouchOutput]] = control.target == .dpad
+                    ? [[.pad(.up)], [.pad(.down)], [.pad(.left)], [.pad(.right)]]
+                    : control.keys.map { [.key($0)] }
+                frame.press(arms: arms, outputs: outputs)
+            case .mouse:
+                let velocity = mouseVelocity(x: position.x, y: position.y, speed: control.speed)
+                frame.moveMouse(x: velocity.x, y: velocity.y)
+            }
         }
         if clicked { frame.press(control.outputs) }
         let origin = convert(finger.origin, to: view)
@@ -374,7 +408,7 @@ final class TouchControlsView: UIView {
     @objc private func tick(_ link: CADisplayLink) {
         let seconds = lastTick == 0 ? link.duration : min(link.timestamp - lastTick, 0.05)
         lastTick = link.timestamp
-        if swipeHeld { refresh() }
+        if swipeHeld { settleZones() }
         let step = carry.step(vx: sent.motionX, vy: sent.motionY, seconds: seconds)
         MDTouchMouseMotion(step.dx, step.dy)
     }
