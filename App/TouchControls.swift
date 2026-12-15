@@ -8,6 +8,7 @@ final class TouchControls: ObservableObject {
     static let shared = TouchControls()
     private static let modeKey = "touchControls"
     private static let hapticsKey = "touchControlsHaptics"
+    private static let aimingKey = "touchControlsAimingGames"
 
     private static var layoutsURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -26,7 +27,8 @@ final class TouchControls: ObservableObject {
     // Steam's rule for the game in front; the player's choice for it comes first.
     private var steamFamily = TouchFamily.controller
     private var shown = false
-    private var hiding = MenuHiding()
+    private var hiding = MenuHiding(aimingGames: Set((UserDefaults.standard.array(forKey: TouchControls.aimingKey)
+            as? [Int] ?? []).compactMap { UInt32(exactly: $0) }))
     private var shownScope: TouchLayoutScope?
     private var cancellables: Set<AnyCancellable> = []
     // The layout editor, over everything while it is open.
@@ -163,6 +165,22 @@ final class TouchControls: ObservableObject {
             changed?()
             update()
         }
+    }
+
+    // What the engine says of the game's pointer: a game seen taking it is kept, and its controls go while it shows a
+    // free cursor.
+    func pointerChanged(captured: Bool, cursorShown: Bool) {
+        let wasShown = hiding.shown
+        if hiding.pointerChanged(GamePointer(captured: captured, cursorShown: cursorShown)), let game {
+            UserDefaults.standard.set(hiding.aimingGames.sorted().map(Int.init), forKey: Self.aimingKey)
+            log?("MetalDeck: on-screen controls: game \(game) took the pointer, so they go while it shows a free cursor")
+        }
+        guard hiding.shown != wasShown else { return }
+        log?("MetalDeck: on-screen controls " + (hiding.shown ? "back as the game takes the pointer or hides its cursor"
+                                                              : "go while the game shows a free cursor"))
+        objectWillChange.send()
+        changed?()
+        update()
     }
 
     func update() {

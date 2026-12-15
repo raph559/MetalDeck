@@ -476,6 +476,61 @@ private func checkHiding() {
     check(hiding.shown, "another game in front starts shown")
 }
 
+// The engine's handler, faked: what it would say of the game's pointer, captured and whether its cursor shows.
+private func checkMenuDetection() {
+    var hiding = MenuHiding()
+    var kept: [UInt32] = []
+    func engine(captured: Bool, cursorShown: Bool) {
+        if hiding.pointerChanged(GamePointer(captured: captured, cursorShown: cursorShown)), let game = hiding.game {
+            kept.append(game)
+        }
+    }
+
+    hiding.gameChanged(4000)
+    check(hiding.shown, "before the engine says anything the controls show")
+    engine(captured: false, cursorShown: true)
+    check(hiding.shown, "a game's first menu keeps them, before it ever took the pointer")
+    engine(captured: true, cursorShown: false)
+    check(hiding.shown && kept == [4000], "the game takes the pointer to aim: it is kept as one that does")
+    engine(captured: false, cursorShown: true)
+    check(!hiding.shown, "its menu with a free cursor hides them")
+    engine(captured: false, cursorShown: false)
+    check(hiding.shown, "no cursor shown and the pointer free, as a loading screen or a menu walked with the pad")
+    engine(captured: true, cursorShown: false)
+    check(hiding.shown && kept == [4000], "back in play they show, and the game is kept once")
+
+    var next = MenuHiding(aimingGames: hiding.aimingGames)
+    next.gameChanged(4000)
+    _ = next.pointerChanged(GamePointer(captured: false, cursorShown: true))
+    check(!next.shown, "the next start of a game kept goes without them in its first menu")
+
+    hiding.gameChanged(294100)
+    check(hiding.shown, "another game starts with nothing known of its pointer")
+    engine(captured: false, cursorShown: false)
+    engine(captured: false, cursorShown: true)
+    check(hiding.shown && kept == [4000], "a strategy game hiding its cursor through an intro is no game that aims")
+
+    hiding.gameChanged(4000)
+    engine(captured: false, cursorShown: true)
+    check(!hiding.shown, "MetalDeck hides them over a kept game's menu")
+    hiding.choose(shown: true)
+    engine(captured: true, cursorShown: false)
+    engine(captured: false, cursorShown: true)
+    check(hiding.shown && hiding.choice == true, "shown by hand, they stay over the menus as the game goes on")
+    hiding.choose(shown: false)
+    check(!hiding.shown && hiding.choice == nil, "hidden by hand where MetalDeck hides them, it is MetalDeck's again")
+    engine(captured: true, cursorShown: false)
+    check(hiding.shown, "and they come back in play")
+    hiding.choose(shown: false)
+    engine(captured: false, cursorShown: true)
+    engine(captured: true, cursorShown: false)
+    check(!hiding.shown, "hidden by hand in play, they stay hidden after a menu")
+
+    hiding.gameChanged(nil)
+    engine(captured: true, cursorShown: false)
+    check(hiding.shown && kept == [4000], "with no game known, nothing is kept")
+}
+
 private func checkSensitivity() throws {
     check(TouchValue.speed.title == "Sensitivity", "a stick's speed is its sensitivity, for the mouse and swipes alike")
     check(TouchValue.speed.range == 0.02...5, "the sensitivity runs from 2% to 500%, whole percents at both ends")
@@ -554,6 +609,7 @@ checkZones()
 checkEditor()
 try checkSensitivity()
 checkHiding()
+checkMenuDetection()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)

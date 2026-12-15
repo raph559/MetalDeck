@@ -486,23 +486,55 @@ func touchControlsShown(mode: TouchControlsMode, controllerConnected: Bool, game
     }
 }
 
-// Whether the controls show over the game in front, as far as that game goes: shown unless the player hid them by
-// hand. The player's choice holds until it is changed or the game ends; choosing what MetalDeck would show gives the
-// say back to MetalDeck.
+// What the game in front does with the pointer, as the engine says: it took it to aim, it leaves it free with no
+// cursor drawn, or with one drawn. Nothing is known until the engine says.
+enum GamePointer: Equatable {
+    case unknown, captured, hidden, free
+
+    init(captured: Bool, cursorShown: Bool) {
+        self = captured ? .captured : cursorShown ? .free : .hidden
+    }
+}
+
+// Whether the controls show over the game in front, as far as that game goes. MetalDeck hides them while a game that
+// once took the pointer to aim leaves it free with a cursor drawn, its menus, and shows them again as it takes it back.
+// A game that never took it keeps them, as a strategy game whose cursor always shows, and so does a cursor hidden and
+// free, as a menu walked with the pad. The player's choice comes first; it holds until it is changed or the game ends,
+// and choosing what MetalDeck would show gives the say back to MetalDeck.
 struct MenuHiding {
+    // The games seen taking the pointer, kept from one start to the next.
+    private(set) var aimingGames: Set<UInt32>
     private(set) var game: UInt32?
+    private(set) var pointer = GamePointer.unknown
     // Shown or hidden by hand.
     private(set) var choice: Bool?
 
-    var shown: Bool { choice ?? true }
+    init(aimingGames: Set<UInt32> = []) {
+        self.aimingGames = aimingGames
+    }
+
+    var detectedShown: Bool {
+        guard pointer == .free, let game else { return true }
+        return !aimingGames.contains(game)
+    }
+
+    var shown: Bool { choice ?? detectedShown }
 
     mutating func gameChanged(_ game: UInt32?) {
         guard game != self.game else { return }
         self.game = game
+        pointer = .unknown
         choice = nil
     }
 
+    // Whether the game in front joined the games that aim, to keep.
+    mutating func pointerChanged(_ pointer: GamePointer) -> Bool {
+        self.pointer = pointer
+        guard pointer == .captured, let game else { return false }
+        return aimingGames.insert(game).inserted
+    }
+
     mutating func choose(shown: Bool) {
-        choice = shown ? nil : false
+        choice = shown == detectedShown ? nil : shown
     }
 }
