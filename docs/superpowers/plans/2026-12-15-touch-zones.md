@@ -21,7 +21,7 @@
 - In the built-in controller layout:
   - the left zone is Floating, from the left edge across 40% of the width, bottom-anchored, 75% of the height;
   - the right zone is Swipe, over the right half, bottom-anchored, 75% of the height, driving the right stick.
-- The built-in keyboard and mouse layout keeps its fixed sticks.
+- The built-in keyboard and mouse layout gets the same zones (Task 10 undone at the user's request, 2026-12-15).
 - Face buttons, d-pad, triggers, bumpers, Back, Guide and Start keep their places. No zone goes into the top quarter.
 - Swipe on the mouse: the finger's points × the X screen's pixels per point × the stick's speed.
 - Swipe on a stick: the finger's velocity becomes the deflection, smoothed, back to centre within about 50 ms of the finger stopping and at once when it lifts. On keys or the d-pad, Swipe behaves as Floating. A double tap and hold still presses the stick's click.
@@ -276,6 +276,8 @@ The keyboard and mouse family's zones were taken back out in Task 10.
 - The keyboard family keeps its fixed WASD stick (`.start` 62, `.end` 132, 124 units) and mouse stick (`.end` 162, `.end` 60, 104 units) in the group `nearSides` moves.
 - [x] Test: `checkZones` now checks each family. For the keyboard family it checks two fixed sticks at their old frames.
 - [x] Commit: `feat(touch-controls): keep fixed sticks in the keyboard and mouse layout`
+- Undone on 2026-12-15 at the user's request: the keyboard family gets the floating WASD zone and the swipe mouse
+  zone again. `checkZones` checks both families' zones again.
 
 ### Task 11: One count of swipe touches per game in the log
 

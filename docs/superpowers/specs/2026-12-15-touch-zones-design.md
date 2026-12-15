@@ -22,8 +22,10 @@ fonctionne, même s'il est fait dans une zone".
 
 - No change to buttons, triggers, the d-pad or the editor bar.
 - Layouts the player edited keep what they have. Only defaults never changed follow the new design, as today.
-- The built-in keyboard and mouse layout keeps its fixed sticks. A tap anywhere else on the screen still clicks the
-  game, as games like RimWorld or Hearts of Iron need. Players can still set zones there with the editor.
+- The built-in keyboard and mouse layout gets the same zones: WASD floats on the left, the mouse swipes on the right.
+  The user asked for it on 2026-12-15, after the first build kept fixed sticks there. A quick tap in a zone still
+  clicks the game. A drag in a zone moves WASD or the mouse instead of dragging in the game, so a strategy game that
+  needs drags gets fixed sticks back with the editor.
 
 ## Anti-goals
 
@@ -80,7 +82,8 @@ and swipe sticks. v3 files load unchanged, and an older MetalDeck reads a swipe 
   - Left stick: Floating, an area from the left edge across 40% of the width, bottom-anchored, 75% of the
     screen's height.
   - Right stick: Swipe, an area over the right half of the width, bottom-anchored, 75% of the height.
-- **Keyboard and mouse layout.** Keeps its fixed WASD and mouse sticks where they were.
+- **Keyboard and mouse layout.** The same zones: the left one presses WASD (Ctrl as its click), the right one
+  moves the mouse as far as the finger goes (middle button as its click).
 - **Both layouts.**
   - Face buttons, d-pad, triggers, bumpers, Back, Guide and Start keep their places.
   - The top quarter is left to the triggers and the middle buttons.
