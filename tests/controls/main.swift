@@ -494,6 +494,8 @@ private func checkMenuDetection() {
     check(hiding.shown && kept == [4000], "the game takes the pointer to aim: it is kept as one that does")
     engine(captured: false, cursorShown: true)
     check(!hiding.shown, "its menu with a free cursor hides them")
+    engine(captured: true, cursorShown: true)
+    check(!hiding.shown && kept == [4000], "a drop-down open in its menu grabs the pointer with the cursor drawn: still hidden")
     engine(captured: false, cursorShown: false)
     check(hiding.shown, "no cursor shown and the pointer free, as a loading screen or a menu walked with the pad")
     engine(captured: true, cursorShown: false)
@@ -547,7 +549,14 @@ private func checkMenuDetection() {
     hiding.holdingChanged(false)
     check(hiding.shown, "a menu closed before the finger lifts leaves them shown")
 
-    hiding.gameChanged(nil)
+    // Any X client's grab counts as captured: a launcher's drop-down, a drag, the window manager moving a window.
+    hiding.gameStarted(9900)
+    engine(captured: true, cursorShown: true)
+    engine(captured: false, cursorShown: true)
+    check(hiding.shown && kept == [4000], "a launcher whose drop-downs grab the pointer is no game that aims")
+
+    hiding.gameStarted(nil)
+    check(hiding.shown && hiding.pointer == .unknown, "a game ended leaves nothing known of the pointer")
     engine(captured: true, cursorShown: false)
     check(hiding.shown && kept == [4000], "with no game known, nothing is kept")
 }

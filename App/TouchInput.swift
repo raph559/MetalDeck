@@ -486,9 +486,9 @@ func touchControlsShown(mode: TouchControlsMode, controllerConnected: Bool, game
     }
 }
 
-// What the game in front does with the pointer, as the engine says: it took it with its cursor hidden to aim, or
-// with a cursor drawn, as a popup or a drag does; or it leaves it free, with no cursor drawn or with one. Nothing is
-// known until the engine says.
+// What the game in front does with the pointer, as the engine says: a grab with the cursor hidden to aim, or a grab
+// with a cursor drawn, which any X client's drop-down, drag or moved window is too; or it leaves it free, with no
+// cursor drawn or with one. Nothing is known until the engine says.
 enum GamePointer: Equatable {
     case unknown, aiming, grabbed, hidden, free
 
@@ -503,7 +503,8 @@ enum GamePointer: Equatable {
 }
 
 // Whether the controls show over the game in front, as far as that game goes. MetalDeck hides them while a game that
-// once took the pointer to aim leaves it free with a cursor drawn, its menus, and shows them again as it takes it back.
+// once took the pointer to aim shows a cursor, free or grabbed by a drop-down in its menus, and shows them again as it
+// takes the pointer back to aim.
 // A game that never aimed keeps them, as a strategy game whose cursor always shows, and so does a cursor hidden and
 // free, as a menu walked with the pad. They stay while a finger holds one of them, since letting go of a key can close
 // the menu it holds open. The player's choice comes first; it holds until it is changed or the game ends, and choosing
@@ -522,7 +523,7 @@ struct MenuHiding {
     }
 
     var detectedShown: Bool {
-        guard pointer == .free, !holding, let game else { return true }
+        guard pointer == .free || pointer == .grabbed, !holding, let game else { return true }
         return !aimingGames.contains(game)
     }
 

@@ -9,8 +9,9 @@ The user chose detection that holds only in games that took the pointer (option 
 The engine knows two facts about the game's pointer: whether a program captured it (a grab: mouse look), and whether
 the cursor it draws is all transparent. A game's menu shows a free cursor, and play captures the pointer.
 
-- **The rule.** The controls go while the game leaves the pointer free with a cursor drawn, if that game has taken
-  the pointer to aim at least once: captured with its cursor hidden. MetalDeck keeps the games seen aiming from one
+- **The rule.** The controls go while the game shows a cursor, the pointer free or grabbed with the cursor drawn, if
+  that game has taken the pointer to aim at least once: captured with its cursor hidden. The engine's capture is any X
+  client's grab, so a drop-down open in a game's menu grabs with the cursor drawn and keeps the controls hidden. MetalDeck keeps the games seen aiming from one
   start to the next, and never forgets one; the switch below covers a game kept wrongly.
 - **Strategy games** never take the pointer and always show their cursor, so they keep their controls. A cursor hidden
   through an intro is no capture, and a popup or a drag that grabs the pointer with its cursor drawn is no aiming,
@@ -41,5 +42,7 @@ Over a game whose controls the mode shows, Quick settings' Controls tab has a Hi
 
 ## Engine
 
-The detection waits for `pinguin_gamepad_set_cursor_handler`, asked of Pinguin. Its handler reports `captured` and
-`cursorShown` on the main queue once both are known and at each change. `TouchControls.pointerChanged` takes them.
+`pinguin_gamepad_set_cursor_handler` (Pinguin 0d740d6f, in `ios/Engine/Gamepad.h`) reports `captured` and
+`cursor_shown` on the main queue once both are known and at each change. `captured` is any X client's grab: mouse look,
+a Qt or GTK drop-down, a drag, the window manager moving a window. MetalDeck sets the handler as a game starts
+(`SteamService.reveal`) and clears it as the game ends, which also forgets the pointer.
