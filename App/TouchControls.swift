@@ -26,6 +26,7 @@ final class TouchControls: ObservableObject {
     // Steam's rule for the game in front; the player's choice for it comes first.
     private var steamFamily = TouchFamily.controller
     private var shown = false
+    private var hiding = MenuHiding()
     private var shownScope: TouchLayoutScope?
     private var cancellables: Set<AnyCancellable> = []
     // The layout editor, over everything while it is open.
@@ -109,6 +110,7 @@ final class TouchControls: ObservableObject {
 
     // What is in front: a game with nothing over it, which game, and Steam's rule for it.
     func gameChanged(free: Bool, game: UInt32?, steam: TouchFamily) {
+        hiding.gameChanged(game)
         guard free != gameFree || game != self.game || steam != steamFamily else { return }
         if game != self.game { overlay.flushSwipes() }
         gameFree = free
@@ -145,9 +147,27 @@ final class TouchControls: ObservableObject {
         familyChosen?(appid)
     }
 
+    // Over a game whose controls the mode shows: whether they are hidden there, and the player hiding or showing them.
+    var hideOffered: Bool {
+        game != nil && touchControlsShown(mode: mode, controllerConnected: controllerConnected, gameInFront: true,
+                                          covered: false)
+    }
+
+    var hiddenInGame: Bool {
+        get { !hiding.shown }
+        set {
+            hiding.choose(shown: !newValue)
+            log?(hiding.choice == nil ? "MetalDeck: on-screen controls shown again by hand, MetalDeck's to show once more"
+                 : "MetalDeck: on-screen controls \(newValue ? "hidden" : "shown") by hand until the game ends")
+            objectWillChange.send()
+            changed?()
+            update()
+        }
+    }
+
     func update() {
         let show = touchControlsShown(mode: mode, controllerConnected: controllerConnected, gameInFront: gameFree,
-                                      covered: editing)
+                                      covered: editing) && hiding.shown
         guard show else {
             if shown { disappear() }
             return

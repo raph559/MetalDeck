@@ -485,3 +485,24 @@ func touchControlsShown(mode: TouchControlsMode, controllerConnected: Bool, game
     case .off: return false
     }
 }
+
+// Whether the controls show over the game in front, as far as that game goes: shown unless the player hid them by
+// hand. The player's choice holds until it is changed or the game ends; choosing what MetalDeck would show gives the
+// say back to MetalDeck.
+struct MenuHiding {
+    private(set) var game: UInt32?
+    // Shown or hidden by hand.
+    private(set) var choice: Bool?
+
+    var shown: Bool { choice ?? true }
+
+    mutating func gameChanged(_ game: UInt32?) {
+        guard game != self.game else { return }
+        self.game = game
+        choice = nil
+    }
+
+    mutating func choose(shown: Bool) {
+        choice = shown ? nil : false
+    }
+}

@@ -456,6 +456,26 @@ private func checkEditor() {
     check(selectionAfterTap(on: back, selected: 1) == 1, "a picked fixed stick stays picked")
 }
 
+private func checkHiding() {
+    var hiding = MenuHiding()
+    check(hiding.shown, "the controls show with no game in front yet")
+    hiding.gameChanged(7)
+    check(hiding.shown, "a game starts with its controls shown")
+    hiding.choose(shown: false)
+    check(!hiding.shown, "hidden by hand")
+    hiding.gameChanged(7)
+    check(!hiding.shown, "the same game in front keeps the choice, as menus open and close over it")
+    hiding.choose(shown: true)
+    check(hiding.shown && hiding.choice == nil, "shown again by hand, it is MetalDeck's to say once more")
+    hiding.choose(shown: false)
+    hiding.gameChanged(nil)
+    hiding.gameChanged(7)
+    check(hiding.shown && hiding.choice == nil, "the choice ends with the game: its next start shows the controls")
+    hiding.choose(shown: false)
+    hiding.gameChanged(8)
+    check(hiding.shown, "another game in front starts shown")
+}
+
 private func checkSensitivity() throws {
     check(TouchValue.speed.title == "Sensitivity", "a stick's speed is its sensitivity, for the mouse and swipes alike")
     check(TouchValue.speed.range == 0.02...5, "the sensitivity runs from 2% to 500%, whole percents at both ends")
@@ -533,6 +553,7 @@ checkRouting()
 checkZones()
 checkEditor()
 try checkSensitivity()
+checkHiding()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)

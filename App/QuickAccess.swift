@@ -144,6 +144,7 @@ final class EngineSettings: ObservableObject {
                                                value: .level(brightness) { [weak self] in self?.setBrightness($0) })]
         case .controls:
             var items = [touchModeItem()]
+            if inGame, let hide = touchHideItem() { items.append(hide) }
             if inGame, let family = touchFamilyItem() { items += [family, touchEditItem()] }
             items.append(rumbleItem)
             if inGame {

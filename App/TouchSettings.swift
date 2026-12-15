@@ -33,6 +33,15 @@ func touchFamilyItem() -> SettingItem? {
                                       families.map { _ in true }) { touch.chooseInGame(families[$0]) })
 }
 
+// Over a game whose controls show: hidden or shown again by hand, until the game ends.
+@MainActor
+func touchHideItem() -> SettingItem? {
+    let touch = TouchControls.shared
+    guard touch.hideOffered else { return nil }
+    return SettingItem(id: "touchHide", symbol: "eye.slash", title: "Hide on-screen controls",
+                       note: "Until the game ends", value: .toggle(touch.hiddenInGame) { touch.hiddenInGame = $0 })
+}
+
 @MainActor
 func touchEditItem() -> SettingItem {
     SettingItem(id: "touchEdit", symbol: "square.and.pencil", title: "Edit on-screen controls",
