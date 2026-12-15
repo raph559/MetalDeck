@@ -120,13 +120,13 @@ struct MotionCarry {
 }
 
 // A swipe tilting a stick: the finger's speed over the last `window` tilts it, all the way at `fullSpeed` points a
-// second divided by the stick's speed. A moving finger tilts it at least `start`, past where games' own dead zones end,
-// so a slow swipe still aims; under `still` points a second the finger rests. The stick is centred `window` after the
-// finger stops.
+// second divided by the stick's speed. A moving finger tilts it at least `start`, past the right stick's dead zone
+// XInput gives games (8689 of 32767), so a slow swipe still aims; under `still` points a second the finger rests. The
+// stick is centred `window` after the finger stops.
 struct SwipeTracker {
     static let window: TimeInterval = 0.05
     static let fullSpeed = 900.0
-    static let start = 0.2
+    static let start = 0.27
     static let still = 20.0
     private var samples: [(time: TimeInterval, x: Double, y: Double)] = []
 

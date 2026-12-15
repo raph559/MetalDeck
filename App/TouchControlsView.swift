@@ -127,8 +127,9 @@ final class TouchControlsView: UIView {
                     swipes[control.id, default: SwipeTracker()].begin(at: point, time: touch.timestamp)
                     swipeStarts[control.id] = touch.timestamp
                     note?("swipe stick on the \(control.target.title.lowercased()): touch began")
+                } else {
+                    tap(0.45)
                 }
-                tap(0.45)
             } else {
                 holds[ObjectIdentifier(touch)] = Hold(control: control.id, location: point, origin: view.center)
                 if control.kind != .dpad { tap(0.7) }

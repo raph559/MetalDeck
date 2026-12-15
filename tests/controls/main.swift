@@ -213,7 +213,8 @@ private func checkSwipe() {
         tracker.move(to: point, time: 0.05)
         return tracker
     }
-    check(near(swipe(to: CGPoint(x: 10, y: 0)).deflection(at: 0.05, speed: 1), (0.2 + 0.8 * 200 / 900, 0)),
+    check(SwipeTracker.start > 8689.0 / 32767, "a moving finger tilts the stick past XInput's right stick dead zone")
+    check(near(swipe(to: CGPoint(x: 10, y: 0)).deflection(at: 0.05, speed: 1), (0.27 + 0.73 * 200 / 900, 0)),
           "a slow swipe tilts the stick a little, past games' dead zones")
     check(near(swipe(to: CGPoint(x: 60, y: 0)).deflection(at: 0.05, speed: 1), (1, 0)),
           "a swipe faster than 900 points a second tilts it all the way")
@@ -222,7 +223,7 @@ private func checkSwipe() {
           "a diagonal swipe keeps its direction")
     let quick = swipe(to: CGPoint(x: 0, y: 22.5))
     check(near(quick.deflection(at: 0.05, speed: 2), (0, 1)), "at speed 2 the full tilt comes at 450 points a second")
-    check(near(quick.deflection(at: 0.05, speed: 1), (0, 0.6)), "at speed 1 that swipe tilts it part way")
+    check(near(quick.deflection(at: 0.05, speed: 1), (0, 0.635)), "at speed 1 that swipe tilts it part way")
 
     var stopping = SwipeTracker()
     stopping.begin(at: .zero, time: 0)
