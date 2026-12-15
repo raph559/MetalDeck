@@ -150,7 +150,7 @@ private func checkPointer() {
         let distance = (0..<hz).reduce(0) { total, _ in
             total + carry.step(vx: speed.x, vy: speed.y, seconds: 1 / Double(hz)).dx
         }
-        check(abs(distance - 350) <= 1, "one second of mouse travel at \(hz) Hz")
+        check(abs(distance - 700) <= 1, "one second of mouse travel at \(hz) Hz")
     }
     var carry = MotionCarry()
     _ = carry.step(vx: 45, vy: -45, seconds: 1 / 60)
@@ -214,16 +214,16 @@ private func checkSwipe() {
         return tracker
     }
     check(SwipeTracker.start > 8689.0 / 32767, "a moving finger tilts the stick past XInput's right stick dead zone")
-    check(near(swipe(to: CGPoint(x: 10, y: 0)).deflection(at: 0.05, speed: 1), (0.27 + 0.73 * 200 / 900, 0)),
+    check(near(swipe(to: CGPoint(x: 10, y: 0)).deflection(at: 0.05, speed: 1), (0.27 + 0.73 * 200 / 450, 0)),
           "a slow swipe tilts the stick a little, past games' dead zones")
     check(near(swipe(to: CGPoint(x: 60, y: 0)).deflection(at: 0.05, speed: 1), (1, 0)),
-          "a swipe faster than 900 points a second tilts it all the way")
+          "a swipe faster than 450 points a second tilts it all the way")
     let tilt = swipe(to: CGPoint(x: 30, y: -30)).deflection(at: 0.05, speed: 1)
     check(tilt.x > 0 && abs(tilt.x + tilt.y) < 1e-9 && tilt.x * tilt.x + tilt.y * tilt.y <= 1 + 1e-9,
           "a diagonal swipe keeps its direction")
-    let quick = swipe(to: CGPoint(x: 0, y: 22.5))
-    check(near(quick.deflection(at: 0.05, speed: 2), (0, 1)), "at speed 2 the full tilt comes at 450 points a second")
-    check(near(quick.deflection(at: 0.05, speed: 1), (0, 0.635)), "at speed 1 that swipe tilts it part way")
+    let quick = swipe(to: CGPoint(x: 0, y: 11.25))
+    check(near(quick.deflection(at: 0.05, speed: 2), (0, 1)), "at 200% the full tilt comes at 225 points a second")
+    check(near(quick.deflection(at: 0.05, speed: 1), (0, 0.635)), "at 100% that swipe tilts it part way")
 
     var stopping = SwipeTracker()
     stopping.begin(at: .zero, time: 0)
@@ -251,7 +251,8 @@ private func checkSwipe() {
     check(near(lifted.deflection(at: 0.06, speed: 1), (0, 0)), "a new touch doesn't remember the last")
 
     let motion = swipeMouseMotion(dx: 10, dy: -5, pixelsPerPoint: 2, speed: 1.5)
-    check(motion.x == 30 && motion.y == -15, "a swipe moves the mouse the finger's points in X pixels, times its speed")
+    check(motion.x == 60 && motion.y == -30,
+          "a swipe moves the mouse twice the finger's points in X pixels, times its sensitivity")
     let phoneSize = CGSize(width: 874, height: 402)
     check(pixelsPerPoint(xScreen: .zero, shown: phoneSize) == 1
           && pixelsPerPoint(xScreen: CGSize(width: 1748, height: 804), shown: .zero) == 1,
@@ -457,28 +458,65 @@ private func checkEditor() {
 
 private func checkSensitivity() throws {
     check(TouchValue.speed.title == "Sensitivity", "a stick's speed is its sensitivity, for the mouse and swipes alike")
-    check(TouchValue.speed.range == 0.05...10, "the sensitivity runs from 5% to 1000%")
+    check(TouchValue.speed.range == 0.02...5, "the sensitivity runs from 2% to 500%, whole percents at both ends")
     let stick = TouchControl(id: 1, kind: .stick, place: TouchPlacement(h: .start, x: 80, v: .end, y: 80),
                              width: 104, height: 104)
-    check(stick.speed == 2, "a new stick is twice as sensitive as the first builds made it")
+    check(stick.speed == 1, "a new stick's sensitivity is 100%")
     for family in TouchFamily.allCases {
-        check(TouchLayout.builtIn(family, on: phone).controls.filter { $0.kind == .stick }.allSatisfy { $0.speed == 2 },
-              "MetalDeck's \(family) sticks start at 200%")
+        check(TouchLayout.builtIn(family, on: phone).controls.filter { $0.kind == .stick }.allSatisfy { $0.speed == 1 },
+              "MetalDeck's \(family) sticks start at 100%")
     }
-    let kept = #"{"id": 1, "kind": "stick", "place": {"h": "start", "x": 80, "v": "end", "y": 80}, "width": 104, "#
-        + #""height": 104, "target": "mouse", "speed": 1}"#
-    check(try JSONDecoder().decode(TouchControl.self, from: Data(kept.utf8)).speed == 1,
-          "a kept layout keeps the sensitivity it had")
 
-    check(abs(sensitivity(atSlider: 0) - 0.05) < 1e-9 && abs(sensitivity(atSlider: 1) - 10) < 1e-9,
+    // 100% does what b2856026's 200% did, the first builds' 100% twice over.
+    check(mouseVelocity(x: 1, y: 0, speed: 1).x == 2 * 1400, "a mouse stick at 100% moves it as 200% did")
+    var swipe = SwipeTracker()
+    swipe.begin(at: .zero, time: 0)
+    swipe.move(to: CGPoint(x: 22.5, y: 0), time: 0.05)
+    check(abs(swipe.deflection(at: 0.05, speed: 1).x - 1) < 1e-9,
+          "a swipe stick at 100% tilts all the way at 450 points a second")
+    check(abs(swipe.deflection(at: 0.05, speed: 0.5).x - 0.635) < 0.001, "50% tilts it as the first builds' 100% did")
+    let motion = swipeMouseMotion(dx: 10, dy: -5, pixelsPerPoint: 1, speed: 1)
+    check(motion.x == 20 && motion.y == -10, "a mouse swipe at 100% moves it as 200% did")
+
+    // A file from before keeps each stick's feel: its number halves. Its places and sizes, in the iPhone 16 Pro's
+    // units since version 3, stay as they were.
+    func file(version: Int, speed: Double) -> Data {
+        let control = #"{"id": 1, "kind": "stick", "place": {"h": "start", "x": 80, "v": "end", "y": 80}, "#
+            + #""width": 104, "height": 104, "stickSize": 120, "travel": 0, "target": "mouse", "speed": \#(speed)}"#
+        return Data(#"{"version": \#(version), "families": {"keyboard": {"controls": [\#(control)]}}, "#
+            .utf8) + Data(#""games": {"7": {"controls": [\#(control)]}}}"#.utf8)
+    }
+    func sticks(_ layouts: TouchLayouts) -> [TouchControl] {
+        [layouts.saved(.family(.keyboard)), layouts.saved(.game(7))].compactMap { $0?.controls.first }
+    }
+    for (speed, kept) in [(2.0, 1.0), (1.0, 0.5), (10.0, 5.0), (0.05, 0.025)] {
+        let old = try JSONDecoder().decode(TouchLayouts.self, from: file(version: 3, speed: speed))
+        check(old.upgradeNeeded, "a version 3 file is upgraded")
+        let upgraded = old.upgraded(on: tablet)
+        let controls = sticks(upgraded)
+        check(upgraded.version == 4 && controls.count == 2 && controls.allSatisfy { $0.speed == kept },
+              "a version 3 sensitivity of \(speed) is \(kept) now")
+        check(controls.allSatisfy { $0.place.x == 80 && $0.place.y == 80 && $0.width == 104 && $0.stickSize == 120 },
+              "a version 3 stick keeps its place and size")
+        check(TouchValue.speed.range.contains(kept), "every sensitivity a file kept is in the range")
+        let again = try JSONDecoder().decode(TouchLayouts.self, from: JSONEncoder().encode(upgraded))
+        check(!again.upgradeNeeded && sticks(again.upgraded(on: tablet)).allSatisfy { $0.speed == kept },
+              "a version 4 file is read as it is")
+    }
+    let v2 = try JSONDecoder().decode(TouchLayouts.self, from: file(version: 2, speed: 1))
+    let older = sticks(v2.upgraded(on: tablet))
+    check(older.count == 2 && older.allSatisfy { $0.speed == 0.5 && abs($0.width - 104 / tablet.scale) < 1e-9 },
+          "a version 2 file has its points and its sensitivities upgraded at once")
+
+    check(abs(sensitivity(atSlider: 0) - 0.02) < 1e-9 && abs(sensitivity(atSlider: 1) - 5) < 1e-9,
           "the slider runs over the whole range")
-    for value in [0.05, 0.5, 1, 2, 7.5, 10] {
+    for value in [0.02, 0.025, 0.5, 1, 2, 3.7, 5] {
         check(abs(sensitivity(atSlider: sliderPosition(ofSensitivity: value)) - value) < 1e-9,
               "the slider sets \(value) where it shows it, with no steps")
     }
     check(sliderPosition(ofSensitivity: 0.01) == 0 && sliderPosition(ofSensitivity: 50) == 1,
           "a value past the range sits at the slider's end")
-    check(abs(sliderPosition(ofSensitivity: (0.05 * 10).squareRoot()) - 0.5) < 1e-9,
+    check(abs(sliderPosition(ofSensitivity: (0.02 * 5).squareRoot()) - 0.5) < 1e-9,
           "each half of the slider multiplies the sensitivity by as much, for a fine hand at low values")
 }
 

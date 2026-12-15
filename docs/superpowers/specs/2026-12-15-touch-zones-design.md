@@ -53,9 +53,9 @@ A stick's mode (fixed, floating, swipe) is stored as `mode`. The `floating` flag
 and swipe sticks. v3 files load unchanged, and an older MetalDeck reads a swipe stick as floating.
 
 - **Target mouse.** Each finger movement goes out at once as relative mouse motion: the finger's points × the X
-  screen's pixels per point × the stick's speed. Fractions of a pixel carry over.
+  screen's pixels per point × 2 × the stick's sensitivity. Fractions of a pixel carry over.
 - **Target right or left stick.** The finger's velocity over the last 50 ms becomes the stick's deflection.
-  - Full deflection comes at 900 points a second divided by the stick's speed.
+  - Full deflection comes at 450 points a second divided by the stick's sensitivity.
   - A moving finger tilts the stick at least 0.27, past the right-stick dead zone XInput recommends to games
     (8689 of 32767). Under 20 points a second the finger counts as still.
   - The stick returns to centre 50 ms after the finger stops, and at once when it lifts.
@@ -95,8 +95,8 @@ and swipe sticks. v3 files load unchanged, and an older MetalDeck reads a swipe 
 ### Editor
 
 - The stick's mode chips are Fixed | Floating | Swipe.
-- A swipe stick shows its area's width and height and its speed. That value is now called Speed, for the mouse and
-  for swipes alike.
+- A swipe stick shows its area's width and height and its sensitivity. That value is called Sensitivity, for the
+  mouse and for swipes alike, with a slider under its typed or dragged number. See "Sensitivity" below.
 - The hint line says what each mode does.
 - Width and height go up to 1000 units, so a zone as wide as half an iPad isn't shrunk.
 - A tap on the empty area of a zone already selected deselects it, since zones cover most of the screen. A tap on the
@@ -110,7 +110,20 @@ and swipe sticks. v3 files load unchanged, and an older MetalDeck reads a swipe 
 
 ## Chosen values
 
-- **Swipe constants.** The 50 ms window, 900 points a second, the 0.27 start and the 20 points a second still
-  threshold. They stay as they are until the user's feedback from a device.
+- **Swipe constants.** The 50 ms window, 450 points a second at 100%, the 0.27 start and the 20 points a second
+  still threshold. They stay as they are until the user's feedback from a device.
 - **The 40% width.** It leaves at least 44 points of the zone past the default d-pad on the iPhone SE, the iPhone 16
   Pro, the iPad and an 800×600 window. `tests/controls/main.swift` checks this.
+
+## Sensitivity
+
+The user asked, after playing GMod, for the stick's Speed to be called Sensitivity, set with a slider or a typed
+number, and for its 100% to do twice what the first builds' 100% did.
+
+- It covers a fixed or floating stick on the mouse, a swipe on the mouse, and a swipe on the left or right stick.
+- 100% moves the mouse at 2800 pixels a second at a stick's full reach, two X pixels for each of a swipe's, and tilts
+  a swipe stick all the way at 450 points a second. New sticks and MetalDeck's layouts start at 100%.
+- It runs from 2% to 500%. 500% is as much as the first builds' 1000%, and every value a file kept fits.
+- The slider is logarithmic and continuous, with no steps. The number is still typed or dragged as a whole percent.
+- Layouts files go to version 4. An earlier file's sensitivities are halved as it is read on a screen, so each stick
+  keeps its feel.

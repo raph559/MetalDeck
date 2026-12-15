@@ -433,9 +433,9 @@ struct TouchControl: Equatable, Identifiable {
     var deadZone = 0.1
     // A stick on keys: up, down, left, right.
     var keys: [UInt32] = []
-    // A stick on the mouse or a swipe stick: its sensitivity, as a share of mouseSpeed or of SwipeTracker.fullSpeed's
-    // tilt. The user asked for twice the first builds' 1.
-    var speed = 2.0
+    // A stick on the mouse or a swipe stick: its sensitivity, as a share of mouseSpeed, of SwipeTracker.fullSpeed's
+    // tilt or of swipeMouseGain. Version 4 files keep it; earlier ones kept twice as much for the same feel.
+    var speed = 1.0
     // A trigger: how far down from its top a finger goes for a full pull; 0 pulls it all the way at a touch.
     var travel = 0.0
 
@@ -446,6 +446,9 @@ struct TouchControl: Equatable, Identifiable {
         self.width = width
         self.height = height
     }
+
+    // From 2% to 500%: as much as version 3's 1000%, and below its 5%, now 2.5%, in whole percents.
+    static let speeds = 0.02...5.0
 
     var size: CGSize { CGSize(width: width, height: height) }
 
@@ -747,27 +750,30 @@ struct TouchLayouts: Equatable {
     private(set) var games: [String: TouchLayout] = [:]
     private(set) var gameFamilies: [String: TouchFamily] = [:]
     // Version 1, from build 209, kept points from the safe area's edges; version 2, from build 213, points from the
-    // screen's; version 3 the iPhone 16 Pro's units from the screen's.
-    private(set) var version = 3
+    // screen's; version 3 the iPhone 16 Pro's units from the screen's; version 4 a stick's sensitivity at half
+    // version 3's number for the same feel.
+    private(set) var version = 4
 
-    var upgradeNeeded: Bool { version < 3 }
+    var upgradeNeeded: Bool { version < 4 }
 
-    // An earlier file's layouts in version 3's units, on the screen they were made on: each control stays where it
-    // was, as large.
+    // An earlier file's layouts in version 4's units, on the screen they were made on: each control stays where it
+    // was, as large, and each stick as sensitive.
     func upgraded(on screen: TouchScreen) -> TouchLayouts {
         guard upgradeNeeded else { return self }
-        let fromSafeArea = version < 2
+        let fromSafeArea = version < 2, inPoints = version < 3
         func convert(_ layout: TouchLayout) -> TouchLayout {
             TouchLayout(controls: layout.controls.map { control in
                 var moved = control
                 if fromSafeArea { moved.place = control.place.outside(screen.insets, scale: 1) }
-                return moved.unscaled(screen.scale)
+                if inPoints { moved = moved.unscaled(screen.scale) }
+                moved.speed /= 2
+                return moved
             })
         }
         var layouts = self
         layouts.families = families.mapValues(convert)
         layouts.games = games.mapValues(convert)
-        layouts.version = 3
+        layouts.version = 4
         return layouts
     }
 

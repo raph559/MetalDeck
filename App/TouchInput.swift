@@ -86,8 +86,9 @@ func stickArms(x: Double, y: Double, held: Arms) -> Arms {
     return Arms(up: past(held.up, -y), down: past(held.down, y), left: past(held.left, -x), right: past(held.right, x))
 }
 
-// The mouse's speed at a stick's full reach, in pixels a second, at a speed of 1: across the screen in about a second.
-let mouseSpeed = 1400.0
+// The mouse's speed at a stick's full reach, in pixels a second, at a sensitivity of 1: across the screen in about half
+// a second.
+let mouseSpeed = 2800.0
 
 // A stick moving the mouse: slow near the middle, for aiming, fast at the edge.
 func mouseVelocity(x: Double, y: Double, speed: Double) -> (x: Double, y: Double) {
@@ -120,12 +121,12 @@ struct MotionCarry {
 }
 
 // A swipe tilting a stick: the finger's speed over the last `window` tilts it, all the way at `fullSpeed` points a
-// second divided by the stick's speed. A moving finger tilts it at least `start`, past the right stick's dead zone
-// XInput gives games (8689 of 32767), so a slow swipe still aims; under `still` points a second the finger rests. The
-// stick is centred `window` after the finger stops.
+// second divided by the stick's sensitivity. A moving finger tilts it at least `start`, past the right stick's dead
+// zone XInput gives games (8689 of 32767), so a slow swipe still aims; under `still` points a second the finger rests.
+// The stick is centred `window` after the finger stops.
 struct SwipeTracker {
     static let window: TimeInterval = 0.05
-    static let fullSpeed = 900.0
+    static let fullSpeed = 450.0
     static let start = 0.27
     static let still = 20.0
     private var samples: [(time: TimeInterval, x: Double, y: Double)] = []
@@ -151,7 +152,8 @@ struct SwipeTracker {
         let vx = (last.x - then.x) / Self.window, vy = (last.y - then.y) / Self.window
         let velocity = (vx * vx + vy * vy).squareRoot()
         guard velocity >= Self.still else { return (0, 0) }
-        let tilt = Self.start + (1 - Self.start) * min(velocity / (Self.fullSpeed / max(speed, 0.05)), 1)
+        let full = Self.fullSpeed / max(speed, TouchControl.speeds.lowerBound)
+        let tilt = Self.start + (1 - Self.start) * min(velocity / full, 1)
         return (vx / velocity * tilt, vy / velocity * tilt)
     }
 
@@ -193,9 +195,14 @@ struct SwipeTally {
     }
 }
 
-// A swipe on the mouse moves it as far as the finger goes, in the X screen's pixels, times the stick's speed.
+// The X screen's pixels a swipe on the mouse moves it for each of the finger's, at a sensitivity of 1.
+let swipeMouseGain = 2.0
+
+// A swipe on the mouse moves it as far as the finger goes, in the X screen's pixels, times swipeMouseGain and the
+// stick's sensitivity.
 func swipeMouseMotion(dx: Double, dy: Double, pixelsPerPoint: Double, speed: Double) -> (x: Double, y: Double) {
-    (dx * pixelsPerPoint * speed, dy * pixelsPerPoint * speed)
+    let gain = pixelsPerPoint * swipeMouseGain * speed
+    return (dx * gain, dy * gain)
 }
 
 // The X screen's pixels in a point of the screen showing it, which keeps the X screen's shape inside its own; 1 until

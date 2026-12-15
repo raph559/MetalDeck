@@ -35,7 +35,7 @@ enum TouchValue: CaseIterable {
         case .opacity: return 0.05...1
         case .deadZone: return 0...0.9
         case .travel: return 0...400
-        case .speed: return 0.05...10
+        case .speed: return TouchControl.speeds
         }
     }
 

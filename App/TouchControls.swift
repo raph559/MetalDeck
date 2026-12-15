@@ -165,14 +165,17 @@ final class TouchControls: ObservableObject {
         if !shown { appear() }
     }
 
-    // A file before version 3 kept its layouts in this screen's points: the first time the screen is known, they are
-    // kept in the iPhone 16 Pro's units from the screen's edges instead, each control staying where it was.
+    // A file before version 3 kept its layouts in this screen's points, and one before version 4 a stick's sensitivity
+    // at twice the number: the first time the screen is known, they are kept in the iPhone 16 Pro's units from the
+    // screen's edges and at half the number instead, each control staying where it was and each stick as sensitive.
     private func upgrade(on screen: TouchScreen) {
         guard layouts.upgradeNeeded, !screen.bounds.isEmpty else { return }
         let from = layouts.version
         layouts = layouts.upgraded(on: screen)
-        log?("MetalDeck: on-screen controls' layouts of version \(from) kept in the iPhone 16 Pro's units, at a scale of "
-             + String(format: "%.3f", screen.scale))
+        let points = from < 3 ? "in the iPhone 16 Pro's units at a scale of " + String(format: "%.3f", screen.scale)
+            + " and " : ""
+        log?("MetalDeck: on-screen controls' layouts of version \(from) kept \(points)with their sensitivities' numbers "
+             + "halved, for the same feel")
         write()
     }
 
