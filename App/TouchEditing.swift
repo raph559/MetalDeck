@@ -15,7 +15,7 @@ enum TouchValue: CaseIterable {
         case .opacity: return "Opacity"
         case .deadZone: return "Dead zone"
         case .travel: return "Trigger travel"
-        case .speed: return "Speed"
+        case .speed: return "Sensitivity"
         }
     }
 
@@ -35,7 +35,7 @@ enum TouchValue: CaseIterable {
         case .opacity: return 0.05...1
         case .deadZone: return 0...0.9
         case .travel: return 0...400
-        case .speed: return 0.05...5
+        case .speed: return 0.05...10
         }
     }
 
@@ -105,6 +105,18 @@ enum TouchValue: CaseIterable {
         }
         return changed
     }
+}
+
+// The sensitivity's slider is logarithmic: each part of it multiplies the value by as much, so low values get as fine a
+// hand as high ones. Its position runs from 0 to 1 over the value's range, with no steps.
+func sensitivity(atSlider position: Double) -> Double {
+    let range = TouchValue.speed.range
+    return range.lowerBound * pow(range.upperBound / range.lowerBound, min(max(position, 0), 1))
+}
+
+func sliderPosition(ofSensitivity value: Double) -> Double {
+    let range = TouchValue.speed.range
+    return log(TouchValue.speed.clamped(value) / range.lowerBound) / log(range.upperBound / range.lowerBound)
 }
 
 // The values a control's editor shows, in order.

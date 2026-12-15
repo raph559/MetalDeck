@@ -608,18 +608,31 @@ private struct TouchValueRow: View {
 
     var body: some View {
         let m = metrics
-        HStack(spacing: m.size(8)) {
-            Text(value.title).font(.system(size: m.textFont, weight: .semibold))
-            Spacer(minLength: m.size(8))
-            if editing {
-                field
-                    .transition(.opacity)
-            } else {
-                pill
-                    .transition(.opacity)
+        VStack(spacing: 0) {
+            HStack(spacing: m.size(8)) {
+                Text(value.title).font(.system(size: m.textFont, weight: .semibold))
+                Spacer(minLength: m.size(8))
+                if editing {
+                    field
+                        .transition(.opacity)
+                } else {
+                    pill
+                        .transition(.opacity)
+                }
+            }
+            .frame(height: m.row)
+            if value == .speed {
+                // The sensitivity has a slider too, the user's ask; its number can still be typed or dragged.
+                Slider(value: Binding(get: { sliderPosition(ofSensitivity: current) },
+                                      set: { set(sensitivity(atSlider: $0)) }),
+                       in: 0...1) { sliding in
+                    if !sliding { Feedback.play(.move) }
+                }
+                .tint(EditorLook.lit)
+                .accessibilityLabel(value.title)
+                .accessibilityValue(value.text(current, scale: scale))
             }
         }
-        .frame(height: m.row)
         .animation(calm ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.85), value: editing)
         .onChange(of: focused) { focused in
             if !focused && editing { commit() }

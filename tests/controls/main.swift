@@ -444,7 +444,6 @@ private func checkEditor() {
               == [.width, .height, .stickSize, .deadZone, .speed, .opacity], "a floating stick on the mouse")
     check(touchValues(for: back) == [.size, .deadZone, .opacity], "a fixed stick shows its size")
     check(!isRound(swiping) && !isRound(floating) && isRound(back), "only a fixed stick is drawn round")
-    check(TouchValue.speed.title == "Speed", "the speed is a swipe's as much as the mouse's")
 
     var button = TouchControl(id: 2, kind: .button, place: TouchPlacement(h: .end, x: 80, v: .end, y: 80),
                               width: 54, height: 54)
@@ -454,6 +453,33 @@ private func checkEditor() {
     check(selectionAfterTap(on: floating, selected: 1) == nil, "a second tap on a picked zone's empty area lets it go")
     check(selectionAfterTap(on: button, selected: 2) == 2, "a picked button stays picked")
     check(selectionAfterTap(on: back, selected: 1) == 1, "a picked fixed stick stays picked")
+}
+
+private func checkSensitivity() throws {
+    check(TouchValue.speed.title == "Sensitivity", "a stick's speed is its sensitivity, for the mouse and swipes alike")
+    check(TouchValue.speed.range == 0.05...10, "the sensitivity runs from 5% to 1000%")
+    let stick = TouchControl(id: 1, kind: .stick, place: TouchPlacement(h: .start, x: 80, v: .end, y: 80),
+                             width: 104, height: 104)
+    check(stick.speed == 2, "a new stick is twice as sensitive as the first builds made it")
+    for family in TouchFamily.allCases {
+        check(TouchLayout.builtIn(family, on: phone).controls.filter { $0.kind == .stick }.allSatisfy { $0.speed == 2 },
+              "MetalDeck's \(family) sticks start at 200%")
+    }
+    let kept = #"{"id": 1, "kind": "stick", "place": {"h": "start", "x": 80, "v": "end", "y": 80}, "width": 104, "#
+        + #""height": 104, "target": "mouse", "speed": 1}"#
+    check(try JSONDecoder().decode(TouchControl.self, from: Data(kept.utf8)).speed == 1,
+          "a kept layout keeps the sensitivity it had")
+
+    check(abs(sensitivity(atSlider: 0) - 0.05) < 1e-9 && abs(sensitivity(atSlider: 1) - 10) < 1e-9,
+          "the slider runs over the whole range")
+    for value in [0.05, 0.5, 1, 2, 7.5, 10] {
+        check(abs(sensitivity(atSlider: sliderPosition(ofSensitivity: value)) - value) < 1e-9,
+              "the slider sets \(value) where it shows it, with no steps")
+    }
+    check(sliderPosition(ofSensitivity: 0.01) == 0 && sliderPosition(ofSensitivity: 50) == 1,
+          "a value past the range sits at the slider's end")
+    check(abs(sliderPosition(ofSensitivity: (0.05 * 10).squareRoot()) - 0.5) < 1e-9,
+          "each half of the slider multiplies the sensitivity by as much, for a fine hand at low values")
 }
 
 checkScreens()
@@ -468,6 +494,7 @@ checkZoneTouch()
 checkRouting()
 checkZones()
 checkEditor()
+try checkSensitivity()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)

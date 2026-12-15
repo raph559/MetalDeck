@@ -433,8 +433,9 @@ struct TouchControl: Equatable, Identifiable {
     var deadZone = 0.1
     // A stick on keys: up, down, left, right.
     var keys: [UInt32] = []
-    // A stick on the mouse: its speed, as a share of mouseSpeed.
-    var speed = 1.0
+    // A stick on the mouse or a swipe stick: its sensitivity, as a share of mouseSpeed or of SwipeTracker.fullSpeed's
+    // tilt. The user asked for twice the first builds' 1.
+    var speed = 2.0
     // A trigger: how far down from its top a finger goes for a full pull; 0 pulls it all the way at a touch.
     var travel = 0.0
 
