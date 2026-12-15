@@ -101,6 +101,9 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 // Frames the game presented from the GPU so far, and X11 frames received from the X server.
 @property(nonatomic, readonly) uint64_t gameFrames;
 @property(nonatomic, readonly) uint64_t xFrames;
+// The X screen's size in pixels, zero before its first frame, and the size in points of the view showing it.
+@property(nonatomic, readonly) CGSize xScreenSize;
+@property(nonatomic, readonly) CGSize shownScreenSize;
 // Steam's X screen: the display's landscape pixels, at renderScale.
 - (NSString *)steamGeometryForWindow:(UIWindow *)window;
 

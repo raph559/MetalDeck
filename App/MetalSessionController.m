@@ -320,6 +320,14 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     return _screen.gpuFrames;
 }
 
+- (CGSize)xScreenSize {
+    return _screen.frameSize;
+}
+
+- (CGSize)shownScreenSize {
+    return _screen.bounds.size;
+}
+
 - (uint64_t)xFrames {
     return atomic_load(&frames_received);
 }

@@ -8,6 +8,10 @@ final class TouchControlsView: UIView {
     var screenChanged: (() -> Void)?
     // A control on the keyboard was pressed: it opens or closes.
     var keyboardToggled: (() -> Void)?
+    // The X screen's pixels in a point, for a swipe on the mouse.
+    var xPixelsPerPoint: (() -> Double)?
+    // A line for the log as a swipe stick starts and ends a touch.
+    var note: ((String) -> Void)?
     private(set) var layout = TouchLayout(controls: [])
     // The view's bounds and safe area, and the scale the controls take on them.
     private(set) var screen = TouchScreen(bounds: .zero)
@@ -21,6 +25,9 @@ final class TouchControlsView: UIView {
     // Counts releaseAll, which a Guide sent can run from inside send by opening the menu.
     private var releases = 0
     private var carry = MotionCarry()
+    private var swipes: [Int: SwipeTracker] = [:]
+    private var swipeStarts: [Int: TimeInterval] = [:]
+    private var swipeCarry = MotionCarry()
     private var link: CADisplayLink?
     private var lastTick: CFTimeInterval = 0
     private let impact = UIImpactFeedbackGenerator(style: .light)
@@ -110,6 +117,11 @@ final class TouchControlsView: UIView {
                 let origin = control.hasArea ? point : view.center
                 if taps[control.id, default: DoubleTap()].down(at: touch.timestamp) { clicking.insert(control.id) }
                 holds[ObjectIdentifier(touch)] = Hold(control: control.id, location: point, origin: origin)
+                if control.swipes {
+                    swipes[control.id, default: SwipeTracker()].begin(at: point, time: touch.timestamp)
+                    swipeStarts[control.id] = touch.timestamp
+                    note?("swipe stick on the \(control.target.title.lowercased()): touch began")
+                }
                 tap(0.45)
             } else {
                 holds[ObjectIdentifier(touch)] = Hold(control: control.id, location: point, origin: view.center)
@@ -122,7 +134,11 @@ final class TouchControlsView: UIView {
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             guard var hold = holds[ObjectIdentifier(touch)] else { continue }
+            let previous = hold.location
             hold.location = touch.location(in: self)
+            if let control = layout.control(hold.control), control.swipes {
+                swipe(control, from: previous, to: hold.location, origin: hold.origin, time: touch.timestamp)
+            }
             // A finger sliding from one button onto another presses that one instead.
             if layout.control(hold.control)?.kind == .button, let other = control(at: hold.location),
                other.kind == .button, other.id != hold.control {
@@ -145,10 +161,17 @@ final class TouchControlsView: UIView {
     private func end(_ touches: Set<UITouch>) {
         for touch in touches {
             guard let hold = holds.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
-            if layout.control(hold.control)?.kind == .stick {
+            if let control = layout.control(hold.control), control.kind == .stick {
                 taps[hold.control]?.up(at: touch.timestamp)
                 clicking.remove(hold.control)
                 armsHeld[hold.control] = nil
+                if control.swipes {
+                    swipes[hold.control] = nil
+                    swipeCarry.reset()
+                    let seconds = touch.timestamp - (swipeStarts.removeValue(forKey: hold.control) ?? touch.timestamp)
+                    note?("swipe stick on the \(control.target.title.lowercased()): touch ended after "
+                          + String(format: "%.1f s", seconds))
+                }
             }
         }
         refresh()
@@ -161,6 +184,9 @@ final class TouchControlsView: UIView {
         clicking = []
         armsHeld = [:]
         taps = [:]
+        swipes = [:]
+        swipeStarts = [:]
+        swipeCarry.reset()
         refresh()
         for view in views.values { view.reset() }
     }
@@ -233,10 +259,41 @@ final class TouchControlsView: UIView {
         let events = touchEvents(from: sent, to: frame)
         sent = frame
         send(events)
-        follow(sent.moving)
+        follow(sent.moving || swipeHeld)
+    }
+
+    // A swipe stick on the controller's sticks, held: it is driven at the display's rate, so it centres as the finger
+    // stops.
+    private var swipeHeld: Bool {
+        holds.values.contains { hold in layout.control(hold.control).map { $0.swipes && $0.target != .mouse } ?? false }
+    }
+
+    // A swipe stick's finger moved: the mouse follows it at once; a stick's tracker takes the sample for the next
+    // refresh. Past 8 points the touch is no tap.
+    private func swipe(_ control: TouchControl, from previous: CGPoint, to point: CGPoint, origin: CGPoint,
+                       time: TimeInterval) {
+        if hypot(point.x - origin.x, point.y - origin.y) >= 8 { taps[control.id]?.move() }
+        guard control.target == .mouse else {
+            swipes[control.id]?.move(to: point, time: time)
+            return
+        }
+        let motion = swipeMouseMotion(dx: Double(point.x - previous.x), dy: Double(point.y - previous.y),
+                                      pixelsPerPoint: xPixelsPerPoint?() ?? 1, speed: control.speed)
+        let step = swipeCarry.move(dx: motion.x, dy: motion.y)
+        MDTouchMouseMotion(step.dx, step.dy)
     }
 
     private func drive(_ control: TouchControl, finger: Hold, view: TouchControlView, frame: inout TouchFrame) {
+        let clicked = clicking.contains(control.id)
+        if control.swipes {
+            if control.target != .mouse, let tracker = swipes[control.id] {
+                let tilt = tracker.deflection(at: CACurrentMediaTime(), speed: control.speed)
+                frame.move(control.target, x: tilt.x, y: tilt.y)
+            }
+            if clicked { frame.press(control.outputs) }
+            view.showStick(origin: convert(finger.location, to: view), offset: .zero, clicked: clicked)
+            return
+        }
         let radius = control.hasArea ? control.stickSize * screen.scale / 2 : Double(resting(view).width) / 2
         let dx = Double(finger.location.x - finger.origin.x), dy = Double(finger.location.y - finger.origin.y)
         let position = stickPosition(dx: dx, dy: dy, radius: radius, deadZone: control.deadZone)
@@ -255,7 +312,6 @@ final class TouchControlsView: UIView {
             let velocity = mouseVelocity(x: position.x, y: position.y, speed: control.speed)
             frame.moveMouse(x: velocity.x, y: velocity.y)
         }
-        let clicked = clicking.contains(control.id)
         if clicked { frame.press(control.outputs) }
         let origin = convert(finger.origin, to: view)
         view.showStick(origin: control.hasArea ? origin : CGPoint(x: view.bounds.midX, y: view.bounds.midY),
@@ -284,7 +340,8 @@ final class TouchControlsView: UIView {
         }
     }
 
-    // A stick on the mouse moves it at the display's rate while it is off its middle.
+    // A stick on the mouse moves it at the display's rate while it is off its middle, and a swipe stick held on the
+    // controller's sticks is driven at that rate.
     private func follow(_ moving: Bool) {
         if moving, link == nil {
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
@@ -302,6 +359,7 @@ final class TouchControlsView: UIView {
     @objc private func tick(_ link: CADisplayLink) {
         let seconds = lastTick == 0 ? link.duration : min(link.timestamp - lastTick, 0.05)
         lastTick = link.timestamp
+        if swipeHeld { refresh() }
         let step = carry.step(vx: sent.motionX, vy: sent.motionY, seconds: seconds)
         MDTouchMouseMotion(step.dx, step.dy)
     }

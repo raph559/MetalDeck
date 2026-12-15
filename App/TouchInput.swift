@@ -119,10 +119,10 @@ struct MotionCarry {
     }
 }
 
-// A swipe tilting a stick: the finger's speed over the last `window` tilts it, all the way at `fullSpeed` points a second
-// divided by the stick's speed. A moving finger tilts it at least `start`, past where games' own dead zones end, so a
-// slow swipe still aims; under `still` points a second the finger rests. The stick is centred `window` after the finger
-// stops.
+// A swipe tilting a stick: the finger's speed over the last `window` tilts it, all the way at `fullSpeed` points a
+// second divided by the stick's speed. A moving finger tilts it at least `start`, past where games' own dead zones end,
+// so a slow swipe still aims; under `still` points a second the finger rests. The stick is centred `window` after the
+// finger stops.
 struct SwipeTracker {
     static let window: TimeInterval = 0.05
     static let fullSpeed = 900.0

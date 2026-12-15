@@ -156,12 +156,13 @@ final class TouchControlView: UIView {
     }
 
     // The stick's base where the finger landed, or for a floating stick at rest, in its area's middle; the knob at the
-    // finger, no further than the base's edge.
+    // finger, no further than the base's edge. A swipe stick has no base: its knob is under the finger.
     private func layoutStick() {
         let radius = stickRadius
         let middle = stickOrigin ?? CGPoint(x: bounds.midX, y: bounds.midY)
-        base.path = control.hasArea ? UIBezierPath(ovalIn: CGRect(x: middle.x - radius, y: middle.y - radius,
-                                                                  width: radius * 2, height: radius * 2)).cgPath : nil
+        let based = control.hasArea && !control.swipes
+        base.path = based ? UIBezierPath(ovalIn: CGRect(x: middle.x - radius, y: middle.y - radius,
+                                                        width: radius * 2, height: radius * 2)).cgPath : nil
         var offset = knobOffset
         let distance = (offset.x * offset.x + offset.y * offset.y).squareRoot()
         if distance > radius {
@@ -186,11 +187,14 @@ final class TouchControlView: UIView {
             shape.strokeColor = (held ? TouchLook.litStroke : TouchLook.stroke).cgColor
             shape.lineWidth = 1
         }
-        base.opacity = floating && !held && !editing ? 0.55 : 1
+        // At rest over the game a floating stick shows faintly, and a swipe stick not at all.
+        let resting = floating && !held && !editing
+        base.opacity = resting ? 0.55 : 1
         knob.fillColor = (held ? TouchLook.lit.withAlphaComponent(0.85) : TouchLook.knob).cgColor
         knob.strokeColor = (held ? TouchLook.litStroke : TouchLook.stroke).cgColor
         knob.lineWidth = 1
-        knob.opacity = floating && !held && !editing ? 0.55 : 1
+        knob.opacity = resting ? (control.swipes ? 0 : 0.55) : 1
+        if control.kind == .stick { label.alpha = resting && control.swipes ? 0 : 1 }
         fill.backgroundColor = TouchLook.lit.cgColor
         let depth = bounds.height * CGFloat(pull)
         fill.frame = CGRect(x: 0, y: 0, width: bounds.width, height: control.kind == .trigger ? depth : 0)
