@@ -168,9 +168,21 @@ final class TouchControls: ObservableObject {
         }
     }
 
-    // A game started, the same one again too: what was chosen or seen over its last start goes.
+    // A game started, the same one again too: what was chosen or seen over its last start goes, and the engine tells
+    // its pointer until it ends.
     func gameStarted(_ game: UInt32) {
         hiding.gameStarted(game)
+        pinguin_gamepad_set_cursor_handler { [weak self] captured, cursorShown in
+            self?.pointerChanged(captured: captured, cursorShown: cursorShown)
+        }
+    }
+
+    // Nothing more is watched of the pointer, and nothing is known of it.
+    func gameEnded() {
+        pinguin_gamepad_set_cursor_handler(nil)
+        let wasShown = hiding.shown
+        hiding.gameStarted(nil)
+        hidingChanged(from: wasShown)
     }
 
     // What the engine says of the game's pointer: a game seen taking it to aim is kept, and its controls go while it
@@ -193,7 +205,7 @@ final class TouchControls: ObservableObject {
 
     private func hidingChanged(from wasShown: Bool) {
         guard hiding.shown != wasShown else { return }
-        log?("MetalDeck: on-screen controls " + (hiding.shown ? "back over the game" : "go while the game shows a free cursor"))
+        log?("MetalDeck: on-screen controls " + (hiding.shown ? "back over the game" : "go while the game shows a cursor"))
         objectWillChange.send()
         changed?()
         update()

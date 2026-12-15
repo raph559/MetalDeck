@@ -653,6 +653,7 @@ final class SteamService: ObservableObject {
             self.stopLoadingWatch()
             self.launching = nil
             self.playing = nil
+            TouchControls.shared.gameEnded()
             if self.root?.screenInFront == true { self.root?.showScreen(false, animated: true) }
             if let prompt = gameEndPrompt(game, end: .stillRunning, detail: detail) { self.ask?(prompt) }
         }
@@ -737,6 +738,7 @@ final class SteamService: ObservableObject {
         stopLoadingWatch()
         launching = nil
         playing = nil
+        TouchControls.shared.gameEnded()
         gameRunning = false
         playingSince = nil
         padGame = nil
