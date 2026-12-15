@@ -128,8 +128,7 @@ final class TouchControlsView: UIView {
                 let origin = control.hasArea ? point : view.center
                 holds[ObjectIdentifier(touch)] = Hold(control: control.id, location: point, origin: origin)
                 if control.hasArea {
-                    zoneTouches[control.id, default: ZoneTouch()].down(at: point, time: touch.timestamp,
-                                                                       slop: zoneTapSlop(control, scale: screen.scale))
+                    zoneTouches[control.id, default: ZoneTouch()].down(at: point, time: touch.timestamp)
                     // A finger that stays put is the stick's once the tap time is over: a double tap's click starts.
                     DispatchQueue.main.asyncAfter(deadline: .now() + DoubleTap.tapLength + 0.01) { [weak self] in
                         self?.settleZones()

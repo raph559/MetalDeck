@@ -240,32 +240,32 @@ struct DoubleTap {
 }
 
 // A finger on a stick's area, which may be a tap meant for the game: one that lifts within DoubleTap.tapLength and
-// never goes further than `slop` points from where it landed. Until it is clearly the stick's, by moving or staying,
-// the stick sends nothing. A finger landing within DoubleTap.window of such a tap is the second of a double tap: once
-// it is the stick's it holds the stick's click; lifted sooner, it is another tap.
+// never goes further than `slop` points from where it landed, as far as a tap on the game may (the screen's
+// TouchSlop). Until it is clearly the stick's, by moving or staying, the stick sends nothing. A finger landing within
+// DoubleTap.window of such a tap is the second of a double tap: once it is the stick's it holds the stick's click;
+// lifted sooner, it is another tap.
 struct ZoneTouch {
+    static let slop = 10.0
     private(set) var stick = false
     private(set) var second = false
     private var landed = CGPoint.zero
     private var landedAt: TimeInterval = 0
-    private var slop = 0.0
     private var tappedAt: TimeInterval?
 
     var clicking: Bool { stick && second }
 
-    mutating func down(at point: CGPoint, time: TimeInterval, slop: Double) {
+    mutating func down(at point: CGPoint, time: TimeInterval) {
         second = tappedAt.map { time - $0 <= DoubleTap.window } ?? false
         tappedAt = nil
         landed = point
         landedAt = time
-        self.slop = slop
         stick = false
     }
 
     mutating func update(to point: CGPoint, time: TimeInterval) {
         guard !stick else { return }
         let distance = hypot(Double(point.x - landed.x), Double(point.y - landed.y))
-        stick = distance > slop || time - landedAt > DoubleTap.tapLength
+        stick = distance > Self.slop || time - landedAt > DoubleTap.tapLength
     }
 
     // Whether the touch was a tap, for the game.
@@ -277,12 +277,6 @@ struct ZoneTouch {
         second = false
         return tap
     }
-}
-
-// How far a finger on a stick's area may go and still be a tap: a floating stick's dead zone, 10 points on a swipe
-// stick, and never under 4 points, so a finger's shake doesn't make every touch the stick's.
-func zoneTapSlop(_ control: TouchControl, scale: Double) -> Double {
-    control.swipes ? 10 : max(control.deadZone * control.stickSize * scale / 2, 4)
 }
 
 // Everything the controls hold at one moment: the controller, its Home with it, keys, mouse buttons, the mouse's
