@@ -98,6 +98,7 @@ final class HomeState: ObservableObject {
     @Published var overlay: UInt32?
     // A game starting over the home (LaunchCurtain).
     @Published var launchShow: LaunchShow?
+    var startingGame: UInt32? { launchShow.flatMap { $0.back ? nil : $0.game } }
     @Published var downloadsFocus = ItemFocus<UInt32>()
     @Published var settingsPlace = SettingsPlace()
     @Published var downloadsPlace = DownloadsPlace()

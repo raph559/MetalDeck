@@ -201,7 +201,8 @@ final class InputRouter: HomeActions {
     private var menuItems: [SideMenuItem] { sideMenuItems(inGame: menuOverGame) }
     private var power: [PowerItem] { currentPowerItems(state: state, service: service, inGame: menuOverGame) }
     private var quickItems: [SettingItem] {
-        state.settings.quickItems(inGame: menuOverGame, tab: state.quickTab) { [weak self] in self?.showKeyboard() }
+        state.settings.quickItems(inGame: menuOverGame, starting: state.startingGame,
+                                  tab: state.quickTab) { [weak self] in self?.showKeyboard() }
     }
 
     // Said once, the first time a controller is on the home with nothing else asked.

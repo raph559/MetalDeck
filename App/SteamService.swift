@@ -520,7 +520,7 @@ final class SteamService: ObservableObject {
         // Some games keep the size the X screen has when they open.
         resolution.gameStarting(game.id) { [weak self] in
             guard let self, self.starts == attempt else { return }
-            guard self.run == current, !self.stopAsked, self.launching == game.id else { return self.notOpened() }
+            guard self.run == current, !self.stopAsked, self.launching == game.id else { return self.notOpened(game) }
             self.open(game, directory: directory, launch: launch, arguments: arguments, started: started)
         }
     }
@@ -535,7 +535,7 @@ final class SteamService: ObservableObject {
                              initialXFrames: initialXFrames)
         })
         guard accepted else {
-            notOpened()
+            notOpened(game)
             if let prompt = gameEndPrompt(game, end: .didNotStart) { ask?(prompt) }
             return
         }
@@ -548,9 +548,9 @@ final class SteamService: ObservableObject {
         watchLoading(game, initialXFrames: initialXFrames, initialGPUFrames: initialGPUFrames)
     }
 
-    // What a start set before its game opened goes: the game did not open.
-    private func notOpened() {
-        launching = nil
+    // What a start set before its game opened goes: the game did not open. Another game may be preparing by then.
+    private func notOpened(_ game: Game) {
+        if launching == game.id { launching = nil }
         gameRunning = false
         padGame = nil
         pinguin_gamepad_set_guest_pad(true)

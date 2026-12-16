@@ -132,15 +132,17 @@ final class EngineSettings: ObservableObject {
         brightness = level
     }
 
-    // The rows under one tab of quick settings.
-    func quickItems(inGame: Bool, tab: QuickTab, keyboard: @escaping () -> Void) -> [SettingItem] {
+    // The rows under one tab of quick settings. A game whose picture fills the screen as it starts is the game they
+    // speak of, before it runs.
+    func quickItems(inGame: Bool, starting: UInt32?, tab: QuickTab,
+                    keyboard: @escaping () -> Void) -> [SettingItem] {
         switch tab {
         case .performance:
             return [hud] + overlayItems + [frameLimit] + quickGeneration
         case .screen:
             let light = SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
                                     value: .level(brightness) { [weak self] in self?.setBrightness($0) })
-            return scalingItems(for: GameResolution.shared.game) + [fullScreen, light]
+            return scalingItems(for: GameResolution.shared.game ?? starting) + [fullScreen, light]
         case .controls:
             var items = [touchModeItem()]
             if inGame, let hide = touchHideItem() { items.append(hide) }
@@ -327,7 +329,9 @@ struct QuickAccessPanel: View {
     var body: some View {
         let u = layout
         let tab = state.quickTab
-        let items = settings.quickItems(inGame: inGame, tab: tab) { state.actions?.showKeyboard() }
+        let items = settings.quickItems(inGame: inGame, starting: state.startingGame, tab: tab) {
+            state.actions?.showKeyboard()
+        }
         let focus = pad.connected && items.indices.contains(state.quickFocus) ? items[state.quickFocus].id : nil
         let side = CGFloat(state.quickTabStep) * u(140)
         VStack(alignment: .leading, spacing: 0) {

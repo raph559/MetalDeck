@@ -669,8 +669,8 @@ private func checkRenderScales() {
     scales.keepForNextLaunch(33.3, running: 100, for: gmod)
     check(scales.resolution(for: gmod) == (100, true) && scales.chosen(for: gmod) == 33.3,
           "a game that kept its size goes on at it and shows the resolution it waits for")
-    check(scales.launch(gmod) == (33.3, true) && scales.chosen(for: gmod) == 33.3 && scales.games[gmod]?.nextLaunch == nil,
-          "a game starts at the resolution it waited for")
+    check(scales.launch(gmod) == (33.3, true) && scales.chosen(for: gmod) == 33.3
+          && scales.games[gmod]?.nextLaunch == nil, "a game starts at the resolution it waited for")
     scales.keepForNextLaunch(50, running: 33.3, for: gmod)
     scales.set(77, for: gmod)
     check(scales.launch(gmod) == (77, true), "a resolution set since replaces the one waiting")
