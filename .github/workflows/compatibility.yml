@@ -253,3 +253,4 @@ jobs:
           name: compatibility-evidence
           path: build/evidence/
           if-no-files-found: error
+          overwrite: true
