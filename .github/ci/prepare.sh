@@ -1,7 +1,9 @@
 #!/bin/bash
 # On an x86-64 runner: the packages, QEMU and ~/.cache/pinguin that tests/compatibility.py reads, from what the
 # component jobs cached (guest root image, FEX, Steam Linux Runtime 4). Writes the test environment to $GITHUB_ENV.
+# With "toolchain", only the cross toolchain and QEMU, for the translation index.
 set -euo pipefail
+mode=${1:-guests}
 cache=$HOME/.cache/pinguin
 engine=$PWD/external/pinguin
 
@@ -30,15 +32,16 @@ echo "73cc2584f119f9e74c85c0a8549dbb6fd104ae3897a06a7500797f9e5b4d0943  $qemu_di
 # EGL and GLES headers beside Vulkan's, as Pinguin's CI takes them.
 cp -r /usr/include/EGL /usr/include/GLES2 /usr/include/GLES3 /usr/include/KHR "$cache/khr/usr/include/"
 
-need=(root/.complete root/opt/pinguin/.x11-complete root/opt/pinguin/Xtigervnc root/opt/pinguin/glxgears
-      sysroot/.complete downloads/slr4/assembled/usr/lib/i386-linux-gnu/libc.so.6
+need=(sysroot/.complete)
+[ "$mode" = toolchain ] || need+=(root/.complete root/opt/pinguin/.x11-complete root/opt/pinguin/Xtigervnc root/opt/pinguin/glxgears
+      downloads/slr4/assembled/usr/lib/i386-linux-gnu/libc.so.6
       downloads/slr4/assembled/usr/lib/x86_64-linux-gnu/libc.so.6 fex-pinguin-192/FEX fex-pinguin-192/FEXServer)
 missing=0
 for path in "${need[@]}"; do
     [ -e "$cache/$path" ] || { echo "missing: ~/.cache/pinguin/$path" >&2; missing=1; }
 done
 [ "$missing" = 0 ]
-python3 "$engine/tools/fex/verify-build.py" "$cache/fex-pinguin-192"
+[ "$mode" = toolchain ] || python3 "$engine/tools/fex/verify-build.py" "$cache/fex-pinguin-192"
 
 . "$cache/env.sh"
 {
@@ -48,5 +51,5 @@ python3 "$engine/tools/fex/verify-build.py" "$cache/fex-pinguin-192"
     echo "PINGUIN_QEMU=$qemu_dir/qemu-aarch64"
     echo "PINGUIN_FEX=$cache/fex-pinguin-192"
 } >> "${GITHUB_ENV:-/dev/null}"
-echo "root $(du -sh "$cache/root" | cut -f1), $(nproc) CPUs, $(free -m | awk '/^Mem:/ {print $7}') MiB available"
+echo "root $(du -sh "$cache/root" 2>/dev/null | cut -f1), $(nproc) CPUs, $(free -m | awk '/^Mem:/ {print $7}') MiB available"
 df -h "$HOME" /tmp | tail -n +2

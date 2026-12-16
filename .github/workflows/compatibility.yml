@@ -96,19 +96,124 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
-      - id: swift
-        uses: actions/cache@v6
+      - uses: actions/cache@v6
         with:
-          path: ~/.cache/swift-6.4
-          key: swift-6.4-RELEASE-ubuntu24.04
-      - name: Swift 6.4
+          path: ~/.cache/swift-6.4.0
+          key: swift-6.4.0-RELEASE-ubuntu24.04
+      - name: Swift 6.4.0, as on the reference PC
         run: |
-          if [ ! -x ~/.cache/swift-6.4/usr/bin/swiftc ]; then
-            mkdir -p ~/.cache/swift-6.4
+          if [ ! -x ~/.cache/swift-6.4.0/usr/bin/swiftc ]; then
+            mkdir -p ~/.cache/swift-6.4.0
             curl --fail --location --retry 3 --silent --show-error \
-              https://download.swift.org/swift-6.4-release/ubuntu2404/swift-6.4-RELEASE/swift-6.4-RELEASE-ubuntu24.04.tar.gz |
-              tar -xz --strip-components=1 -C ~/.cache/swift-6.4
+              https://download.swift.org/swift-6.4.0-release/ubuntu2404/swift-6.4.0-RELEASE/swift-6.4.0-RELEASE-ubuntu24.04.tar.gz |
+              tar -xz --strip-components=1 -C ~/.cache/swift-6.4.0
           fi
-          echo ~/.cache/swift-6.4/usr/bin >> "$GITHUB_PATH"
+          echo ~/.cache/swift-6.4.0/usr/bin >> "$GITHUB_PATH"
       - run: swiftc --version
-      - run: python3 -B tests/compatibility.py --groups app
+      - run: python3 -B tests/compatibility.py --ci --groups app
+      - if: always()
+        uses: ./.github/actions/shard
+        with:
+          name: app
+
+  translation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - run: bash .github/ci/prepare.sh toolchain
+      - run: python3 -B tests/compatibility.py --ci --groups translation
+      - if: always()
+        uses: ./.github/actions/shard
+        with:
+          name: translation
+
+  launch:
+    needs: [fex, root, steam]
+    name: launch ${{ matrix.bits }}-bit ${{ matrix.pages }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        bits: [32, 64]
+        pages: [16384, 4096]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/components
+        with:
+          root-key: ${{ needs.root.outputs.key }}
+          fex-key: ${{ needs.fex.outputs.key }}
+          steam-key: ${{ needs.steam.outputs.key }}
+      - run: >-
+          python3 -B tests/compatibility.py --ci --groups launch --bits ${{ matrix.bits }}
+          --pages ${{ matrix.pages }} --workers 3
+      - if: always()
+        uses: ./.github/actions/shard
+        with:
+          name: launch-${{ matrix.bits }}-${{ matrix.pages }}
+
+  sdl2:
+    needs: [fex, root, steam]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/components
+        with:
+          root-key: ${{ needs.root.outputs.key }}
+          fex-key: ${{ needs.fex.outputs.key }}
+          steam-key: ${{ needs.steam.outputs.key }}
+      - run: python3 -B tests/compatibility.py --ci --groups sdl2 --workers 3
+      - if: always()
+        uses: ./.github/actions/shard
+        with:
+          name: sdl2
+
+  # The runtime group's unit tests and guest suites, from Pinguin's own runs on the pinned commit (tests/ci.py).
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - run: python3 -B tests/ci.py coverage
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - if: always()
+        uses: ./.github/actions/shard
+        with:
+          name: coverage
+
+  evidence:
+    needs: [app, translation, launch, sdl2, coverage]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: shard-*
+          path: build/shards
+      - id: merge
+        run: python3 -B tests/ci.py merge build/shards/*
+      - if: always()
+        run: |
+          mv build/compatibility/2*/ build/evidence
+          cat build/evidence/results.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: compatibility-evidence
+          path: build/evidence/
+          if-no-files-found: error

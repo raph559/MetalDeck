@@ -1,0 +1,21 @@
+name: Compatibility report
+description: Uploads the report tests/compatibility.py or tests/ci.py wrote as the artifact shard-NAME.
+inputs:
+  name:
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        report=$(ls -d build/compatibility/2*/ 2>/dev/null | head -n 1)
+        if [ -n "$report" ]; then
+          mv "$report" build/shard
+          cat build/shard/results.md >> "$GITHUB_STEP_SUMMARY"
+        fi
+    - uses: actions/upload-artifact@v7
+      with:
+        name: shard-${{ inputs.name }}
+        path: build/shard/
+        if-no-files-found: error
+        retention-days: 5

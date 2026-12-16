@@ -1,0 +1,31 @@
+name: Compatibility components
+description: >-
+  On an x86-64 runner: restores the guest root image, FEX and Steam Linux Runtime 4 the component jobs cached, then
+  prepares the cross toolchain, QEMU and ~/.cache/pinguin for the guest checks (.github/ci/prepare.sh).
+inputs:
+  root-key:
+    required: true
+  fex-key:
+    required: true
+  steam-key:
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/pinguin/downloads
+        key: ${{ inputs.root-key }}
+        fail-on-cache-miss: true
+    - uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/pinguin/downloads/slr4/assembled
+        key: ${{ inputs.steam-key }}
+        fail-on-cache-miss: true
+    - uses: actions/cache/restore@v6
+      with:
+        path: ~/.cache/pinguin/fex-pinguin-192
+        key: ${{ inputs.fex-key }}
+        fail-on-cache-miss: true
+    - shell: bash
+      run: bash .github/ci/prepare.sh
