@@ -346,7 +346,9 @@ static void run_relay(const char *mode, Display *display) {
 }
 
 int main(int argc, char **argv) {
-    setbuf(stdout, NULL);
+    // One write per line: puts on an unbuffered stream writes the newline separately, and another process's
+    // output can land between the two in the shared log.
+    setvbuf(stdout, NULL, _IOLBF, 0);
     int chain = 0;
 #ifdef TEST_GLX
     struct chain session = {0};

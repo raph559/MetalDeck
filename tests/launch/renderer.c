@@ -71,7 +71,7 @@ static void render(struct channels channels) {
 }
 
 int main(int argc, char **argv) {
-    setbuf(stdout, NULL);
+    setvbuf(stdout, NULL, _IOLBF, 0);
     check(argc == 5 && (!strcmp(argv[1], "fork") || !strcmp(argv[1], "direct")), 2, "arguments");
     int launcher = atoi(argv[2]);
     struct channels channels = {atoi(argv[3]), atoi(argv[4])};

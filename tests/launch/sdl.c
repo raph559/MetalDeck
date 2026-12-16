@@ -38,7 +38,7 @@ static void await_input(int stage) {
 }
 
 int main(void) {
-    setbuf(stdout, NULL);
+    setvbuf(stdout, NULL, _IOLBF, 0);
     puts("fixture started");
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11");
     SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
