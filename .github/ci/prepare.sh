@@ -10,9 +10,20 @@ engine=$PWD/external/pinguin
 # The packages this runner image lacks. needrestart's service restarts and man-db's index cost minutes on some runs.
 sudo rm -f /var/lib/man-db/auto-update
 export NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive
-sudo -E apt-get update -qq
-sudo -E apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 clang lld make zstd binutils libx11-dev \
-    libc6-dev-i386 tigervnc-standalone-server libsdl2-dev libegl-dev libgles-dev > /dev/null
+ps -eo pid,etimes,args | grep -E '[a]pt|[d]pkg|[u]nattended' || true
+log=$(mktemp)
+for step in update install; do
+    SECONDS=0
+    if [ "$step" = update ]; then
+        sudo -E apt-get update -o DPkg::Lock::Timeout=600 > "$log" 2>&1 || { cat "$log"; exit 1; }
+    else
+        sudo -E apt-get install -y --no-install-recommends -o Acquire::Retries=3 -o DPkg::Lock::Timeout=600 clang lld \
+            make zstd binutils libx11-dev libc6-dev-i386 tigervnc-standalone-server libsdl2-dev libegl-dev libgles-dev \
+            > "$log" 2>&1 || { cat "$log"; exit 1; }
+    fi
+    echo "apt-get $step: $SECONDS s"
+    grep -E '^(Need to get|Fetched|[0-9]+ upgraded|Processing triggers|Waiting)' "$log" || true
+done
 
 # The reference QEMU, Debian's 1:10.0.13+ds-0+deb13u1 build: Ubuntu 24.04's 8.2.2 fails the 64-bit launch.
 qemu_dir=$HOME/.cache/qemu-10.0.13
