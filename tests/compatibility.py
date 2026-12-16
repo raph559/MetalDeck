@@ -12,10 +12,12 @@ import sys
 from threading import Lock
 import time
 
-from launch.run import ENGINE, MODES, REPO, verify_fex
-from evidence import guest_inputs, restore, save, verify_mesa
-from runtime import runtime
+from launch.run import ARCH, ENGINE, MODES, PAGES, REPO, verify_fex
+from evidence import components, guest_inputs, restore, save, source_ids, verify_mesa
+from runtime import runtime, translation
 from swift import SUITES
+
+GROUPS = ["app", "runtime", "launch", "sdl2"]
 
 
 def verdict(code, output, pattern, required=0):
@@ -26,8 +28,8 @@ def verdict(code, output, pattern, required=0):
     return "PASS"
 
 
-def graphical_verdict(path, modes, revision):
-    expected = set(itertools.product(("native", 4096, 16384), (32, 64), modes))
+def graphical_verdict(path, modes, revision, bits=tuple(ARCH), pages=tuple(PAGES)):
+    expected = set(itertools.product(("native", *pages), bits, modes))
     if not path.is_file():
         return "INCOMPLETE"
     data = json.loads(path.read_text())
@@ -70,11 +72,12 @@ def available_workers():
 
 
 class Report:
-    def __init__(self, groups, revision, fail_fast=False):
+    def __init__(self, groups, revision, fail_fast=False, bits=tuple(ARCH), pages=tuple(PAGES)):
         self.out = REPO / "build/compatibility" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
         self.out.mkdir(parents=True)
         self.groups = groups
         self.revision = revision
+        self.bits, self.pages = list(bits), list(pages)
         self.rows = []
         self.started = time.monotonic()
         self.reused = None
@@ -101,7 +104,8 @@ class Report:
         status = verdict(result.returncode, text, pattern, required)
         if name in ("launch", "sdl2"):
             modes = MODES if name == "launch" else ["sdl2"]
-            graphical = graphical_verdict(self.out / name / "results.json", modes, self.revision)
+            graphical = graphical_verdict(self.out / name / "results.json", modes, self.revision,
+                                          self.bits, self.pages)
             if graphical != "PASS":
                 status = graphical
         elif name in SUITES and not re.search(r"^(?:PASS|FAIL \d+ of) \d+ checks$", text, re.M):
@@ -117,9 +121,11 @@ class Report:
     def write(self, status):
         seconds = round(time.monotonic() - self.started, 2)
         data = dict(status=status, pinguin=self.revision, groups=self.groups, rows=self.rows,
-                    wall_seconds=seconds, reused_guests=self.reused)
+                    wall_seconds=seconds, reused_guests=self.reused, bits=self.bits, pages=self.pages)
         (self.out / "results.json").write_text(json.dumps(data, indent=2) + "\n")
-        lines = ["# Compatibility checks", "", f"**{status}** for {', '.join(self.groups)}", "",
+        scope = "" if (self.bits, self.pages) == (list(ARCH), list(PAGES)) else \
+            f" ({'/'.join(map(str, self.bits))} bits, pages {'/'.join(map(str, self.pages))})"
+        lines = ["# Compatibility checks", "", f"**{status}** for {', '.join(self.groups)}{scope}", "",
                  f"Pinguin {self.revision}", "",
                  "Linux only. CPU times under QEMU do not predict frame rates or memory limits on iOS.", ""]
         lines += [f"Elapsed time {seconds} s", ""]
@@ -140,10 +146,21 @@ class Report:
         (self.out / "results.md").write_text("\n".join(lines) + "\n")
 
 
+def ci_inputs(revision, groups, guests):
+    return dict(engine=revision, sources=source_ids(REPO),
+                components=components(qemu=bool(guests) or "translation" in groups, guests=bool(guests)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    groups = ["app", "runtime", "launch", "sdl2"]
-    parser.add_argument("--groups", nargs="+", choices=groups, default=groups)
+    groups = GROUPS
+    parser.add_argument("--groups", nargs="+", choices=[*groups, "translation"], default=groups,
+                        help="translation: only the runtime group's translation index timings")
+    parser.add_argument("--bits", type=int, nargs="+", choices=ARCH, default=list(ARCH),
+                        help="word sizes of the launch and sdl2 cases (both by default)")
+    parser.add_argument("--pages", type=int, nargs="+", choices=PAGES, default=list(PAGES),
+                        help="translated page sizes of the launch and sdl2 cases (both by default)")
+    parser.add_argument("--ci", action="store_true", help="record the inputs as bytes and git ids for another machine")
     parallel = parser.add_mutually_exclusive_group()
     parallel.add_argument("--parallel", action="store_true", help="use up to four isolated guest roots based on free RAM")
     parallel.add_argument("--workers", type=int, help="maximum concurrent guest roots (default 1)")
@@ -154,6 +171,9 @@ def main():
     if args.workers is not None and args.workers < 1:
         parser.error("--workers must be positive")
     selected = list(dict.fromkeys(args.groups))
+    if "runtime" in selected and "translation" in selected:
+        selected.remove("translation")
+    bits, pages = sorted(set(args.bits)), sorted(set(args.pages), reverse=True)
     budget = available_workers() if args.parallel else args.workers or 1
     runtime_slots, graphics_slots = worker_counts(selected, budget)
     for key in list(os.environ):
@@ -164,12 +184,12 @@ def main():
         os.environ.pop(key, None)
     engine = args.engine.resolve()
     revision = engine_revision(engine)
-    report = Report(selected, revision, args.fail_fast)
+    report = Report(selected, revision, args.fail_fast, bits, pages)
     if engine_modified(engine):
         report.record("revision", "INCOMPLETE", "Pinguin includes changes outside the selected commit")
         report.write("NOT PASSED")
         return 1
-    full_guests = set(groups[1:]).issubset(selected)
+    full_guests = set(groups[1:]).issubset(selected) and (bits, pages) == (list(ARCH), list(PAGES))
     if runtime_slots or graphics_slots:
         try:
             verify_fex(engine)
@@ -197,6 +217,16 @@ def main():
             report.write("NOT PASSED")
             return 1
 
+    portable = None
+    if args.ci:
+        try:
+            portable = ci_inputs(revision, selected, runtime_slots or graphics_slots)
+            (report.out / "inputs.json").write_text(json.dumps(portable, indent=2) + "\n")
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            report.record("inputs", "INCOMPLETE", str(error))
+            report.write("NOT PASSED")
+            return 1
+
     def run_group(group):
         try:
             if group == "app":
@@ -205,14 +235,17 @@ def main():
                                pattern=r"PASS [1-9]\d* checks")
             elif group == "runtime":
                 runtime(report, revision, workers=runtime_slots, engine=engine)
+            elif group == "translation":
+                translation(report, revision, engine=engine)
             else:
                 cmd = [sys.executable, "-B", "tests/launch/run.py", "--output", report.out / group,
-                       "--workers", str(graphics_slots), "--engine", engine]
+                       "--workers", str(graphics_slots), "--engine", engine,
+                       "--bits", *map(str, bits), "--pages", *map(str, pages)]
                 if report.stop_file:
                     cmd.extend(["--stop-file", report.stop_file])
                 if group == "sdl2":
                     cmd.extend(["--modes", "sdl2"])
-                total = 6 if group == "sdl2" else 6 * len(MODES)
+                total = (1 + len(pages)) * len(bits) * (1 if group == "sdl2" else len(MODES))
                 profile = dict(os.environ, PINGUIN_NATIVE_PROFILE="1") if group == "sdl2" else None
                 report.run(group, cmd, pattern=rf"\b{total} of {total} passed\.", env=profile)
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
@@ -227,6 +260,8 @@ def main():
         tasks = []
         if "app" in selected:
             run_group("app")
+        if "translation" in selected:
+            run_group("translation")
         if not report.reused and all(row["result"] == "PASS" for row in report.rows):
             if runtime_slots or graphics_slots:
                 print(f"Up to {budget} concurrent guests (runtime {runtime_slots}, graphics {graphics_slots})", flush=True)
@@ -240,6 +275,12 @@ def main():
         try:
             if inputs != guest_inputs(revision):
                 report.record("inputs", "INCOMPLETE", "Guest inputs changed during the run")
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            report.record("inputs", "INCOMPLETE", str(error))
+    if portable:
+        try:
+            if portable != ci_inputs(revision, selected, runtime_slots or graphics_slots):
+                report.record("inputs", "INCOMPLETE", "Inputs changed during the run")
         except (OSError, ValueError, subprocess.CalledProcessError) as error:
             report.record("inputs", "INCOMPLETE", str(error))
     if engine_revision(engine) != revision or engine_modified(engine):

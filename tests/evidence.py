@@ -11,8 +11,12 @@ import subprocess
 import sys
 import tarfile
 
-from launch.run import CACHE, FEX, NATIVE_CACHE, OUT, QEMU, ROOT, RUNTIME, SYSROOT
+from launch.run import CACHE, FEX, NATIVE_CACHE, OUT, QEMU, REPO, ROOT, RUNTIME, SYSROOT
 from runtime import CASES, digest
+from swift import COMMON, SUITES
+
+# The guest root's files the checks run, as guest_inputs reads them.
+ROOT_PATHS = ("bin", "lib", "etc", "usr", "opt/pinguin/Xtigervnc", "opt/pinguin/glxgears")
 
 
 def fingerprint(path):
@@ -71,7 +75,7 @@ def guest_inputs(revision):
     }
     if "PINGUIN_LD" in os.environ:
         paths["linker"] = Path(os.environ["PINGUIN_LD"]).resolve()
-    for name in ("bin", "lib", "etc", "usr", "opt/pinguin/Xtigervnc", "opt/pinguin/glxgears"):
+    for name in ROOT_PATHS:
         paths["root/" + name] = ROOT / name
     for name in ("compatibility.py", "runtime.py", "evidence.py", "launch/run.py",
                  "launch/viewer.c", "launch/window.c", "launch/sdl.c"):
@@ -79,6 +83,54 @@ def guest_inputs(revision):
     for name, path in paths.items():
         inputs[name] = fingerprint(path)
     return inputs
+
+
+def git(repo, *args):
+    # Windows checkouts mounted by WSL can report every file as executable.
+    return subprocess.check_output(["git", "-C", str(repo), "-c", "core.filemode=false", *args], text=True)
+
+
+def source_paths():
+    names = {*COMMON, *(name for names in SUITES.values() for name in names)}
+    return ["tests", *sorted(f"App/{name}.swift" for name in names), "external/pinguin"]
+
+
+def source_ids(repo=REPO):
+    """Git ids of what the checks build and run on another machine: tests/, the app sources tests/swift.py
+    compiles and the engine pin. Fails if any differs from the commit."""
+    paths = source_paths()
+    changed = git(repo, "status", "--porcelain", "--untracked-files=normal", "--", *paths)
+    if changed.strip():
+        raise ValueError("The checked sources differ from the commit:\n" + changed.rstrip())
+    ids = {}
+    for line in git(repo, "ls-tree", "-r", "HEAD", "--", *paths).splitlines():
+        meta, name = line.split("\t", 1)
+        ids[name] = meta.split()[2]
+    if "external/pinguin" not in ids:
+        raise ValueError("No engine pin at external/pinguin")
+    return ids
+
+
+def root_packages(root):
+    status = (root / "var/lib/dpkg/status").read_text(errors="replace")
+    entries = sorted(re.findall(r"^Package: (\S+)\n(?:.+\n)*?Version: (\S+)$", status, re.M))
+    return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
+
+
+def components(qemu=True, guests=True, runtime=True):
+    """What the guest checks ran with, as bytes: comparable between machines, unlike guest_inputs."""
+    found = {}
+    if qemu:
+        binary = Path(shutil.which(str(QEMU)) or QEMU).resolve()
+        version = subprocess.check_output([binary, "--version"], text=True).splitlines()[0]
+        found["QEMU"] = dict(version=version, sha256=digest(binary))
+    if guests:
+        found["FEX"] = dict(commit=(FEX / "COMMIT").read_text().strip(), FEX=digest(FEX / "FEX"),
+                            FEXServer=digest(FEX / "FEXServer"))
+        found["root"] = dict(packages=root_packages(ROOT), **{name: fingerprint(ROOT / name) for name in ROOT_PATHS})
+        if runtime:
+            found["runtime"] = fingerprint(RUNTIME)
+    return found
 
 
 def artifacts(out):

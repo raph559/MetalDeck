@@ -117,14 +117,35 @@ def run_checks(report, work, size, unit_count, suites):
     if unit_count:
         report.run("units" + suffix, ["make", "-s", "check", "T="], cwd=source, env=env,
                    pattern=rf"\b{unit_count} run, 0 failed")
-        report.run("translation" + suffix,
-                   [QEMU, "-L", SYSROOT / "usr/aarch64-linux-gnu", "build/linux/translation-index"],
-                   cwd=source, env=env, pattern=r"blocks 315000 probes 2520000 time [\d.]+ sec resets \d+")
+        run_translation(report, source, env, size)
     for suite in suites:
         cases = CASES[suite] + (PHONE_CASES.get(suite, []) if size == 16 else [])
         names = [f"test_native_{suite}.test_{case}" for case in cases]
         report.run(suite.split(".")[0] + suffix, [sys.executable, "-B", "-m", "unittest", "-v", *names],
                    cwd=source / "tests", env=env, pattern=rf"Ran {len(names)} tests? in ", required=len(names))
+
+
+def run_translation(report, source, env, size):
+    report.run(f"translation-{size}k",
+               [QEMU, "-L", SYSROOT / "usr/aarch64-linux-gnu", "build/linux/translation-index"],
+               cwd=source, env=dict(env, PINGUIN_NATIVE_PAGE_SIZE=str(1024 * size)),
+               pattern=r"blocks 315000 probes 2520000 time [\d.]+ sec resets \d+")
+
+
+def translation(report, revision, engine=ENGINE):
+    """Only the translation index timings, which no Pinguin workflow runs: no guest root, FEX or Mesa."""
+    with tempfile.TemporaryDirectory(prefix="md-") as directory:
+        work = Path(directory)
+        source = work / "src"
+        source.mkdir()
+        with (report.out / "translation-build.log").open("w") as log:
+            for cmd, cwd in ((["git", "-C", engine, "archive", f"--output={work / 'source.tar'}", revision], work),
+                             (["tar", "xf", work / "source.tar", "-C", source], work),
+                             (["make", "-s", "-j2", "build/linux/translation-index"], source)):
+                subprocess.run(cmd, check=True, cwd=cwd, stdout=log, stderr=subprocess.STDOUT)
+            print(subprocess.check_output([QEMU, "--version"], text=True).splitlines()[0], file=log, flush=True)
+        for size in (4, 16):
+            run_translation(report, source, dict(os.environ, TMPDIR=str(work)), size)
 
 
 def partitions(workers):

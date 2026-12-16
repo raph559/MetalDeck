@@ -31,6 +31,7 @@ ROOT = Path(os.environ.get("PINGUIN_ROOT", NATIVE_CACHE / "root")).resolve()
 FEX = Path(os.environ.get("PINGUIN_FEX", NATIVE_CACHE / "fex-pinguin-192"))
 RUNTIME = NATIVE_CACHE / "downloads/slr4/assembled/usr/lib"
 ARCH = {32: ("i386-linux-gnu", "ld-linux.so.2"), 64: ("x86_64-linux-gnu", "ld-linux-x86-64.so.2")}
+PAGES = [16384, 4096]
 MAPPING_MODES = ["relay-retain", "relay-unmap"]
 CHAIN_MODES = ["relay-gl-direct", "relay-gl-fork"]
 GL_MODES = ["relay-gl-after", "relay-gl", *CHAIN_MODES]
@@ -403,7 +404,7 @@ def main():
     parser.add_argument("--engine", type=Path, default=ENGINE, help="engine checkout to test")
     parser.add_argument("--bits", type=int, nargs="+", choices=ARCH, default=list(ARCH))
     parser.add_argument("--modes", nargs="+", choices=[*MODES, *GL_MODES, "sdl2"], default=MODES)
-    parser.add_argument("--pages", type=int, nargs="*", choices=[4096, 16384], default=[16384, 4096],
+    parser.add_argument("--pages", type=int, nargs="*", choices=PAGES, default=PAGES,
                         help="include these translated page sizes in addition to the native reference")
     parser.add_argument("--timeout", type=int, default=60)
     parser.add_argument("--workers", type=int, default=1, help="concurrent translated cases in separate guest roots")
