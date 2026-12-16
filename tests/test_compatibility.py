@@ -623,6 +623,10 @@ class AcceptTests(unittest.TestCase):
         self.assertEqual(json.loads((report.out / "evidence.json").read_text()), self.evidence)
         self.assertEqual((report.out / "ci-results.md").read_text(), "# CI")
         self.assertTrue(self.accept("7")[0])
+        self.evidence["run"]["run_attempt"] = "2"
+        accepted, report = self.accept()
+        self.assertTrue(accepted)
+        self.assertIn("attempt 2", report.rows[0]["detail"])
 
     def test_each_changed_input_is_refused(self):
         changes = [
