@@ -1,5 +1,67 @@
 # Changelog
 
+## 1.2.0
+
+Multi-process games such as Garry's Mod, much smoother Tomb Raider, touch zones with swipe aiming, cleaner sound, lower heat and idle CPU use, per-game render resolution, and local Steam Cloud saves.
+
+### Games and engine
+
+- **Multi-process games**: A new multi-process engine runs every program a game starts, including launcher scripts and embedded browsers such as Garry's Mod's HTML menu. Garry's Mod is playable on iPhone and iPad.
+- **Tomb Raider (2013)**: Playable and much smoother. Measured on an iPhone 16 Pro at 1308x602 with the same settings and frame generation off, frame rate rises from about 30 to 32 fps to a median of about 58 fps (53 fps in the heaviest quarter), and GPU frame time drops from 29 ms to 15 ms.
+- **Driver render-pass fixes**: The graphics driver no longer restarts render passes when a game reads its depth (1,500 to 2,300 restarts a second before), alongside other driver fixes.
+- **Shaders kept between launches**: Compiled shaders stay on the device, are compiled ahead when a game starts for fewer stutters from the second launch on, and survive driver updates. The first launch after updating to 1.2.0 still compiles once.
+- **Frame generation**: A new lighting pass stops flickering lights such as torches and fire from tearing into blocks.
+- **Garry's Mod rendering**: The sky and objects no longer flicker from stale index data, and menus no longer tear for a frame during GPU copies.
+- **Starting games**: Low graphics are requested on a game's first launch, with a retry at low quality after a crash, and clearer messages when a game crashes, doesn't start, or closes right away.
+
+### Sound
+
+- **No crackles or clicks**: The limiter no longer pumps when two loud sounds saturate together.
+- **Real-time sound clock**: The sound clock runs with real-time priority on iOS.
+- **Queue stability after stalls**: A short stall no longer makes games such as Tomb Raider (FMOD) drop their sound queue.
+
+### Heat and battery
+
+- **Fewer idle CPU wakeups**: An idle session wakes the CPU 79 times a second instead of 1,390 (measured on PC).
+- **No idle GPU load**: MetalDeck no longer adds GPU work of its own to hold the GPU clock.
+- **Wait-loop CPU spin**: Tomb Raider's wait loop no longer spins a CPU core while the game waits for the GPU.
+
+### On-screen controls
+
+- **Touch zones**: Both default layouts replace fixed sticks with zones. The left side of the screen (about 75% of its height) is a movement zone where the stick appears under your finger, and swiping on the right side looks or aims at the speed of your swipe.
+- **Taps in zones**: A quick tap in a zone is a click and nothing else. When the game hides its cursor, it clicks in place without moving the view.
+- **Stick modes**: Each stick in the layout editor can be set to Fixed, Floating, or Swipe.
+- **Sensitivity**: Stick sensitivity now has a slider with a typed value, and 100% feels like the old 200%.
+- **Hiding controls**: On-screen controls hide over a game's menus once MetalDeck has seen the game aim with the mouse, and can also be hidden by hand during a game from Quick settings.
+
+### Resolution
+
+- **Per-game resolution**: Each game keeps its own render resolution. A game without one uses the general setting.
+- **Games that keep their launch size**: When a game ignores a resolution change made while it runs (such as Tomb Raider), MetalDeck applies the new value at its next start and shows a one-line notice.
+- **Launch notice**: At launch, a line says when a game draws at another size than the screen and names the size to pick in its video settings.
+- **Resolution menu cap**: Games are offered only the screen's size in their resolution menu so they cannot render larger than the screen. Render output with upscalers stays capped at 75% of the screen to limit heat.
+
+### Steam for games
+
+- **Local Steam Cloud saves**: Games' Steam Cloud files are kept on the device. Each device keeps its own saves; there is no sync with Steam Cloud.
+- **Stats and achievements**: Steam stats and achievement callbacks are served to games (online achievement unlocking and multiplayer are not supported).
+- **32-bit steamclient**: Added a 32-bit steamclient library.
+- **Workshop**: Workshop initialization works with older Steam clients.
+- **Steam Linux Runtime 1.0**: Steam Linux Runtime 1.0 (scout) is installed alongside 4.0.
+- **Offer to turn on**: When a game fails without Steam for games, MetalDeck offers to turn it on.
+
+### Interface
+
+- **What's new**: A sheet shows what a version brings once after an update.
+- **Performance overlay**: The performance overlay can be customized in Quick settings.
+- **Loading states**: Home and Library have a centered loading state, and the Library shows Steam's loading instead of an empty list.
+- **Steam licenses**: Expired and cancelled Steam licenses are skipped, and licenses whose region restriction has expired count as active.
+- **Downloads**: More requests in flight for small chunks, speed window recovery after a delay spike, lower CPU use, animated cards, controller access to download buttons, and saved progress shown on resumed downloads.
+- **Game page**: Media opens from Game Info, and the whole description text is shown.
+- **Missing art**: Missing artwork is fetched from Steam's CDN.
+- **iPad orientation**: On iPad, MetalDeck asks for landscape when a scene comes up in portrait.
+- **Confirmations**: Every question uses the confirmation layout.
+
 ## 1.1.0
 
 On-screen touch controls with a layout editor, tabbed Quick settings with render resolution presets, a new Steam sign-in page, download speed graphs, Diagnostics in Settings, and layouts that fit any iPhone or iPad.

@@ -22,11 +22,11 @@
   <a href="#support">Support</a>
 </p>
 
-![RimWorld running at 120 frames per second with the performance HUD in the top-left corner and the keyboard and mouse on-screen controls over the game](docs/screenshots/in-game.webp)
+![Tomb Raider running in MetalDeck, showing Lara Croft in game with no HUD or on-screen controls](docs/screenshots/in-game.webp)
 
 MetalDeck signs in to your Steam account, downloads the Linux versions of your games straight from Steam's servers, and runs them inside a Steam Deck-style interface without Valve's Steam client. Games run on [Pinguin](https://github.com/raph559/pinguin), an engine that executes Linux binaries inside an iOS app: FEX translates x86-64 code, ARM64 code runs directly, and Metal renders Vulkan and OpenGL.
 
-MetalDeck is not on the App Store. You install it through [LiveContainer](https://github.com/LiveContainer/LiveContainer) and enable JIT with [StikDebug](https://github.com/StikDebug/StikDebug). Windows-only games don't run yet; Hearts of Iron IV and RimWorld are the most tested games so far.
+MetalDeck is not on the App Store. You install it through [LiveContainer](https://github.com/LiveContainer/LiveContainer) and enable JIT with [StikDebug](https://github.com/StikDebug/StikDebug). Windows-only games don't run yet; Hearts of Iron IV, RimWorld, Garry's Mod, and Tomb Raider are playable and the most tested games so far.
 
 ## Highlights
 
@@ -136,9 +136,9 @@ iOS sends the PS button to Apple's Games app unless LiveContainer is added to Ho
 
 MetalDeck can draw on-screen controls (buttons, triggers, sticks, and d-pads) over a game. Set On-screen controls to Automatic (shown while no controller is connected), On, or Off in Quick settings or under **Settings > Controller**. They work alongside a connected controller, and touches outside controls still work as the mouse.
 
-Two default layouts use the whole screen: Controller games (for games Steam lists with controller support) and Keyboard and mouse games (keys and mouse for other games). Under **Settings > Controller**, the Games card lets you switch any installed game between Controller and Keyboard and mouse (or open its own layout with Edit), and **Quick settings > Controls > Layout** switches the running game at once.
+Two default layouts use the whole screen: Controller games (for games Steam lists with controller support) and Keyboard and mouse games (keys and mouse for other games). Both default layouts use touch zones instead of fixed sticks: a movement zone on the left side where the stick appears under your finger, swipe aiming on the right side, and quick taps that send a click without moving the view when the cursor is hidden. Under **Settings > Controller**, the Games card lets you switch any installed game between Controller and Keyboard and mouse (or open its own layout with Edit), and **Quick settings > Controls > Layout** switches the running game at once.
 
-Open the layout editor from Quick settings (Edit on-screen controls) while in a game, or from **Settings > Controller** to edit either default layout or an installed game's layout. Drag controls anywhere on the screen, drag the editor's bar out of the way so controls can sit under it, resize controls with the corner handle or a pinch, add or remove controls (including a Keyboard button from the palette to open or close the iOS keyboard), and remap them to controller inputs (including Guide for MetalDeck's menu), mouse buttons, or keyboard keys (up to four at once). You can also set size, opacity, trigger travel, dead zone, mouse speed, fixed or floating sticks, and d-pad arms. Over a game, save changes for This game or All games of that kind.
+Open the layout editor from Quick settings (Edit on-screen controls) while in a game, or from **Settings > Controller** to edit either default layout or an installed game's layout. Drag controls anywhere on the screen, drag the editor's bar out of the way so controls can sit under it, resize controls with the corner handle or a pinch, add or remove controls (including a Keyboard button from the palette to open or close the iOS keyboard), and remap them to controller inputs (including Guide for MetalDeck's menu), mouse buttons, or keyboard keys (up to four at once). You can also set size, opacity, trigger travel, dead zone, mouse speed, stick mode (Fixed, Floating, or Swipe), and d-pad arms. Over a game, save changes for This game or All games of that kind.
 
 ### Settings
 
