@@ -23,7 +23,7 @@ Multi-process games such as Garry's Mod, much smoother Tomb Raider, touch zones 
 ### Heat and battery
 
 - **Fewer idle CPU wakeups**: An idle session wakes the CPU 79 times a second instead of 1,390 (measured on PC).
-- **No idle GPU load**: MetalDeck no longer adds GPU work of its own to hold the GPU clock.
+- **No added GPU work**: MetalDeck no longer adds GPU work of its own to hold the GPU clock.
 - **Wait-loop CPU spin**: Tomb Raider's wait loop no longer spins a CPU core while the game waits for the GPU.
 
 ### On-screen controls
