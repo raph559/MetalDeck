@@ -1,7 +1,7 @@
 name: Compatibility setup cache
 description: >-
-  Restores, and saves at the end of the job, what .github/ci/prepare.sh downloads for this runner image: its missing
-  packages, Debian's QEMU and the AArch64 cross sysroot.
+  Restores, and saves at the end of the job, what .github/ci/prepare.sh downloads for this runner image: Debian's QEMU
+  and the AArch64 cross sysroot.
 runs:
   using: composite
   steps:
@@ -11,7 +11,6 @@ runs:
     - uses: actions/cache@v6
       with:
         path: |
-          ~/.cache/apt-debs
           ~/.cache/qemu-10.0.13
           ~/.cache/pinguin/debs
           ~/.cache/pinguin/sysroot
