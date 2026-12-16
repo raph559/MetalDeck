@@ -1,8 +1,13 @@
 """The compatibility pass on GitHub's runners (.github/workflows/compatibility.yml).
 
     python3 -B tests/ci.py coverage          # the runtime tests Pinguin's own workflows ran on the pinned commit
+    python3 -B tests/ci.py publish DIR       # the tested FEX and guest root, as an artifact for packaging
     python3 -B tests/ci.py merge DIR...      # one report and evidence.json from the jobs' reports
-    python3 -B tests/ci.py accept [--run ID] # before packaging: a successful run with the same inputs as here
+    python3 -B tests/ci.py components --output FILE         # before packaging: the pin's FEX and root from CI
+    python3 -B tests/ci.py accept [--run ID] [--output FILE]  # a successful run with the same inputs as here
+
+Packaging takes FEX and the guest root from the workflow's artifact for the pinned engine: their builds are not
+reproducible, so a copy built here would not be the one tested. Verified copies stay in ~/.cache/pinguin/ci-components.
 
 The runtime group's guest suites and unit tests are not run again here: Pinguin's Matrix workflow runs every test of
 those suites at the host's and at 16 KiB pages, and its CI workflow runs the unit tests at 4 and 16 KiB, on each push
@@ -10,21 +15,24 @@ of its main branch. Coverage reads their results for the pinned commit. Only the
 Pinguin workflow runs, stay in this pass.
 """
 import argparse
+from datetime import datetime, timedelta, timezone
 import io
 import itertools
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 
 from compatibility import Report, engine_modified, engine_revision, graphical_verdict
-from evidence import components, source_ids, verify_mesa
-from launch.run import ARCH, ENGINE, MODES, PAGES, REPO
+from evidence import components, fingerprint, source_ids, verify_mesa
+from launch.run import ARCH, ENGINE, FEX, MODES, NATIVE_CACHE, PAGES, REPO, ROOT
 from runtime import CASES, PHONE_CASES
 from swift import SUITES
 
@@ -33,19 +41,25 @@ WORKFLOW = ".github/workflows/compatibility.yml"
 EVIDENCE = "compatibility-evidence"
 # Debian's qemu-user 1:10.0.13+ds-0+deb13u1, as on the reference PC (.github/ci/prepare.sh).
 QEMU_SHA256 = "73cc2584f119f9e74c85c0a8549dbb6fd104ae3897a06a7500797f9e5b4d0943"
-ROWS = [*SUITES, "translation-4k", "translation-16k", "launch", "sdl2", "pinguin-units", "pinguin-matrix"]
+ROWS = [*SUITES, "translation-4k", "translation-16k", "launch", "sdl2", "pinguin-units", "pinguin-matrix",
+        "components"]
+CACHE = NATIVE_CACHE / "ci-components"
 # The components the IPA ships, which must be the bytes the pass ran.
 SHIPPED = ("FEX", "root")
 
 
-def github(url, token=None, raw=False):
+def github(url, token=None, raw=False, save=None):
     request = urllib.request.Request(url if url.startswith("https://") else API + url, headers={
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "metaldeck-compatibility"})
     if token:
         # Not sent on to the storage an artifact download redirects to.
         request.add_unredirected_header("Authorization", f"Bearer {token}")
-    with urllib.request.urlopen(request, timeout=120) as response:
+    with urllib.request.urlopen(request, timeout=300) as response:
+        if save:
+            with open(save, "wb") as out:
+                shutil.copyfileobj(response, out, 1 << 20)
+            return save
         data = response.read()
     return data if raw else json.loads(data)
 
@@ -154,6 +168,92 @@ def coverage(report, revision, key, fetch=github):
     (report.out / "coverage.json").write_text(json.dumps(record, indent=2) + "\n")
 
 
+def manifest(revision):
+    trees = dict(fex=fingerprint(FEX), root=fingerprint(ROOT))
+    found = components(qemu=False, runtime=False)
+    return dict(name=f"components-{revision[:12]}-{trees['fex'][:16]}-{trees['root'][:16]}", engine=revision,
+                trees=trees, **found)
+
+
+def published(repo, name, key, fetch, days=0):
+    """The newest artifact of that name that stays at least `days` more days."""
+    limit = datetime.now(timezone.utc) + timedelta(days=days)
+    for artifact in fetch(f"/repos/{repo}/actions/artifacts?name={name}&per_page=20", key)["artifacts"]:
+        expires = datetime.fromisoformat(artifact["expires_at"].replace("Z", "+00:00"))
+        if not artifact["expired"] and expires > limit:
+            return artifact
+    return None
+
+
+def publish(report, out, key, fetch=github):
+    """Records the FEX and guest root this runner prepared and packs them unless the same bytes stay published."""
+    data = manifest(report.revision)
+    (report.out / "manifest.json").write_text(json.dumps(data, indent=2) + "\n")
+    (report.out / "inputs.json").write_text(json.dumps(dict(
+        engine=report.revision, sources=source_ids(REPO), components={part: data[part] for part in SHIPPED}),
+        indent=2) + "\n")
+    repository = os.environ.get("GITHUB_REPOSITORY")
+    if repository and published(repository, data["name"], key, fetch, days=30):
+        report.record("components", "PASS", f"{data['name']}, already published")
+        return data["name"], False
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "manifest.json").write_text(json.dumps(data, indent=2) + "\n")
+    for name, path in (("fex", FEX), ("root", ROOT)):
+        subprocess.run(f"tar -C {shlex.quote(str(path))} -cf - . | zstd -q -T0 -3 -o {shlex.quote(str(out))}/{name}.tar.zst",
+                       shell=True, check=True)
+    size = sum(path.stat().st_size for path in out.glob("*.tar.zst")) >> 20
+    report.record("components", "PASS", f"{data['name']}, {size} MiB")
+    return data["name"], True
+
+
+def obtain(repo, name, key, fetch=github, cache=CACHE):
+    """FEX and the guest root of a published artifact, from the local cache once their bytes are verified."""
+    record = cache / f"{name}.json"
+    if record.is_file():
+        data = json.loads(record.read_text())
+        paths = {part: cache / f"{part}-{data['trees'][part][:16]}" for part in ("fex", "root")}
+        if all(path.is_dir() and fingerprint(path) == data["trees"][part] for part, path in paths.items()):
+            return data, paths
+    artifact = published(repo, name, key, fetch)
+    if not artifact:
+        raise ValueError(f"No artifact {name}: run the Compatibility workflow on this pin")
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache) as work:
+        work = Path(work)
+        print(f"Downloading {name} ({artifact['size_in_bytes'] >> 20} MiB)", flush=True)
+        with zipfile.ZipFile(fetch(artifact["archive_download_url"], key, save=work / "artifact.zip")) as archive:
+            archive.extractall(work)
+        data = json.loads((work / "manifest.json").read_text())
+        paths = {}
+        for part in ("fex", "root"):
+            target = cache / f"{part}-{data['trees'][part][:16]}"
+            unpacked = work / part
+            unpacked.mkdir()
+            subprocess.run(["tar", "-I", "zstd", "-xpf", work / f"{part}.tar.zst", "-C", unpacked], check=True)
+            if fingerprint(unpacked) != data["trees"][part]:
+                raise ValueError(f"The {part} in {name} differs from its manifest")
+            if target.exists():
+                shutil.rmtree(target)
+            unpacked.rename(target)
+            paths[part] = target
+        record.write_text(json.dumps(data, indent=2) + "\n")
+    return data, paths
+
+
+def latest(repo, revision, key, fetch=github):
+    """The newest published FEX and root built for this engine commit."""
+    prefix = f"components-{revision[:12]}-"
+    for page in range(1, 6):
+        found = fetch(f"/repos/{repo}/actions/artifacts?per_page=100&page={page}", key)["artifacts"]
+        for artifact in found:
+            if artifact["name"].startswith(prefix) and not artifact["expired"]:
+                return artifact["name"]
+        if len(found) < 100:
+            break
+    raise ValueError(f"No FEX and guest root published for Pinguin {revision[:12]}: push the pin and wait for the "
+                     "Compatibility workflow, or package with --local-components")
+
+
 def merge_cases(out, shards, group, modes, revision):
     """One results.json for a graphical group from the jobs that ran parts of it, then its verdict on all cases."""
     versions, cases, seen = None, [], {}
@@ -225,27 +325,34 @@ def merge(report, directories):
     for part in ("QEMU", *SHIPPED, "runtime"):
         if part not in found:
             problems.append(f"No record of {part}")
+    if not any((shard / "manifest.json").is_file() for _, shard in shards):
+        problems.append("No published FEX and guest root")
     if found.get("QEMU", {}).get("sha256") != QEMU_SHA256:
         problems.append("QEMU is not the reference 10.0.13 build")
     for problem in problems:
         report.record("merge", "INCOMPLETE", problem)
     status = "PASS" if all(row["result"] == "PASS" for row in report.rows) else "NOT PASSED"
     report.write(status)
-    coverage_file = next((shard / "coverage.json" for _, shard in shards if (shard / "coverage.json").is_file()), None)
+    def kept(name):
+        path = next((shard / name for _, shard in shards if (shard / name).is_file()), None)
+        return json.loads(path.read_text()) if path else None
+
     run = {key: os.environ.get(f"GITHUB_{key.upper()}") for key in ("repository", "run_id", "run_attempt", "sha", "ref")}
     evidence = dict(schema=1, status=status, engine=report.revision, sources=inputs.get("sources"),
-                    components=found, rows=report.rows, run=run,
-                    coverage=json.loads(coverage_file.read_text()) if coverage_file else None)
+                    components=found, rows=report.rows, run=run, coverage=kept("coverage.json"),
+                    published=kept("manifest.json"))
     (report.out / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
     return status == "PASS"
 
 
-def local_inputs():
+def local_inputs(measure=True):
     if engine_modified(ENGINE):
         raise ValueError("Pinguin includes changes outside the pinned commit")
     verify_mesa(ENGINE)
-    return dict(engine=engine_revision(ENGINE), sources=source_ids(REPO),
-                components=components(qemu=False, runtime=False))
+    found = dict(engine=engine_revision(ENGINE), sources=source_ids(REPO))
+    if measure:
+        found["components"] = components(qemu=False, runtime=False)
+    return found
 
 
 def differences(expected, found, label):
@@ -267,8 +374,12 @@ def mismatches(evidence, local):
     found = evidence.get("components") or {}
     if (found.get("QEMU") or {}).get("sha256") != QEMU_SHA256:
         problems.append("QEMU is not the reference 10.0.13 build")
-    for part in SHIPPED:
+    for part in SHIPPED if "components" in local else ():
         problems += differences(found.get(part), local["components"][part], part)
+    publication = evidence.get("published") or {}
+    for part in SHIPPED:
+        if publication.get(part) != found.get(part):
+            problems.append(f"the published {part} is not the tested one")
     rows = {row["name"]: row["result"] for row in evidence.get("rows", [])}
     problems += [f"{name} {rows.get(name, 'missing')}" for name in ROWS if rows.get(name) != "PASS"]
     return problems
@@ -285,8 +396,9 @@ def evidence_of(repo, run, key, fetch):
     return evidence, summary
 
 
-def accept(report, local, repo, key, run_id=None, fetch=github):
-    """Finds a successful run of the workflow whose evidence matches the local inputs and keeps a copy of it."""
+def accept(report, local, repo, key, run_id=None, fetch=github, take=None):
+    """Finds a successful run of the workflow whose evidence matches the local inputs and keeps a copy of it. With
+    `take`, gets the FEX and guest root that run tested instead of comparing local ones, and returns their paths."""
     if run_id:
         runs = [fetch(f"/repos/{repo}/actions/runs/{run_id}", key)]
     else:
@@ -303,28 +415,44 @@ def accept(report, local, repo, key, run_id=None, fetch=github):
             if str((evidence.get("run") or {}).get("run_id")) != str(run["id"]):
                 problems.append("evidence from another run")
             problems += mismatches(evidence, local)
+        paths = {}
+        if take and not problems:
+            try:
+                data, paths = take(evidence["published"]["name"])
+                problems += [f"downloaded {part} differs" for part in SHIPPED if data[part] != evidence["published"][part]]
+            except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
+                problems.append(str(error))
         if problems:
             print(f"{run['html_url']}: {'; '.join(problems[:6])}", flush=True)
             continue
         (report.out / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
         (report.out / "ci-results.md").write_text(summary)
         report.record("ci", "PASS", f"[{run['html_url']}]({run['html_url']}) at {run['head_sha'][:12]}")
-        return True
+        return paths or True
     report.record("ci", "INCOMPLETE", "No successful CI run with these inputs. Push them and wait for "
                                       "the Compatibility workflow, or use --fresh-compatibility.")
-    return False
+    return None
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("coverage")
+    publishing = commands.add_parser("publish")
+    publishing.add_argument("archive", type=Path, help="new directory for the artifact's files")
     merging = commands.add_parser("merge")
     merging.add_argument("reports", nargs="+", type=Path)
+    fetching = commands.add_parser("components")
     accepting = commands.add_parser("accept")
     accepting.add_argument("--run", help="a run id of the Compatibility workflow (default: the latest match)")
-    accepting.add_argument("--repository", help="owner/name (default: the origin remote)")
+    for command in (fetching, accepting):
+        command.add_argument("--output", type=Path, help="write the paths of the CI's FEX and guest root here; "
+                                                         "accept compares PINGUIN_FEX and PINGUIN_ROOT without it")
+        command.add_argument("--repository", help="owner/name (default: the origin remote)")
+    fetching.set_defaults(run=None)
     args = parser.parse_args()
+    if args.command == "components" and not args.output:
+        parser.error("components needs --output")
     revision = engine_revision(ENGINE)
     if args.command == "coverage":
         report = Report(["coverage"], revision)
@@ -333,19 +461,35 @@ def main():
         except (OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
             report.record("pinguin-matrix", "INCOMPLETE", str(error))
         passed = all(row["result"] == "PASS" for row in report.rows)
+    elif args.command == "publish":
+        report = Report(["components"], revision)
+        name, upload = publish(report, args.archive, os.environ.get("GITHUB_TOKEN"))
+        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as out:
+            print(f"name={name}", f"upload={str(upload).lower()}", sep="\n", file=out)
+        passed = True
     elif args.command == "merge":
         report = Report(["app", "translation", "launch", "sdl2", "coverage"], revision)
         passed = merge(report, args.reports)
     else:
-        report = Report(["ci"], revision)
+        report = Report(["ci" if args.command == "accept" else "components"], revision)
+        passed = None
         try:
-            local = local_inputs()
             repository = args.repository or slug(subprocess.check_output(
                 ["git", "-C", REPO, "remote", "get-url", "origin"], text=True))
-            passed = accept(report, local, repository, token(), args.run)
+            key = token()
+            take = (lambda name: obtain(repository, name, key)) if args.output else None
+            if args.command == "accept":
+                passed = accept(report, local_inputs(measure=not take), repository, key, args.run, take=take)
+            else:
+                if engine_modified(ENGINE):
+                    raise ValueError("Pinguin includes changes outside the pinned commit")
+                data, passed = take(latest(repository, revision, key))
+                report.record("components", "PASS", data["name"])
         except (OSError, ValueError, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
-            report.record("ci", "INCOMPLETE", str(error))
-            passed = False
+            report.record(args.command, "INCOMPLETE", str(error))
+        if args.output and isinstance(passed, dict):
+            args.output.write_text(json.dumps({part: str(path) for part, path in passed.items()}) + "\n")
+        passed = bool(passed)
     if args.command != "merge":
         report.write("PASS" if passed else "NOT PASSED")
     return int(not passed)

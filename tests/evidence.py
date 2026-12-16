@@ -117,7 +117,7 @@ def root_packages(root):
     return hashlib.sha256(json.dumps(entries).encode()).hexdigest()
 
 
-def components(qemu=True, guests=True, runtime=True):
+def components(qemu=True, guests=True, runtime=True, fex=FEX, root=ROOT):
     """What the guest checks ran with, as bytes: comparable between machines, unlike guest_inputs."""
     found = {}
     if qemu:
@@ -125,9 +125,9 @@ def components(qemu=True, guests=True, runtime=True):
         version = subprocess.check_output([binary, "--version"], text=True).splitlines()[0]
         found["QEMU"] = dict(version=version, sha256=digest(binary))
     if guests:
-        found["FEX"] = dict(commit=(FEX / "COMMIT").read_text().strip(), FEX=digest(FEX / "FEX"),
-                            FEXServer=digest(FEX / "FEXServer"))
-        found["root"] = dict(packages=root_packages(ROOT), **{name: fingerprint(ROOT / name) for name in ROOT_PATHS})
+        found["FEX"] = dict(commit=(fex / "COMMIT").read_text().strip(), FEX=digest(fex / "FEX"),
+                            FEXServer=digest(fex / "FEXServer"))
+        found["root"] = dict(packages=root_packages(root), **{name: fingerprint(root / name) for name in ROOT_PATHS})
         if runtime:
             found["runtime"] = fingerprint(RUNTIME)
     return found

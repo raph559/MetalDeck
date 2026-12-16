@@ -110,6 +110,7 @@ jobs:
           fi
           echo ~/.cache/swift-6.4.0/usr/bin >> "$GITHUB_PATH"
       - run: swiftc --version
+      - run: python3 -B tests/test_compatibility.py
       - run: python3 -B tests/compatibility.py --ci --groups app
       - if: always()
         uses: ./.github/actions/shard
@@ -123,6 +124,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: true
+      - uses: ./.github/actions/setup
       - run: bash .github/ci/prepare.sh toolchain
       - run: python3 -B tests/compatibility.py --ci --groups translation
       - if: always()
@@ -151,7 +153,7 @@ jobs:
           steam-key: ${{ needs.steam.outputs.key }}
       - run: >-
           python3 -B tests/compatibility.py --ci --groups launch --bits ${{ matrix.bits }}
-          --pages ${{ matrix.pages }} --workers 3
+          --pages ${{ matrix.pages }} --workers 4
       - if: always()
         uses: ./.github/actions/shard
         with:
@@ -176,6 +178,40 @@ jobs:
         with:
           name: sdl2
 
+  # The FEX and guest root the guest checks ran, for tools/package.py: their builds are not reproducible.
+  components:
+    needs: [fex, root, steam]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - uses: ./.github/actions/components
+        with:
+          root-key: ${{ needs.root.outputs.key }}
+          fex-key: ${{ needs.fex.outputs.key }}
+          steam-key: ${{ needs.steam.outputs.key }}
+      - id: publish
+        run: python3 -B tests/ci.py publish build/components
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - if: steps.publish.outputs.upload == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.publish.outputs.name }}
+          path: build/components/
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: error
+      - if: always()
+        uses: ./.github/actions/shard
+        with:
+          name: components
+
   # The runtime group's unit tests and guest suites, from Pinguin's own runs on the pinned commit (tests/ci.py).
   coverage:
     runs-on: ubuntu-24.04
@@ -193,7 +229,7 @@ jobs:
           name: coverage
 
   evidence:
-    needs: [app, translation, launch, sdl2, coverage]
+    needs: [app, translation, launch, sdl2, coverage, components]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10

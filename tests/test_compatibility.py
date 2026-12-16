@@ -1,20 +1,26 @@
 from contextlib import redirect_stdout
-from io import StringIO
+from datetime import datetime, timedelta, timezone
+import importlib.util
+from io import BytesIO, StringIO
 import itertools
 import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 from threading import Barrier
 from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
+import ci
 import compatibility
 from compatibility import graphical_verdict, verdict, worker_counts
 from evidence import artifacts, fingerprint, restore, save, verify_mesa
-from launch.run import confirmed, last_observation, run_cases
+from launch.run import MODES, REPO, confirmed, last_observation, run_cases
 from runtime import CASES, partitions
 
 
@@ -348,6 +354,432 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(last_observation(started + wait), "waiting for child before graphics host call")
         self.assertEqual(last_observation(wait + started), "second GL draw started")
         self.assertEqual(last_observation(started + wait.replace("19780", "215")), "second GL draw started")
+
+
+def archive(files):
+    data = BytesIO()
+    with zipfile.ZipFile(data, "w") as out:
+        for name, text in files.items():
+            out.writestr(name, text)
+    return data.getvalue()
+
+
+def fetcher(responses):
+    def fetch(url, key=None, raw=False, save=None):
+        if save:
+            Path(save).write_bytes(responses[url])
+            return save
+        return responses[url]
+    return fetch
+
+
+class ShardTests(unittest.TestCase):
+    def test_a_shard_expects_only_its_word_size_and_page_size(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "results.json"
+            cases = [dict(target=target, bits=32, mode="sdl2", frames=3, inputs=3, exit="0", result="PASS")
+                     for target in ("native", 4096)]
+            path.write_text(json.dumps(dict(versions=["Pinguin abc"], cases=cases)))
+            self.assertEqual(graphical_verdict(path, ["sdl2"], "abc", (32,), (4096,)), "PASS")
+            self.assertEqual(graphical_verdict(path, ["sdl2"], "abc"), "INCOMPLETE")
+            self.assertEqual(graphical_verdict(path, ["sdl2"], "abc", (32, 64), (4096,)), "INCOMPLETE")
+
+    def test_launch_shard_runs_its_cases_and_saves_no_receipt(self):
+        with (tempfile.TemporaryDirectory() as work, redirect_stdout(StringIO()),
+              patch("sys.argv", ["compatibility.py", "--groups", "launch", "--bits", "32", "--pages", "4096"]),
+              patch.object(compatibility, "REPO", Path(work)),
+              patch.object(compatibility, "engine_revision", return_value="abc"),
+              patch.object(compatibility, "engine_modified", return_value=False),
+              patch.object(compatibility, "verify_fex"), patch.object(compatibility, "guest_inputs") as inputs,
+              patch.object(compatibility, "save") as receipt, patch.object(compatibility.Report, "run") as run):
+            self.assertEqual(compatibility.main(), 0)
+        command = [str(part) for part in run.call_args.args[1]]
+        self.assertEqual(command[command.index("--bits") + 1:command.index("--bits") + 2], ["32"])
+        self.assertEqual(command[command.index("--pages") + 1:], ["4096"])
+        self.assertEqual(run.call_args.kwargs["pattern"], rf"\b{2 * len(MODES)} of {2 * len(MODES)} passed\.")
+        inputs.assert_not_called()
+        receipt.assert_not_called()
+
+    def test_translation_alone_needs_no_guest_component(self):
+        with (tempfile.TemporaryDirectory() as work, redirect_stdout(StringIO()),
+              patch("sys.argv", ["compatibility.py", "--groups", "translation"]),
+              patch.object(compatibility, "REPO", Path(work)),
+              patch.object(compatibility, "engine_revision", return_value="abc"),
+              patch.object(compatibility, "engine_modified", return_value=False),
+              patch.object(compatibility, "verify_fex") as fex, patch.object(compatibility, "verify_mesa") as mesa,
+              patch.object(compatibility, "translation") as translation):
+            self.assertEqual(compatibility.main(), 0)
+        translation.assert_called_once()
+        fex.assert_not_called()
+        mesa.assert_not_called()
+
+
+class CoverageTests(unittest.TestCase):
+    ENGINE = "owner/engine"
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+        self.logs = {}
+        for mode, test in ci.required_tests():
+            name = f"{mode}-{test.split('.')[0].removeprefix('test_native_')}.log"
+            self.logs[name] = self.logs.get(name, "") + f"{test.rsplit('.', 1)[1]} ({test}) ... ok\n"
+        self.units = [dict(status="completed", conclusion="success", html_url="https://units")]
+        self.artifacts = [dict(name="matrix-all", expired=False, archive_download_url="https://zip")]
+
+    def cover(self):
+        base = f"/repos/{self.ENGINE}/actions"
+        responses = {
+            f"{base}/workflows/ci.yml/runs?head_sha=abc&per_page=20": dict(workflow_runs=self.units),
+            f"{base}/workflows/matrix.yml/runs?head_sha=abc&per_page=20": dict(workflow_runs=[
+                dict(id=5, status="completed", conclusion="failure", html_url="https://matrix")]),
+            f"{base}/runs/5/artifacts?per_page=100": dict(artifacts=self.artifacts),
+            "https://zip": archive(self.logs)}
+        with (patch("compatibility.REPO", self.work), patch.object(ci, "engine_repository", return_value=self.ENGINE),
+              redirect_stdout(StringIO())):
+            report = compatibility.Report(["coverage"], "abc")
+            ci.coverage(report, "abc", "token", fetcher(responses))
+        return {row["name"]: row["result"] for row in report.rows}
+
+    def test_every_selected_result_comes_from_the_same_commit(self):
+        self.assertEqual(self.cover(), {"pinguin-units": "PASS", "pinguin-matrix": "PASS"})
+
+    def test_a_missing_or_failed_result_is_not_covered(self):
+        name = next(iter(self.logs))
+        first = self.logs[name].splitlines()[0]
+        self.logs[name] = self.logs[name].replace(first + "\n", "")
+        self.assertEqual(self.cover()["pinguin-matrix"], "INCOMPLETE")
+        self.logs[name] += first.replace("... ok", "... FAIL") + "\n"
+        self.assertEqual(self.cover()["pinguin-matrix"], "FAIL")
+        self.logs[name] = self.logs[name].replace("... FAIL", "... skipped 'no runtime'")
+        self.assertEqual(self.cover()["pinguin-matrix"], "INCOMPLETE")
+
+    def test_expired_logs_and_failed_unit_tests_are_not_covered(self):
+        self.artifacts[0]["expired"] = True
+        self.units[0]["conclusion"] = "failure"
+        self.assertEqual(self.cover(), {"pinguin-units": "INCOMPLETE", "pinguin-matrix": "INCOMPLETE"})
+
+    def test_results_after_a_tests_own_output(self):
+        log = ("test_a (test_native_x.X.test_a) ... ok\n"
+               "test_b (test_native_x.X.test_b) ... /usr/lib/python3.12/unittest/case.py:589: ResourceWarning\n"
+               "  if method() is not None:\nok\n"
+               "test_c (test_native_x.X.test_c) ... skipped 'no Steam runtime'\n"
+               "test_d (test_native_x.X.test_d) ... FAIL\n"
+               "test_e (test_native_x.X.test_e) ... \n"
+               "test_f (test_native_x.X.test_f) ... ok\n"
+               "ERROR: test_f (test_native_x.X.test_f)\n")
+        results = ci.test_results(log)
+        self.assertEqual({name.rsplit(".", 1)[1]: value for name, value in results.items()},
+                         dict(test_a="ok", test_b="ok", test_c="skipped", test_d="FAIL", test_e=None, test_f="FAIL"))
+
+
+def passed(name):
+    return dict(name=name, result="PASS", detail="", seconds=1)
+
+
+SOURCES = {"tests/compatibility.py": "1" * 40, "App/VDF.swift": "2" * 40, "external/pinguin": "abc"}
+SHIPPED = dict(FEX=dict(commit="33dd", FEX="f" * 64, FEXServer="e" * 64), root=dict(packages="p", usr="u"))
+PUBLISHED = dict(name="components-abc-f-r", engine="abc", trees=dict(fex="f" * 64, root="r" * 64), **SHIPPED)
+QEMU = dict(version="qemu-aarch64 version 10.0.13", sha256=ci.QEMU_SHA256)
+
+
+class MergeTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+        self.shards = self.work / "shards"
+        self.shards.mkdir()
+        guests = dict(QEMU=QEMU, runtime="r", **SHIPPED)
+        self.shard("app", [passed(name) for name in ci.SUITES], {})
+        self.shard("translation", [passed(f"translation-{size}k") for size in (4, 16)],
+                   dict(QEMU=QEMU))
+        for bits, page in itertools.product((32, 64), (16384, 4096)):
+            self.shard(f"launch-{bits}-{page}", [passed("launch")], guests,
+                       ("launch", self.cases(bits, page, MODES)))
+        for bits, page in itertools.product((32, 64), (16384, 4096)):
+            self.extend("sdl2", ("sdl2", self.cases(bits, page, ["sdl2"])))
+        self.shard("coverage", [passed("pinguin-units"), passed("pinguin-matrix")],
+                   None)
+        (self.shards / "coverage/coverage.json").write_text("{}")
+        self.shard("components", [passed("components")], dict(SHIPPED))
+        (self.shards / "components/manifest.json").write_text(json.dumps(PUBLISHED))
+
+    @staticmethod
+    def cases(bits, page, modes):
+        return [dict(target=target, bits=bits, mode=mode, frames=3, inputs=3, exit="0", result="PASS",
+                     log=f"{target}-{bits}-{mode}.log") for target in ("native", page) for mode in modes]
+
+    def shard(self, name, rows, found, cases=None):
+        path = self.shards / name
+        path.mkdir()
+        groups = ["coverage"] if found is None else [name.split("-")[0]]
+        (path / "results.json").write_text(json.dumps(dict(status="PASS", pinguin="abc", groups=groups, rows=rows)))
+        if found is not None:
+            (path / "inputs.json").write_text(json.dumps(dict(engine="abc", sources=SOURCES, components=found)))
+        if cases:
+            self.extend(name, cases)
+
+    def extend(self, name, cases):
+        group, rows = cases
+        path = self.shards / name
+        if not path.exists():
+            self.shard(name, [passed(group)], dict(QEMU=QEMU, runtime="r", **SHIPPED))
+        results = path / group / "results.json"
+        results.parent.mkdir(exist_ok=True)
+        old = json.loads(results.read_text())["cases"] if results.exists() else []
+        results.write_text(json.dumps(dict(versions=["Pinguin abc", "FEX 33dd"], cases=old + rows)))
+
+    def merge(self):
+        with patch("compatibility.REPO", self.work), redirect_stdout(StringIO()):
+            report = compatibility.Report(["app", "translation", "launch", "sdl2", "coverage"], "abc")
+            passed = ci.merge(report, sorted(self.shards.iterdir()))
+        return passed, json.loads((report.out / "evidence.json").read_text())
+
+    def edit(self, name, change, file="inputs.json"):
+        path = self.shards / name / file
+        data = json.loads(path.read_text())
+        change(data)
+        path.write_text(json.dumps(data))
+
+    def test_complete_jobs_make_one_evidence(self):
+        passed, evidence = self.merge()
+        self.assertTrue(passed)
+        self.assertEqual(evidence["status"], "PASS")
+        self.assertEqual(evidence["sources"], SOURCES)
+        self.assertEqual(evidence["components"], dict(QEMU=QEMU, runtime="r", **SHIPPED))
+        self.assertEqual(evidence["published"], PUBLISHED)
+        rows = {row["name"]: row for row in evidence["rows"]}
+        self.assertEqual(set(rows), set(ci.ROWS))
+        self.assertEqual(rows["launch"]["detail"], f"{6 * len(MODES)} of {6 * len(MODES)} passed")
+
+    def test_a_missing_job_fails_the_merge(self):
+        shutil.rmtree(self.shards / "launch-64-4096")
+        self.assertEqual(self.merge()[1]["status"], "NOT PASSED")
+        shutil.rmtree(self.shards / "translation")
+        evidence = self.merge()[1]
+        self.assertIn("translation-4k did not run", [row["detail"] for row in evidence["rows"]])
+
+    def test_a_job_on_other_inputs_fails_the_merge(self):
+        self.edit("launch-32-4096", lambda data: data["components"]["FEX"].update(FEX="0" * 64))
+        self.assertFalse(self.merge()[0])
+
+    def test_other_sources_or_engine_fail_the_merge(self):
+        self.edit("app", lambda data: data["sources"].update({"App/VDF.swift": "3" * 40}))
+        self.assertFalse(self.merge()[0])
+
+    def test_a_failed_native_copy_fails_the_word_size(self):
+        self.edit("launch-32-16384", lambda data: data["cases"][0].update(result="FAIL"), "launch/results.json")
+        self.assertFalse(self.merge()[0])
+
+    def test_another_qemu_fails_the_merge(self):
+        for name in [path.name for path in self.shards.iterdir() if (path / "inputs.json").exists()]:
+            self.edit(name, lambda data: data["components"].get("QEMU", {}).update(sha256="0" * 64))
+        self.assertFalse(self.merge()[0])
+
+    def test_publishing_other_bytes_fails_the_merge(self):
+        self.edit("components", lambda data: data["components"]["root"].update(usr="v"))
+        self.assertFalse(self.merge()[0])
+        self.edit("components", lambda data: data["components"]["root"].update(usr="u"))
+        (self.shards / "components/manifest.json").unlink()
+        self.assertFalse(self.merge()[0])
+
+    def test_a_failed_job_fails_the_merge(self):
+        self.edit("sdl2", lambda data: data.update(status="NOT PASSED"), "results.json")
+        self.assertFalse(self.merge()[0])
+
+
+class AcceptTests(unittest.TestCase):
+    REPOSITORY = "owner/metaldeck"
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+        self.evidence = dict(schema=1, status="PASS", engine="abc", sources=dict(SOURCES),
+                             components=json.loads(json.dumps(dict(QEMU=QEMU, runtime="r", **SHIPPED))),
+                             rows=[passed(name) for name in ci.ROWS], run=dict(run_id="7"),
+                             published=json.loads(json.dumps(PUBLISHED)))
+        self.local = dict(engine="abc", sources=dict(SOURCES), components=json.loads(json.dumps(SHIPPED)))
+        self.run = dict(id=7, path=ci.WORKFLOW, conclusion="success", html_url="https://run/7", head_sha="f" * 40)
+        self.artifacts = [dict(expired=False, archive_download_url="https://evidence")]
+
+    def accept(self, run_id=None, take=None):
+        base = f"/repos/{self.REPOSITORY}/actions"
+        responses = {
+            f"{base}/workflows/compatibility.yml/runs?status=success&per_page=50": dict(workflow_runs=[self.run]),
+            f"{base}/runs/7": self.run,
+            f"{base}/runs/7/artifacts?name={ci.EVIDENCE}": dict(artifacts=self.artifacts),
+            "https://evidence": archive({"evidence.json": json.dumps(self.evidence), "results.md": "# CI"})}
+        with patch("compatibility.REPO", self.work), redirect_stdout(StringIO()):
+            report = compatibility.Report(["ci"], "abc")
+            accepted = ci.accept(report, self.local, self.REPOSITORY, "token", run_id, fetcher(responses), take)
+        return accepted, report
+
+    def test_a_run_with_the_same_inputs_is_kept(self):
+        accepted, report = self.accept()
+        self.assertTrue(accepted)
+        self.assertEqual(json.loads((report.out / "evidence.json").read_text()), self.evidence)
+        self.assertEqual((report.out / "ci-results.md").read_text(), "# CI")
+        self.assertTrue(self.accept("7")[0])
+
+    def test_each_changed_input_is_refused(self):
+        changes = [
+            lambda: self.local.update(engine="abd"),
+            lambda: self.local["sources"].update({"App/VDF.swift": "3" * 40}),
+            lambda: self.local["sources"].update({"tests/new.py": "4" * 40}),
+            lambda: self.local["components"]["FEX"].update(FEX="0" * 64),
+            lambda: self.local["components"]["FEX"].update(FEXServer="0" * 64),
+            lambda: self.local["components"]["root"].update(usr="v"),
+            lambda: self.local["components"]["root"].update(packages="q"),
+            lambda: self.evidence["components"]["QEMU"].update(sha256="0" * 64),
+            lambda: self.evidence["rows"][0].update(result="FAIL"),
+            lambda: self.evidence["rows"].pop(),
+            lambda: self.evidence.update(status="NOT PASSED"),
+            lambda: self.evidence["run"].update(run_id="8"),
+            lambda: self.run.update(conclusion="failure"),
+            lambda: self.run.update(path=".github/workflows/other.yml"),
+            lambda: self.artifacts[0].update(expired=True),
+            lambda: self.evidence["published"]["FEX"].update(FEX="0" * 64),
+            lambda: self.evidence.pop("published"),
+        ]
+        for change in changes:
+            self.setUp()
+            change()
+            self.assertFalse(self.accept()[0], change)
+
+    def test_the_tested_components_are_taken_instead_of_local_ones(self):
+        del self.local["components"]
+        paths = dict(fex=Path("/c/fex"), root=Path("/c/root"))
+        taken = []
+
+        def take(name):
+            taken.append(name)
+            return json.loads(json.dumps(PUBLISHED)), paths
+
+        self.assertEqual(self.accept(take=take)[0], paths)
+        self.assertEqual(taken, [PUBLISHED["name"]])
+
+        def other(name):
+            data = json.loads(json.dumps(PUBLISHED))
+            data["root"]["usr"] = "v"
+            return data, paths
+
+        self.assertFalse(self.accept(take=other)[0])
+
+        def missing(name):
+            raise ValueError("No artifact")
+
+        self.assertFalse(self.accept(take=missing)[0])
+
+    def test_package_commands(self):
+        spec = importlib.util.spec_from_file_location("metaldeck_package", REPO / "tools/package.py")
+        package = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(package)
+        options = SimpleNamespace(ci_compatibility=False, ci_run=None, compatibility=False, fresh_compatibility=True,
+                                  test_workers=None, jobs=None)
+        name = [str(part) for part in package.compatibility_command(options)][2:]
+        self.assertEqual(name, [str(REPO / "tests/compatibility.py"), "--parallel"])
+        options.test_workers = 2
+        self.assertEqual([str(part) for part in package.compatibility_command(options)][-2:], ["--workers", "2"])
+        options.fresh_compatibility, options.compatibility = False, True
+        self.assertIn("--reuse", package.compatibility_command(options))
+        self.assertEqual([str(part) for part in package.components_command(options, "out.json")][2:],
+                         [str(REPO / "tests/ci.py"), "components", "--output", "out.json"])
+        options.ci_compatibility, options.ci_run = True, "9"
+        self.assertEqual([str(part) for part in package.compatibility_command(options)][2:],
+                         [str(REPO / "tests/ci.py"), "accept", "--run", "9"])
+        self.assertEqual([str(part) for part in package.components_command(options, "out.json")][2:],
+                         [str(REPO / "tests/ci.py"), "accept", "--output", "out.json", "--run", "9"])
+
+
+@unittest.skipUnless(shutil.which("zstd"), "needs zstd")
+class ComponentTests(unittest.TestCase):
+    REPOSITORY = "owner/metaldeck"
+
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.work = Path(work.name)
+        self.fex, self.root = self.work / "fex", self.work / "root"
+        (self.fex / "usr").mkdir(parents=True)
+        (self.fex / "FEX").write_bytes(b"fex")
+        (self.root / "usr/bin").mkdir(parents=True)
+        (self.root / "usr/bin/tool").write_bytes(b"tool")
+        (self.root / "usr/bin/tool").chmod(0o755)
+        (self.root / "bin").symlink_to("usr/bin")
+        self.later = (datetime.now(timezone.utc) + timedelta(days=60)).isoformat()
+
+    def artifact(self, name="components-abc", **changes):
+        return dict(dict(name=name, expired=False, expires_at=self.later, size_in_bytes=1 << 20,
+                         archive_download_url=f"https://{name}"), **changes)
+
+    def test_publish_packs_the_tested_bytes_once(self):
+        data = dict(name="components-abc", engine="abc", trees=dict(fex=fingerprint(self.fex),
+                    root=fingerprint(self.root)), **SHIPPED)
+        out = self.work / "out"
+        with (patch("compatibility.REPO", self.work), patch.object(ci, "manifest", return_value=data),
+              patch.object(ci, "source_ids", return_value=SOURCES), patch.object(ci, "FEX", self.fex),
+              patch.object(ci, "ROOT", self.root), patch.dict(os.environ, GITHUB_REPOSITORY=self.REPOSITORY),
+              redirect_stdout(StringIO())):
+            report = compatibility.Report(["components"], "abc")
+            listing = f"/repos/{self.REPOSITORY}/actions/artifacts?name=components-abc&per_page=20"
+            soon = self.artifact(expires_at=(datetime.now(timezone.utc) + timedelta(days=3)).isoformat())
+            self.assertEqual(ci.publish(report, out, "t", fetcher({listing: dict(artifacts=[soon])})),
+                             ("components-abc", True))
+            self.assertEqual(sorted(path.name for path in out.iterdir()),
+                             ["fex.tar.zst", "manifest.json", "root.tar.zst"])
+            self.assertEqual(json.loads((report.out / "inputs.json").read_text())["components"], SHIPPED)
+            shutil.rmtree(out)
+            self.assertEqual(ci.publish(report, out, "t", fetcher({listing: dict(artifacts=[self.artifact()])})),
+                             ("components-abc", False))
+            self.assertFalse(out.exists())
+
+    def published_zip(self, trees=None):
+        out = self.work / "artifact"
+        out.mkdir()
+        data = dict(name="components-abc", engine="abc",
+                    trees=trees or dict(fex=fingerprint(self.fex), root=fingerprint(self.root)), **SHIPPED)
+        (out / "manifest.json").write_text(json.dumps(data))
+        for name, path in (("fex", self.fex), ("root", self.root)):
+            subprocess.run(["tar", "-I", "zstd", "-cf", out / f"{name}.tar.zst", "-C", path, "."], check=True)
+        return archive({path.name: path.read_bytes() for path in out.iterdir()}), data
+
+    def test_downloaded_components_are_verified_and_cached(self):
+        payload, data = self.published_zip()
+        listing = f"/repos/{self.REPOSITORY}/actions/artifacts?name=components-abc&per_page=20"
+        responses = {listing: dict(artifacts=[self.artifact(expired=True), self.artifact()]),
+                     "https://components-abc": payload}
+        cache = self.work / "cache"
+        with redirect_stdout(StringIO()):
+            found, paths = ci.obtain(self.REPOSITORY, "components-abc", "t", fetcher(responses), cache)
+            self.assertEqual(found, data)
+            self.assertEqual(fingerprint(paths["root"]), fingerprint(self.root))
+            self.assertEqual((paths["fex"] / "FEX").read_bytes(), b"fex")
+            self.assertEqual(ci.obtain(self.REPOSITORY, "components-abc", "t", fetcher({}), cache)[1], paths)
+            (paths["root"] / "usr/bin/tool").write_bytes(b"changed")
+            self.assertEqual(ci.obtain(self.REPOSITORY, "components-abc", "t", fetcher(responses), cache)[1], paths)
+            self.assertEqual((paths["root"] / "usr/bin/tool").read_bytes(), b"tool")
+
+    def test_a_download_that_differs_from_its_manifest_is_refused(self):
+        payload, _ = self.published_zip(trees=dict(fex=fingerprint(self.fex), root="0" * 64))
+        listing = f"/repos/{self.REPOSITORY}/actions/artifacts?name=components-abc&per_page=20"
+        responses = {listing: dict(artifacts=[self.artifact()]), "https://components-abc": payload}
+        with redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "root"):
+            ci.obtain(self.REPOSITORY, "components-abc", "t", fetcher(responses), self.work / "cache")
+        with redirect_stdout(StringIO()), self.assertRaisesRegex(ValueError, "No artifact"):
+            ci.obtain(self.REPOSITORY, "components-abc", "t",
+                      fetcher({listing: dict(artifacts=[self.artifact(expired=True)])}), self.work / "cache")
+
+    def test_the_newest_components_of_the_pin(self):
+        base = f"/repos/{self.REPOSITORY}/actions/artifacts?per_page=100&page=1"
+        found = [self.artifact("components-abcdef123456-new", expired=True), self.artifact("shard-app"),
+                 self.artifact("components-abcdef123456-old"), self.artifact("components-000000000000-x")]
+        self.assertEqual(ci.latest(self.REPOSITORY, "abcdef1234567890", "t", fetcher({base: dict(artifacts=found)})),
+                         "components-abcdef123456-old")
+        with self.assertRaisesRegex(ValueError, "local-components"):
+            ci.latest(self.REPOSITORY, "fedcba1234567890", "t", fetcher({base: dict(artifacts=found)}))
 
 
 if __name__ == "__main__":

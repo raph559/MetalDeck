@@ -1,14 +1,17 @@
 """Build build/MetalDeck-<version>.ipa: the MetalDeck app, the Pinguin engine, its Linux root and graphics frameworks.
 
 Runs on Linux (or WSL) with an iOS SDK installed as a Swift SDK and swiftly's toolchain first on PATH, after
-external/pinguin/tools/host-toolchain.sh has prepared the guest root. The guest root, ANGLE and KosmicKrisp come from
-Pinguin's own packager (external/pinguin/ios/tools/package.py), so they always match the pinned engine. The IPA is
-unsigned: LiveContainer signs it on install.
+external/pinguin/tools/host-toolchain.sh has prepared the cross toolchain. The guest root, ANGLE and KosmicKrisp come from
+Pinguin's own packager (external/pinguin/ios/tools/package.py), so they always match the pinned engine. FEX and the
+guest root are the ones the Compatibility workflow tested for the pinned engine (tests/ci.py), unless
+--local-components takes PINGUIN_FEX and PINGUIN_ROOT. The IPA is unsigned: LiveContainer signs it on install.
 
     python3 tools/package.py             # the IPA
     python3 tools/package.py --check     # only compile and link the app binary
     python3 tools/package.py --compatibility  # check compatibility before packaging
     python3 tools/package.py --fresh-compatibility  # repeat all checks even for unchanged inputs
+    python3 tools/package.py --ci-compatibility  # package from the Compatibility workflow's run on these inputs
+    python3 tools/package.py --local-components  # this machine's FEX and guest root instead of the CI's
     python3 tools/package.py -j 2        # limit concurrent compiler jobs
 """
 
@@ -16,6 +19,7 @@ from pathlib import Path
 import argparse
 import concurrent.futures
 import importlib.util
+import json
 import os
 import platform
 import plistlib
@@ -301,6 +305,29 @@ def notices(app):
         shutil.copyfile(notice, app / notice.name)
 
 
+def components_command(options, output):
+    """Gets the FEX and guest root the Compatibility workflow tested for the pin, from the accepted run with
+    --ci-compatibility, and writes their paths to `output`."""
+    command = [sys.executable, "-B", REPO / "tests/ci.py", "accept" if options.ci_compatibility else "components",
+               "--output", output]
+    return command + (["--run", options.ci_run] if options.ci_run else [])
+
+
+def compatibility_command(options):
+    """The checks to run before packaging: CI evidence for the same inputs, or a local pass that can reuse one."""
+    if options.ci_compatibility:
+        command = [sys.executable, "-B", REPO / "tests/ci.py", "accept"]
+        return command + (["--run", options.ci_run] if options.ci_run else [])
+    command = [sys.executable, "-B", REPO / "tests/compatibility.py"]
+    if options.compatibility:
+        command.append("--reuse")
+    if options.test_workers:
+        command.extend(["--workers", str(options.test_workers)])
+    elif options.jobs != 1:
+        command.append("--parallel")
+    return command
+
+
 def check(jobs=None):
     compile_steamclient()
     compile_steamclient32()
@@ -353,6 +380,13 @@ if __name__ == "__main__":
                         help="check the app and reuse verified guest checks when all inputs match")
     checks.add_argument("--fresh-compatibility", action="store_true",
                         help="run all app, runtime and graphical checks from scratch")
+    checks.add_argument("--ci-compatibility", action="store_true",
+                        help="run no check here: accept the Compatibility workflow's successful run on the same "
+                             "engine, test sources, FEX and guest root")
+    parser.add_argument("--ci-run", metavar="ID", help="with --ci-compatibility, that run instead of the latest match")
+    parser.add_argument("--local-components", action="store_true",
+                        help="package PINGUIN_FEX and PINGUIN_ROOT (default ~/.cache/pinguin) instead of the FEX and "
+                             "guest root the Compatibility workflow tested for this pin")
     parser.add_argument("--test-workers", type=int, help="override the automatic limit on concurrent guest tests")
     parser.add_argument("-j", "--jobs", type=int, help="compiler job limit. Use 1 for serial tests by default")
     mesa = parser.add_mutually_exclusive_group()
@@ -365,23 +399,28 @@ if __name__ == "__main__":
     if options.test_workers is not None and (options.test_workers < 1 or
                                              not (options.compatibility or options.fresh_compatibility)):
         parser.error("--test-workers needs a positive count and compatibility checks")
-    if options.compatibility or options.fresh_compatibility:
-        if options.stock_mesa:
-            parser.error("The compatibility suite requires the bundled Mesa overlay.")
+    if options.ci_run and not options.ci_compatibility:
+        parser.error("--ci-run needs --ci-compatibility")
+    checks = options.compatibility or options.fresh_compatibility or options.ci_compatibility
+    if checks and options.stock_mesa:
+        parser.error("The compatibility suite requires the bundled Mesa overlay.")
+    env = dict(os.environ, PINGUIN_NATIVE_CACHE=str(pinguin.NATIVE_CACHE.resolve()))
+    if checks:
         print("Checking Mesa SHA-256", pinguin.mesa_digest(options.mesa), flush=True)
+        env["PINGUIN_MESA_ARCHIVE"] = str(options.mesa.resolve())
+    if (checks or not options.check) and not options.local_components:
+        selection = BUILD / "ci-components.json"
+        BUILD.mkdir(parents=True, exist_ok=True)
+        selection.unlink(missing_ok=True)
+        subprocess.run(components_command(options, selection), env=env, cwd=REPO, check=True)
+        chosen = json.loads(selection.read_text())
+        os.environ.update(PINGUIN_FEX=chosen["fex"], PINGUIN_ROOT=chosen["root"])
+        print(f"FEX {chosen['fex']}, guest root {chosen['root']}: tested by the Compatibility workflow", flush=True)
+    if checks and not (options.ci_compatibility and not options.local_components):
         root = Path(os.environ.get("PINGUIN_ROOT", pinguin.NATIVE_CACHE / "root"))
         fex = Path(os.environ.get("PINGUIN_FEX", pinguin.NATIVE_CACHE / "fex-pinguin-192"))
-        env = dict(os.environ, PINGUIN_NATIVE_CACHE=str(pinguin.NATIVE_CACHE.resolve()),
-                   PINGUIN_ROOT=str(root.resolve()), PINGUIN_MESA_ARCHIVE=str(options.mesa.resolve()),
-                   PINGUIN_FEX=str(fex.resolve()))
-        command = [sys.executable, "-B", REPO / "tests/compatibility.py"]
-        if options.compatibility:
-            command.append("--reuse")
-        if options.test_workers:
-            command.extend(["--workers", str(options.test_workers)])
-        elif options.jobs != 1:
-            command.append("--parallel")
-        subprocess.run(command, env=env, cwd=REPO, check=True)
+        env.update(PINGUIN_ROOT=str(root.resolve()), PINGUIN_FEX=str(fex.resolve()))
+        subprocess.run(compatibility_command(options), env=env, cwd=REPO, check=True)
     if options.check:
         check(options.jobs)
     else:
