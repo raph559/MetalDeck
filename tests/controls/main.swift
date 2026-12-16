@@ -634,6 +634,56 @@ private func checkSensitivity() throws {
           "each half of the slider multiplies the sensitivity by as much, for a fine hand at low values")
 }
 
+private func checkRenderScales() {
+    let gmod: UInt32 = 4000, tombRaider: UInt32 = 203160, other: UInt32 = 440
+    check(RenderScales().resolution(for: other) == (100, false), "with nothing saved, a game starts native")
+
+    // Before games had their own, only the general keys were saved: every game takes them.
+    var scales = RenderScales(general: 66.7, generalPreset: 58)
+    check(scales.resolution(for: tombRaider) == (66.7, false) && scales.resolution(for: nil) == (66.7, false),
+          "a game without its own resolution takes the general one")
+    check(scales.preset(for: tombRaider) == 58, "a game without its own preset takes the general one")
+
+    scales.set(100, for: gmod)
+    check(scales.resolution(for: gmod) == (100, true), "a game keeps the resolution set over it")
+    check(scales.resolution(for: tombRaider) == (66.7, false) && scales.general == 66.7,
+          "a game's resolution touches neither the others nor the general one")
+    scales.setPreset(77, for: gmod)
+    check(scales.preset(for: gmod) == 77 && scales.preset(for: tombRaider) == 58 && scales.generalPreset == 58,
+          "a game's preset touches neither the others nor the general one")
+
+    scales.set(50, for: nil)
+    check(scales.resolution(for: tombRaider) == (50, false) && scales.resolution(for: gmod) == (100, true),
+          "the general resolution reaches the games without their own, not the others")
+    scales.set(10, for: tombRaider)
+    scales.set(101, for: nil)
+    check(scales.resolution(for: tombRaider) == (50, false) && scales.general == 50,
+          "a resolution out of 25 to 100 is not kept")
+
+    let saved = RenderScales(general: scales.general, generalPreset: scales.generalPreset, games: scales.gamesPlist)
+    check(saved == scales, "the resolutions are read back as they were saved")
+    let entries: [String: [String: Double]] = ["4000": ["percent": 58], "steam": ["percent": 50], "440": [:]]
+    let foreign = RenderScales(games: entries)
+    check(foreign.games == [gmod: RenderScales.Own(percent: 58)], "a saved entry with no game or no value is dropped")
+
+    scales.keepForNextLaunch(33.3, running: 100, for: gmod)
+    check(scales.resolution(for: gmod) == (100, true) && scales.chosen(for: gmod) == 33.3,
+          "a game that kept its size goes on at it and shows the resolution it waits for")
+    check(scales.launch(gmod) == (33.3, true) && scales.chosen(for: gmod) == 33.3 && scales.games[gmod]?.nextLaunch == nil,
+          "a game starts at the resolution it waited for")
+    scales.keepForNextLaunch(50, running: 33.3, for: gmod)
+    scales.set(77, for: gmod)
+    check(scales.launch(gmod) == (77, true), "a resolution set since replaces the one waiting")
+    check(scales.launch(tombRaider) == (50, false), "a game with nothing of its own starts at the general one")
+
+    check(renderResolutionLine(game: tombRaider, percent: 66.7, own: false, geometry: "1338x616")
+          == "MetalDeck: render resolution for game 203160: 66.7 % (1338x616), the general one",
+          "the launch line of a game at the general resolution")
+    check(renderResolutionLine(game: gmod, percent: 100, own: true, geometry: "2622x1206")
+          == "MetalDeck: render resolution for game 4000: 100 % (2622x1206), its own",
+          "the launch line of a game at its own resolution")
+}
+
 checkScreens()
 try checkSavedLayout()
 checkControllerChanges()
@@ -649,6 +699,7 @@ checkEditor()
 try checkSensitivity()
 checkHiding()
 checkMenuDetection()
+checkRenderScales()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)

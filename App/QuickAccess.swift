@@ -73,7 +73,6 @@ struct SettingItem: Identifiable {
 final class EngineSettings: ObservableObject {
     static let startupKey = "startupAnimation"
     nonisolated static let rumbleKey = "gameRumble"
-    nonisolated static let lastPresetKey = "resolutionPreset"
 
     nonisolated static var rumbleOn: Bool { UserDefaults.standard.object(forKey: rumbleKey) as? Bool ?? true }
     private let session = MetalSessionController.shared
@@ -139,9 +138,9 @@ final class EngineSettings: ObservableObject {
         case .performance:
             return [hud] + overlayItems + [frameLimit] + quickGeneration
         case .screen:
-            return scalingItems + [fullScreen,
-                                   SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
-                                               value: .level(brightness) { [weak self] in self?.setBrightness($0) })]
+            let light = SettingItem(id: "brightness", symbol: "sun.max.fill", title: "Brightness",
+                                    value: .level(brightness) { [weak self] in self?.setBrightness($0) })
+            return scalingItems(for: GameResolution.shared.game) + [fullScreen, light]
         case .controls:
             var items = [touchModeItem()]
             if inGame, let hide = touchHideItem() { items.append(hide) }
@@ -155,8 +154,10 @@ final class EngineSettings: ObservableObject {
         }
     }
 
-    // Settings' Games section: what each game starts with.
-    var gameItems: [SettingItem] { generation + [frameLimit] + scalingItems + [fullScreen, hud, rumbleItem] }
+    // Settings' Games section: what each game starts with; a resolution set over a game stays that game's.
+    var gameItems: [SettingItem] {
+        generation + [frameLimit] + scalingItems(for: nil) + [fullScreen, hud, rumbleItem]
+    }
 
     // Quick settings turns frame generation on and off; on, its preset and multiplier come under it.
     private var quickGeneration: [SettingItem] {
@@ -232,43 +233,45 @@ final class EngineSettings: ObservableObject {
                                           limits.map { _ in true }) { session.frameLimit = limits[$0] })
     }
 
-    // Below the display's resolution, the preset comes under Scaling.
-    private var scalingItems: [SettingItem] {
-        session.renderScale < 100 ? [scaling, resolution] : [scaling]
+    // Below the display's resolution, the preset comes under Scaling. Over a game, both are that game's; otherwise,
+    // and in Settings, the general ones a game takes until it has its own.
+    private func scalingItems(for game: UInt32?) -> [SettingItem] {
+        let row = scaling(for: game)
+        return GameResolution.shared.percent(for: game) < 100 ? [row, resolution(for: game)] : [row]
     }
 
-    private var scaling: SettingItem {
-        let session = self.session
+    private func scaling(for game: UInt32?) -> SettingItem {
+        let session = self.session, resolutions = GameResolution.shared
         let upscalers = MetalSessionController.upscalerNames, notes = MetalSessionController.upscalerNotes
         let names = ["Native"] + upscalers
-        let index = scalingChoice(renderScale: session.renderScale, upscaler: session.upscaler,
+        let index = scalingChoice(renderScale: resolutions.percent(for: game), upscaler: session.upscaler,
                                   upscalers: upscalers.count)
         var note: String? = "No upscaling"
         if index > 0 { note = notes.indices.contains(index - 1) ? notes[index - 1] : nil }
         return SettingItem(id: "scale", symbol: "arrow.up.left.and.arrow.down.right", title: "Scaling", note: note,
                            value: .choice(names, index, names.map { _ in true }) { choice in
+                               let percent = resolutions.percent(for: game)
                                if choice == 0 {
-                                   if session.renderScale < 100 {
-                                       UserDefaults.standard.set(session.renderScale, forKey: Self.lastPresetKey)
-                                   }
-                                   session.renderScale = 100
+                                   if percent < 100 { resolutions.keepPreset(percent, for: game) }
+                                   resolutions.set(100, for: game)
                                    return
                                }
                                session.upscaler = choice - 1
-                               if session.renderScale >= 100 {
-                                   let last = UserDefaults.standard.double(forKey: Self.lastPresetKey)
-                                   session.renderScale = renderScaleAfterNative(last: last)
+                               if percent >= 100 {
+                                   let last = resolutions.lastPreset(for: game)
+                                   resolutions.set(renderScaleAfterNative(last: last), for: game)
                                }
                            })
     }
 
-    private var resolution: SettingItem {
-        let session = self.session
+    private func resolution(for game: UInt32?) -> SettingItem {
+        let resolutions = GameResolution.shared
         let names = renderPresets.map(\.title)
         return SettingItem(id: "resolution", symbol: "display", title: "Resolution",
                            note: "At once. Some games keep their own size",
-                           value: .choice(names, renderPresetIndex(session.renderScale), names.map { _ in true }) {
-                               session.renderScale = renderPresets[$0].percent
+                           value: .choice(names, renderPresetIndex(resolutions.percent(for: game)),
+                                          names.map { _ in true }) {
+                               resolutions.set(renderPresets[$0].percent, for: game)
                            })
     }
 

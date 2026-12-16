@@ -29,6 +29,7 @@ public final class MDHome: NSObject {
         }
         touch.familyChosen = { [weak service] appid in service?.controlsChosen(for: appid) }
         Diagnostics.shared.log = { [weak model] line in model?.append(line) }
+        GameResolution.shared.log = { [weak model] line in model?.append(line) }
         Diagnostics.shared.service = service
         pad.start()
         model.root = root

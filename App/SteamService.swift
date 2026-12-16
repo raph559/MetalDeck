@@ -109,6 +109,9 @@ final class SteamService: ObservableObject {
     private var watchStartupUntil: TimeInterval = 0
     private let traceLaunch = Bundle.main.object(forInfoDictionaryKey: "MDTraceLaunch") as? Bool == true
     private var closingFailedLaunch = false
+    // Each start counts one: a start that waited for the X screen opens its game only if none came after it.
+    private var starts = 0
+    private let resolution = GameResolution.shared
     // Telling Steam the game plays; the end waits for it, so a late message can't leave the account in game.
     private var steamPlaying: Task<Void, Never>?
     // Downloads wait from a game's launch to its end, as Steam's do with downloads during gameplay off.
@@ -506,14 +509,25 @@ final class SteamService: ObservableObject {
         let started = Date()
         padGame = (game.id, TouchFamily(steam: game))
         offerPad()
-        let initialXFrames = session.xFrames
-        let initialGPUFrames = session.gameFrames
         steamClientMissing = false
         launchFailure = LaunchFailureWatch()
         textureExit = TextureExitWatch()
         watchStartupUntil = now + 60
         closeAsked = nil
         session.prepareGameScreen()
+        starts += 1
+        let (attempt, current) = (starts, run)
+        // Some games keep the size the X screen has when they open.
+        resolution.gameStarting(game.id) { [weak self] in
+            guard let self, self.starts == attempt else { return }
+            guard self.run == current, !self.stopAsked, self.launching == game.id else { return self.notOpened() }
+            self.open(game, directory: directory, launch: launch, arguments: arguments, started: started)
+        }
+    }
+
+    private func open(_ game: Game, directory: String, launch: LaunchEntry, arguments: [String], started: Date) {
+        let initialXFrames = session.xFrames
+        let initialGPUFrames = session.gameFrames
         let accepted = engine.launchSteamGame(UInt(game.id), installDir: directory, executable: launch.executable,
                                               arguments: arguments, directory: launch.workingDir,
                                               exit: { [weak self] status in
@@ -521,12 +535,7 @@ final class SteamService: ObservableObject {
                              initialXFrames: initialXFrames)
         })
         guard accepted else {
-            launching = nil
-            gameRunning = false
-            padGame = nil
-            pinguin_gamepad_set_guest_pad(true)
-            session.endGameScreen()
-            endSteamGame()
+            notOpened()
             if let prompt = gameEndPrompt(game, end: .didNotStart) { ask?(prompt) }
             return
         }
@@ -537,6 +546,17 @@ final class SteamService: ObservableObject {
         watchPlay()
         session.whenGameShows(within: 300) { [weak self] in self?.reveal(game) }
         watchLoading(game, initialXFrames: initialXFrames, initialGPUFrames: initialGPUFrames)
+    }
+
+    // What a start set before its game opened goes: the game did not open.
+    private func notOpened() {
+        launching = nil
+        gameRunning = false
+        padGame = nil
+        pinguin_gamepad_set_guest_pad(true)
+        resolution.gameEnded()
+        session.endGameScreen()
+        endSteamGame()
     }
 
     // The running game's family chosen, in Settings or over the game: the engine gives the game the controller or
@@ -744,6 +764,7 @@ final class SteamService: ObservableObject {
         padGame = nil
         pinguin_gamepad_set_guest_pad(true)
         endSteamGame()
+        resolution.gameEnded()
         session.endGameScreen()
         if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         let seconds = Date().timeIntervalSince(started)
@@ -1294,6 +1315,7 @@ final class SteamService: ObservableObject {
         if !engine.stopSteamGame(done: { _ in }) {
             launching = nil
             gameRunning = false
+            resolution.gameEnded()
             endPlay()
             if root?.screenInFront == true { root?.showScreen(false, animated: true) }
         }

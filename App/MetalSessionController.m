@@ -80,6 +80,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     __weak UIWindow *_geometryWindow;
     NSString *_geometry;  // the X screen's size, as last asked of the engine or the server
     BOOL _steamSession;   // the X server is the Steam session's (prepareSteamSession), not a test's
+    double _renderScale;  // as GameResolution set it; 0 before
 }
 
 + (MetalSessionController *)shared {
@@ -471,13 +472,27 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     return [NSString stringWithFormat:@"%ux%u", (unsigned)render.width, (unsigned)render.height];
 }
 
-// Resizes the Steam session's running X screen to what full screen and renderScale ask for, when it has another size,
-// under a running game too: every change of size comes through here. Resizes run one after another: each is several
-// requests to the server.
-- (void)fitXScreen {
+- (NSString *)xScreenGeometry {
+    UIWindow *window = _geometryWindow ?: self.view.window;
+    return window ? [self geometryForWindow:window] : nil;
+}
+
+// Resizes run one after another: each is several requests to the server.
+static dispatch_queue_t Resizes(void) {
     static dispatch_queue_t resizes;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ resizes = dispatch_queue_create("MetalDeck.resize", DISPATCH_QUEUE_SERIAL); });
+    return resizes;
+}
+
+- (void)afterResizes:(void (^)(void))then {
+    dispatch_async(Resizes(), ^{ dispatch_async(dispatch_get_main_queue(), then); });
+}
+
+// Resizes the Steam session's running X screen to what full screen and renderScale ask for, when it has another size,
+// under a running game too: every change of size comes through here.
+- (void)fitXScreen {
+    dispatch_queue_t resizes = Resizes();
     UIWindow *window = _geometryWindow ?: self.view.window;
     if (!_steamSession || !_screen.rfb || !window) return;
     NSString *geometry = [self geometryForWindow:window];
@@ -648,14 +663,16 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     [self updateMenu];
 }
 
+// Before GameResolution sets one, the general one, from the key the engine reads too.
 - (double)renderScale {
+    if (_renderScale) return _renderScale;
     double percent = [NSUserDefaults.standardUserDefaults doubleForKey:@"renderScale"];
     return percent >= 25 && percent <= 100 ? percent : 100;
 }
 
 - (void)setRenderScale:(double)percent {
     if (percent < 25 || percent > 100) return;
-    [NSUserDefaults.standardUserDefaults setDouble:percent forKey:@"renderScale"];
+    _renderScale = percent;
     [self fitXScreen];
     [self updateMenu];
 }

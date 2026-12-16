@@ -55,7 +55,7 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(nonatomic) BOOL fullScreen;
 @property(nonatomic) NSInteger upscaler;
 // The share of the display's width and height the X screen has, in percent, 25 to 100 (native): games pick their
-// resolution from it. At once.
+// resolution from it. At once. Not saved: GameResolution keeps the general one and each game's, and sets it.
 @property(nonatomic) double renderScale;
 // The frames a second shown, 0 for the screen's highest. At once.
 @property(nonatomic) NSInteger frameLimit;
@@ -109,6 +109,10 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(nonatomic, readonly) CGSize shownScreenSize;
 // Steam's X screen: the display's landscape pixels, at renderScale.
 - (NSString *)steamGeometryForWindow:(UIWindow *)window;
+// The size the X screen is asked to have now, WIDTHxHEIGHT; nil without a window.
+@property(nonatomic, readonly, nullable) NSString *xScreenGeometry;
+// then runs on the main queue once the X screen's resizes asked so far are done.
+- (void)afterResizes:(void (^)(void))then;
 
 // The app's own standard error, and that of the libraries in it, goes to NativeHost.log beside the engine's logs.
 // Call before UIApplicationMain.
