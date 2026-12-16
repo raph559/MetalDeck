@@ -1,0 +1,114 @@
+# The compatibility pass (tests/README.md) on GitHub's runners: x86-64 Linux with Debian's QEMU 10.0.13, as on the
+# reference PC. FEX, the guest root and Steam Linux Runtime 4 are built by the pinned engine's own scripts and kept in
+# the Actions cache until those scripts change. The guest suites Pinguin's matrix already ran on the same engine commit
+# are checked there instead of again here. The evidence job writes the record tools/package.py --ci-compatibility reads.
+name: Compatibility
+
+on:
+  push:
+    branches: [main, 'ci/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fex:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    concurrency: fex-${{ github.ref }}
+    outputs:
+      key: ${{ steps.cache.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/pinguin/fex-pinguin-192
+          key: fex-${{ hashFiles('external/pinguin/tools/fex/**') }}
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: JOBS=$(nproc) bash external/pinguin/tools/fex/build-fex.sh
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: python3 external/pinguin/tools/fex/verify-build.py ~/.cache/pinguin/fex-pinguin-192
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/pinguin/fex-pinguin-192
+          key: fex-${{ hashFiles('external/pinguin/tools/fex/**') }}
+
+  root:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    concurrency: root-${{ github.ref }}
+    outputs:
+      key: ${{ steps.cache.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/pinguin/downloads
+          key: root-${{ hashFiles('external/pinguin/tools/guest-root/**', 'external/pinguin/.github/ci/guest-root.sh') }}
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: external/pinguin
+        run: bash .github/ci/guest-root.sh
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/pinguin/downloads
+          key: root-${{ hashFiles('external/pinguin/tools/guest-root/**', 'external/pinguin/.github/ci/guest-root.sh') }}
+
+  steam:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency: steam-${{ github.ref }}
+    outputs:
+      key: ${{ steps.cache.outputs.cache-primary-key }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/pinguin/downloads/slr4/assembled
+          key: steam-${{ hashFiles('external/pinguin/.github/ci/steam-runtimes.sh') }}
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: external/pinguin
+        run: bash .github/ci/steam-runtimes.sh
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/pinguin/downloads/slr4/assembled
+          key: steam-${{ hashFiles('external/pinguin/.github/ci/steam-runtimes.sh') }}
+
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+      - id: swift
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/swift-6.4
+          key: swift-6.4-RELEASE-ubuntu24.04
+      - name: Swift 6.4
+        run: |
+          if [ ! -x ~/.cache/swift-6.4/usr/bin/swiftc ]; then
+            mkdir -p ~/.cache/swift-6.4
+            curl --fail --location --retry 3 --silent --show-error \
+              https://download.swift.org/swift-6.4-release/ubuntu2404/swift-6.4-RELEASE/swift-6.4-RELEASE-ubuntu24.04.tar.gz |
+              tar -xz --strip-components=1 -C ~/.cache/swift-6.4
+          fi
+          echo ~/.cache/swift-6.4/usr/bin >> "$GITHUB_PATH"
+      - run: swiftc --version
+      - run: python3 -B tests/compatibility.py --groups app
