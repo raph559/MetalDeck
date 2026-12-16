@@ -127,3 +127,17 @@ number, and for its 100% to do twice what the first builds' 100% did.
 - The slider is logarithmic and continuous, with no steps. The number is still typed or dragged as a whole percent.
 - Layouts files go to version 4. An earlier file's sensitivities are halved as it is read on a screen, so each stick
   keeps its feel.
+
+## Taps while the game aims
+
+The user, in GMod on the iPad (build 345): a tap in the look zone fired but flicked the view ("la tête fait aussi un
+flick de fou"), and a tap in the move zone moved the stick at once.
+
+- A tap in a zone used to be the screen's own touch: the pointer went to the finger, then clicked. While the game holds
+  the pointer to aim, that jump turned the view as far.
+- Now a tap clicks where the pointer is while the game hides its cursor, aiming or not, as Pinguin's cursor handler
+  tells it. It holds the left button 50 ms, so a game reading it once a frame sees it. Over a cursor shown, and before
+  the engine says anything, the tap still lands at the finger.
+- A zone's stick stays drawn at rest while the touch may still be a tap. It shows, at the finger, only once the touch is
+  the stick's: past the 10-point slop or the tap time.
+

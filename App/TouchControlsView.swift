@@ -14,6 +14,8 @@ final class TouchControlsView: UIView {
     var note: ((String) -> Void)?
     // A tap on a floating or swipe stick's area, meant for the game: the screen under the controls takes it.
     var passTap: ((UITouch, UIEvent?) -> Void)?
+    // Whether such a tap clicks where the pointer is instead of at the finger (tapClicksInPlace).
+    var tapsInPlace: (() -> Bool)?
     // A finger came to hold a control, or the last one lifted.
     var holdingChanged: ((Bool) -> Void)?
     private var holding = false
@@ -193,7 +195,7 @@ final class TouchControlsView: UIView {
                 zoneTouches[hold.control] = nil
             } else if zoneTouches[hold.control]?.up(at: touch.location(in: self), time: touch.timestamp) == true {
                 tapped = true
-                passTap?(touch, event)
+                if tapsInPlace?() == true { clickInPlace() } else { passTap?(touch, event) }
             }
             guard control.swipes else { continue }
             swipes[hold.control] = nil
@@ -207,6 +209,16 @@ final class TouchControlsView: UIView {
             }
         }
         refresh()
+    }
+
+    // The left button pressed and let go where the pointer is; a button the controls hold already stays held.
+    private func clickInPlace() {
+        guard !sent.mouse.contains(.left) else { return }
+        MDTouchMouseButton(MouseButton.left.number, true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + inPlaceClickLength) { [weak self] in
+            guard let self, !self.sent.mouse.contains(.left) else { return }
+            MDTouchMouseButton(MouseButton.left.number, false)
+        }
     }
 
     // The fingers on stick areas, as time passes: one held past the tap time is the stick's.
@@ -337,6 +349,11 @@ final class TouchControlsView: UIView {
         // A finger on a stick's area that may still be a tap for the game moves nothing.
         let zone = control.hasArea ? zoneTouches[control.id] : nil
         let live = zone?.stick ?? true
+        // Nor does it show: a tap is a click and nothing else, so the stick stays at rest until the finger is its.
+        guard live else {
+            view.showStick(origin: nil, offset: .zero, clicked: false)
+            return
+        }
         let clicked = zone?.clicking ?? clicking.contains(control.id)
         if control.swipes {
             if live, control.target != .mouse, let tracker = swipes[control.id] {

@@ -286,6 +286,16 @@ struct ZoneTouch {
     }
 }
 
+// A tap in a zone is the game's click. Over a cursor shown it lands where the finger is, as a tap on the game's screen;
+// while the game hides its cursor, aiming or not, it clicks where the pointer is, since sending the pointer to the finger
+// would turn the view as far.
+func tapClicksInPlace(_ pointer: GamePointer) -> Bool {
+    pointer == .aiming || pointer == .hidden
+}
+
+// How long a click in place holds the left button: a few frames, for a game that reads it once a frame.
+let inPlaceClickLength: TimeInterval = 0.05
+
 // Everything the controls hold at one moment: the controller, its Home with it, keys, mouse buttons, the mouse's
 // motion, and the keyboard's control.
 struct TouchFrame: Equatable {
@@ -491,6 +501,16 @@ func touchControlsShown(mode: TouchControlsMode, controllerConnected: Bool, game
 // cursor drawn or with one. Nothing is known until the engine says.
 enum GamePointer: Equatable {
     case unknown, aiming, grabbed, hidden, free
+
+    var title: String {
+        switch self {
+        case .unknown: return "unknown"
+        case .aiming: return "captured, its cursor hidden"
+        case .grabbed: return "grabbed, its cursor shown"
+        case .hidden: return "free, its cursor hidden"
+        case .free: return "free, its cursor shown"
+        }
+    }
 
     init(captured: Bool, cursorShown: Bool) {
         switch (captured, cursorShown) {

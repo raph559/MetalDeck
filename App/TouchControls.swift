@@ -92,6 +92,7 @@ final class TouchControls: ObservableObject {
         overlay.note = { [weak self] line in self?.log?("MetalDeck: on-screen controls: \(line)") }
         overlay.passTap = { [weak session] touch, event in session?.passTap(touch, event: event) }
         overlay.holdingChanged = { [weak self] holding in self?.holdingChanged(holding) }
+        overlay.tapsInPlace = { [weak self] in self.map { tapClicksInPlace($0.hiding.pointer) } ?? false }
         pad.$connected
             .sink { [weak self] connected in
                 guard let self, connected != self.controllerConnected else { return }
@@ -172,6 +173,7 @@ final class TouchControls: ObservableObject {
     // its pointer until it ends.
     func gameStarted(_ game: UInt32) {
         hiding.gameStarted(game)
+        log?("MetalDeck: on-screen controls: watching game \(game)'s pointer")
         pinguin_gamepad_set_cursor_handler { [weak self] captured, cursorShown in
             self?.pointerChanged(captured: captured, cursorShown: cursorShown)
         }
@@ -188,8 +190,12 @@ final class TouchControls: ObservableObject {
     // What the engine says of the game's pointer: a game seen taking it to aim is kept, and its controls go while it
     // shows a free cursor.
     func pointerChanged(captured: Bool, cursorShown: Bool) {
-        let wasShown = hiding.shown
-        if hiding.pointerChanged(GamePointer(captured: captured, cursorShown: cursorShown)), let game {
+        let wasShown = hiding.shown, pointer = GamePointer(captured: captured, cursorShown: cursorShown)
+        if pointer != hiding.pointer {
+            log?("MetalDeck: on-screen controls: the game's pointer is \(pointer.title); a tap in a zone clicks "
+                 + (tapClicksInPlace(pointer) ? "where the pointer is" : "at the finger"))
+        }
+        if hiding.pointerChanged(pointer), let game {
             UserDefaults.standard.set(hiding.aimingGames.sorted().map(Int.init), forKey: Self.aimingKey)
             log?("MetalDeck: on-screen controls: game \(game) took the pointer to aim, so they go while it shows a free "
                  + "cursor")

@@ -338,6 +338,15 @@ private func checkZoneTouch() {
     check(!afterDrag.clicking, "after a drag, the next touch is no double tap")
 
     check(ZoneTouch.slop == 10, "a tap in a zone may move as far as a tap on the game (Screen's TouchSlop)")
+
+    // GMod on the iPad, build 345: a tap while aiming sent the pointer to the finger, a flick of the view.
+    check(tapClicksInPlace(.aiming), "a tap while the game aims clicks where the pointer is, the view still")
+    check(tapClicksInPlace(.hidden), "so does a tap while the game hides its cursor")
+    check(!tapClicksInPlace(.free) && !tapClicksInPlace(.grabbed),
+          "a tap over a cursor shown clicks at the finger, as on the game's screen")
+    check(!tapClicksInPlace(.unknown), "before the engine says anything, a tap is the screen's")
+    check(inPlaceClickLength >= 1.0 / 30 && inPlaceClickLength <= 0.1,
+          "a click in place holds the button for a few frames, so a game reading it once a frame sees it")
 }
 
 private func checkRouting() {
