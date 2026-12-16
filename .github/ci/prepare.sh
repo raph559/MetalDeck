@@ -7,19 +7,12 @@ mode=${1:-guests}
 cache=$HOME/.cache/pinguin
 engine=$PWD/external/pinguin
 
-# The packages this runner image lacks, kept in the setup cache: apt's mirrors sometimes take minutes.
-packages=(clang lld make zstd binutils libx11-dev libc6-dev-i386 tigervnc-standalone-server libsdl2-dev libegl-dev
-          libgles-dev)
-debs=$HOME/.cache/apt-debs
+# The packages this runner image lacks. needrestart's service restarts and man-db's index cost minutes on some runs.
 sudo rm -f /var/lib/man-db/auto-update
 export NEEDRESTART_SUSPEND=1 DEBIAN_FRONTEND=noninteractive
-if ! compgen -G "$debs/*.deb" > /dev/null || ! sudo -E dpkg -i "$debs"/*.deb > /dev/null; then
-    sudo -E apt-get update -qq
-    sudo -E apt-get install -y -qq --no-install-recommends -o APT::Keep-Downloaded-Packages=true \
-        "${packages[@]}" > /dev/null
-    mkdir -p "$debs"
-    cp /var/cache/apt/archives/*.deb "$debs/" 2>/dev/null || true
-fi
+sudo -E apt-get update -qq
+sudo -E apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 clang lld make zstd binutils libx11-dev \
+    libc6-dev-i386 tigervnc-standalone-server libsdl2-dev libegl-dev libgles-dev > /dev/null
 
 # The reference QEMU, Debian's 1:10.0.13+ds-0+deb13u1 build: Ubuntu 24.04's 8.2.2 fails the 64-bit launch.
 qemu_dir=$HOME/.cache/qemu-10.0.13
