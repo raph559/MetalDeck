@@ -66,4 +66,6 @@ done
     echo "PINGUIN_FEX=$cache/fex-pinguin-192"
 } >> "${GITHUB_ENV:-/dev/null}"
 echo "root $(du -sh "$cache/root" 2>/dev/null | cut -f1), $(nproc) CPUs, $(free -m | awk '/^Mem:/ {print $7}') MiB available"
+lscpu | grep -E '^(Model name|Address sizes):' || true
+echo "5-level paging: $(grep -qw la57 /proc/cpuinfo && echo yes || echo no), kernel $(uname -r)"
 df -h "$HOME" /tmp | tail -n +2
