@@ -36,7 +36,7 @@ static void frame(void *context, unsigned width, unsigned height, const uint8_t 
 int main(int argc, char **argv) {
     (void)argv;
     keyboard = argc == 2;
-    setbuf(stdout, NULL);
+    setvbuf(stdout, NULL, _IOLBF, 0);
     PinguinRFB *viewer = pinguin_rfb_new(0);
     if (!viewer)
         return 1;
