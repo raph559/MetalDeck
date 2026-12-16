@@ -428,7 +428,7 @@ def accept(report, local, repo, key, run_id=None, fetch=github, take=None):
         (report.out / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
         (report.out / "ci-results.md").write_text(summary)
         attempt = int((evidence.get("run") or {}).get("run_attempt") or 1)
-        again = f", attempt {attempt}: earlier attempts failed" if attempt > 1 else ""
+        again = f", re-run attempt {attempt}" if attempt > 1 else ""
         report.record("ci", "PASS", f"[{run['html_url']}]({run['html_url']}) at {run['head_sha'][:12]}{again}")
         return paths or True
     report.record("ci", "INCOMPLETE", "No successful CI run with these inputs. Push them and wait for "
