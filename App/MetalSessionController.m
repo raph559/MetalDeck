@@ -227,6 +227,7 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     lines.axis = UILayoutConstraintAxisVertical;
     lines.alignment = UIStackViewAlignmentCenter;
     lines.spacing = 8;
+    lines.userInteractionEnabled = NO;
 
     for (UIView *view in @[_screen, _hud, lines, _status, _menuButton]) {
         view.translatesAutoresizingMaskIntoConstraints = NO;

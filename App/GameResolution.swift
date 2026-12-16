@@ -35,6 +35,7 @@ final class GameResolution {
 
     func set(_ percent: Double, for game: UInt32?) {
         if let game, game == self.game {
+            heldNotice = nil
             guard scales.choose(percent, running: game) else {
                 save()
                 session.settingsChanged?()
@@ -99,17 +100,21 @@ final class GameResolution {
         let decision = follow.answered(followed: followed, width: width, height: height,
                                        drew: session.gameFrames > framesAtOpen)
         let screen = session.xScreenGeometry ?? "no screen"
+        var told = decision
         switch decision {
         case .none:
             return
         case .ownSize(let width, let height):
             notice(ownSizeNotice(name(of: game), width: width, height: height, screen: screen))
-        case .revert(let wanted, let kept):
-            scales.keepForNextLaunch(wanted, running: kept, for: game)
+        case .revert(_, let kept):
+            // The resolution chosen last, which may still be on its way to the screen.
+            let wanted = scales.resolution(for: game).percent
+            told = .revert(wanted: wanted, kept: kept)
+            if wanted != kept { scales.keepForNextLaunch(wanted, running: kept, for: game) }
             scales.setKeepsSize(true, for: game)
             save()
             apply()
-            notice(nextStartNotice(name(of: game)))
+            if wanted != kept { notice(nextStartNotice(name(of: game))) }
         case .keepsSize, .follows:
             let keeps = decision == .keepsSize
             guard keeps != scales.keepsSize(game) else { return }
@@ -117,7 +122,7 @@ final class GameResolution {
             save()
             session.settingsChanged?()
         }
-        if let line = followLogLine(game: game, decision, screen: screen) { log?(line) }
+        if let line = followLogLine(game: game, told, screen: screen) { log?(line) }
     }
 
     private func notice(_ text: String) {

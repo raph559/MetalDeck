@@ -7,7 +7,7 @@ import Foundation
 struct ScreenFollow: Equatable {
     enum Resize: Equatable {
         case resolution(from: Double, to: Double)
-        case back  // to the size the game kept
+        case back  // to the size the game kept, or one asked before it
         case other  // full screen
     }
 
@@ -42,20 +42,23 @@ struct ScreenFollow: Equatable {
     }
 
     // A resize the server took, asked at percent. Changes made before the engine answered are one change, from the
-    // resolution before the first.
+    // resolution before the first. Until the way back has landed, nothing is judged.
     mutating func resized(at percent: Double) {
         guard game != nil else { return }
-        if let back, back == percent {
+        let previous = screen
+        screen = percent
+        if let back {
             waiting = .back
-        } else if case .resolution(let from, _) = waiting {
+            if back == percent { self.back = nil }
+            return
+        }
+        if case .resolution(let from, _) = waiting {
             waiting = .resolution(from: from, to: percent)
-        } else if percent != screen {
-            waiting = .resolution(from: screen, to: percent)
+        } else if percent != previous {
+            waiting = .resolution(from: previous, to: percent)
         } else {
             waiting = .other
         }
-        back = nil
-        screen = percent
     }
 
     // drew: the game has shown frames from the GPU since it opened; an answer before is about the game before it.

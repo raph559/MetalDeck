@@ -749,6 +749,19 @@ private func checkScreenFollow() {
     check(follow.answered(followed: true, width: 1520, height: 700, drew: true) == .follows,
           "a change after the way back is judged on its own")
 
+    follow.resized(at: 66.7)
+    check(follow.answered(followed: false, width: 1520, height: 700, drew: true) == .revert(wanted: 66.7, kept: 58),
+          "a game that kept its size through a change goes back")
+    follow.resized(at: 50)
+    check(follow.answered(followed: false, width: 1520, height: 700, drew: true) == .none,
+          "a change on its way before the way back is not judged")
+    follow.resized(at: 58)
+    check(follow.answered(followed: true, width: 1520, height: 700, drew: true) == .none,
+          "the way back landing after it is not taken for the game following")
+    follow.resized(at: 58)
+    check(follow.answered(followed: true, width: 1480, height: 700, drew: true) == .follows,
+          "resizes are judged again once the way back has landed")
+
     follow.ended()
     follow.resized(at: 100)
     check(follow.game == nil && follow.answered(followed: false, width: 1, height: 1, drew: true) == .none,
