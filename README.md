@@ -22,7 +22,7 @@
   <a href="#support">Support</a>
 </p>
 
-![Tomb Raider running in MetalDeck, showing Lara Croft in game with no HUD or on-screen controls](docs/screenshots/in-game.webp)
+![Tomb Raider (2013) running on iPhone, showing Lara Croft standing in a rainy forest with the performance HUD in the top-left corner (Displayed FPS 52.0, Frame interval 18.6 ms, Process RAM 3003 MiB, RAM headroom 3141 MiB, Thermal state Fair), the ... menu button in the top-right corner, and no on-screen controls](docs/screenshots/in-game.webp)
 
 MetalDeck signs in to your Steam account, downloads the Linux versions of your games straight from Steam's servers, and runs them inside a Steam Deck-style interface without Valve's Steam client. Games run on [Pinguin](https://github.com/raph559/pinguin), an engine that executes Linux binaries inside an iOS app: FEX translates x86-64 code, ARM64 code runs directly, and Metal renders Vulkan and OpenGL.
 
