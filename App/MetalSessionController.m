@@ -25,6 +25,22 @@ static _Atomic unsigned frames_received;
 // sends no X frames while it loads; one drawing through X sends them at its frame rate.
 static _Atomic unsigned x_frames_wanted;
 static const unsigned XFramesShown = 10;
+static const double NoticeSeconds = 6;
+
+// A line over the bottom of the game: the loading line, or a notice.
+static UILabel *LineLabel(void) {
+    UILabel *label = [UILabel new];
+    label.textColor = [UIColor colorWithWhite:1 alpha:0.85];
+    label.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.numberOfLines = 2;
+    label.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
+    label.layer.cornerRadius = 12;
+    label.layer.masksToBounds = YES;
+    label.hidden = YES;
+    return label;
+}
+
 static __weak MetalSessionController *existing;
 
 @interface MetalSessionController ()
@@ -68,6 +84,8 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     UIView *_status;
     UILabel *_statusLabel;
     UILabel *_loading;
+    UILabel *_notice;
+    unsigned _noticeShown;
     NSTimer *_stall;
     BOOL _running;
     BOOL _stopping;
@@ -203,17 +221,14 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     statusStack.translatesAutoresizingMaskIntoConstraints = NO;
     [_status addSubview:statusStack];
 
-    _loading = [UILabel new];
-    _loading.textColor = [UIColor colorWithWhite:1 alpha:0.85];
-    _loading.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
-    _loading.textAlignment = NSTextAlignmentCenter;
-    _loading.numberOfLines = 2;
-    _loading.backgroundColor = [UIColor colorWithWhite:0 alpha:0.55];
-    _loading.layer.cornerRadius = 12;
-    _loading.layer.masksToBounds = YES;
-    _loading.hidden = YES;
+    _loading = LineLabel();
+    _notice = LineLabel();
+    UIStackView *lines = [[UIStackView alloc] initWithArrangedSubviews:@[_notice, _loading]];
+    lines.axis = UILayoutConstraintAxisVertical;
+    lines.alignment = UIStackViewAlignmentCenter;
+    lines.spacing = 8;
 
-    for (UIView *view in @[_screen, _hud, _loading, _status, _menuButton]) {
+    for (UIView *view in @[_screen, _hud, lines, _status, _menuButton]) {
         view.translatesAutoresizingMaskIntoConstraints = NO;
         [self.view addSubview:view];
     }
@@ -250,10 +265,11 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
         [statusStack.leadingAnchor constraintEqualToAnchor:_status.leadingAnchor constant:24],
         [statusStack.trailingAnchor constraintEqualToAnchor:_status.trailingAnchor constant:-24],
         [_statusLabel.widthAnchor constraintLessThanOrEqualToConstant:520],
-        [_loading.centerXAnchor constraintEqualToAnchor:all.centerXAnchor],
-        [_loading.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16],
-        [_loading.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor multiplier:0.9],
+        [lines.centerXAnchor constraintEqualToAnchor:all.centerXAnchor],
+        [lines.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16],
+        [lines.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor multiplier:0.9],
         [_loading.heightAnchor constraintGreaterThanOrEqualToConstant:36],
+        [_notice.heightAnchor constraintGreaterThanOrEqualToConstant:36],
     ]];
     _status.hidden = YES;
     [self updateMenu];
@@ -315,6 +331,38 @@ static void receive_frame(void *context, unsigned width, unsigned height, const 
     _loadingText = [loadingText copy];
     _loading.text = _loadingText ? [NSString stringWithFormat:@"   %@   ", _loadingText] : nil;
     _loading.hidden = _loadingText == nil;
+}
+
+- (void)showNotice:(NSString *)text {
+    unsigned shown = ++_noticeShown;
+    _notice.text = [NSString stringWithFormat:@"   %@   ", text];
+    if (_notice.hidden) {
+        _notice.alpha = 0;
+        _notice.hidden = NO;
+    }
+    [UIView animateWithDuration:0.25 animations:^{ self->_notice.alpha = 1; }];
+    __weak MetalSessionController *weak = self;
+    dispatch_time_t gone = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(NoticeSeconds * NSEC_PER_SEC));
+    dispatch_after(gone, dispatch_get_main_queue(), ^{
+        MetalSessionController *strong = weak;
+        if (!strong || shown != strong->_noticeShown) return;
+        [UIView animateWithDuration:0.25 animations:^{ strong->_notice.alpha = 0; } completion:^(BOOL finished) {
+            if (shown == strong->_noticeShown) strong->_notice.hidden = YES;
+        }];
+    });
+}
+
+- (void)setFollowHandler:(void (^)(BOOL, int, int))followHandler {
+    _followHandler = [followHandler copy];
+    if (!followHandler) {
+        pinguin_screen_set_follow_handler(NULL);
+        return;
+    }
+    __weak MetalSessionController *weak = self;
+    pinguin_screen_set_follow_handler(^(bool followed, int width, int height) {
+        void (^handler)(BOOL, int, int) = weak.followHandler;
+        if (handler) handler(followed, width, height);
+    });
 }
 
 - (uint64_t)gameFrames {
@@ -500,6 +548,7 @@ static dispatch_queue_t Resizes(void) {
     _geometry = geometry;
     NSArray<NSString *> *size = [geometry componentsSeparatedByString:@"x"];
     int width = size[0].intValue, height = size[1].intValue;
+    double percent = self.renderScale;
     void (^log)(NSString *) = _screen.log;
     __weak MetalSessionController *weak = self;
     dispatch_async(resizes, ^{
@@ -508,6 +557,8 @@ static dispatch_queue_t Resizes(void) {
             MetalSessionController *strong = weak;
             if (strong && status && [strong->_geometry isEqualToString:geometry]) strong->_geometry = nil;
             if (log) log([NSString stringWithFormat:@"MetalDeck: X screen %@%@", geometry, status ? @" not set" : @""]);
+            void (^resized)(NSString *, double) = strong.xScreenResized;
+            if (!status && resized) resized(geometry, percent);
         });
     });
 }

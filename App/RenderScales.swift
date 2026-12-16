@@ -6,12 +6,14 @@ import Foundation
 struct RenderScales: Equatable {
     static let generalKey = "renderScale", generalPresetKey = "resolutionPreset", gamesKey = "gameRenderScales"
 
-    // What a game keeps of its own: its resolution, the preset leaving Native goes back to, and a resolution it is to
-    // start at next time, when it kept its size through a change made while it ran.
+    // What a game keeps of its own: its resolution, the preset leaving Native goes back to, a resolution it is to
+    // start at next time, when it kept its size through a change made while it ran, and whether it keeps its size
+    // through a resize, so that its changes wait for its next start.
     struct Own: Equatable {
         var percent: Double?
         var preset: Double?
         var nextLaunch: Double?
+        var keepsSize = false
     }
 
     private(set) var general: Double?
@@ -21,9 +23,10 @@ struct RenderScales: Equatable {
     init(general: Double? = nil, generalPreset: Double? = nil, games plist: Any? = nil) {
         self.general = general
         self.generalPreset = generalPreset
-        for (key, value) in plist as? [String: [String: Double]] ?? [:] {
-            guard let game = UInt32(key) else { continue }
-            let own = Own(percent: value["percent"], preset: value["preset"], nextLaunch: value["nextLaunch"])
+        for (key, value) in plist as? [String: Any] ?? [:] {
+            guard let game = UInt32(key), let values = value as? [String: Any] else { continue }
+            let own = Own(percent: values["percent"] as? Double, preset: values["preset"] as? Double,
+                          nextLaunch: values["nextLaunch"] as? Double, keepsSize: values["keepsSize"] as? Double == 1)
             if own != Own() { games[game] = own }
         }
     }
@@ -47,6 +50,7 @@ struct RenderScales: Equatable {
             values["percent"] = own.percent
             values["preset"] = own.preset
             values["nextLaunch"] = own.nextLaunch
+            if own.keepsSize { values["keepsSize"] = 1 }
             plist[String(game)] = values
         }
         return plist
@@ -98,6 +102,26 @@ struct RenderScales: Equatable {
         guard let wanted = Self.valid(wanted), let kept = Self.valid(kept) else { return }
         games[game, default: Own()].percent = kept
         games[game]?.nextLaunch = wanted
+    }
+
+    func keepsSize(_ game: UInt32) -> Bool { games[game]?.keepsSize == true }
+
+    mutating func setKeepsSize(_ keeps: Bool, for game: UInt32) {
+        guard keeps != keepsSize(game) else { return }
+        games[game, default: Own()].keepsSize = keeps
+        if games[game] == Own() { games[game] = nil }
+    }
+
+    // A resolution chosen for a game while it runs. One that keeps its size waits for its next start, unless it is
+    // the one in force. Whether the X screen is to take it now.
+    mutating func choose(_ percent: Double, running game: UInt32) -> Bool {
+        let now = resolution(for: game).percent
+        guard keepsSize(game), let wanted = Self.valid(percent), wanted != now else {
+            set(percent, for: game)
+            return true
+        }
+        keepForNextLaunch(wanted, running: now, for: game)
+        return false
     }
 
     // A game starts: a resolution it waited to start at becomes its own. What it starts at.

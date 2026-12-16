@@ -684,6 +684,87 @@ private func checkRenderScales() {
           "the launch line of a game at its own resolution")
 }
 
+private func checkKeptSizes() {
+    let tombRaider: UInt32 = 203160, other: UInt32 = 440
+    var scales = RenderScales(general: 100)
+    check(scales.choose(50, running: other) && scales.resolution(for: other) == (50, true),
+          "a change for a game that follows reaches the screen at once")
+    scales.setKeepsSize(true, for: tombRaider)
+    check(scales.keepsSize(tombRaider) && !scales.keepsSize(other), "a game seen keeping its size is kept apart")
+    check(!scales.choose(66.7, running: tombRaider), "a change for a game that keeps its size leaves the screen alone")
+    check(scales.resolution(for: tombRaider) == (100, true) && scales.chosen(for: tombRaider) == 66.7,
+          "the game goes on at its size and shows the resolution it starts at next time")
+    check(scales.choose(100, running: tombRaider) && scales.chosen(for: tombRaider) == 100,
+          "choosing the resolution in force again drops the one waiting")
+
+    let saved = RenderScales(general: scales.general, generalPreset: scales.generalPreset, games: scales.gamesPlist)
+    check(saved == scales && saved.keepsSize(tombRaider), "a game that keeps its size is read back as such")
+    let build348: [String: Any] = ["4000": ["percent": 100.0, "preset": 58.0], "440": ["percent": "native"]]
+    let read = RenderScales(games: build348)
+    check(read.games == [4000: RenderScales.Own(percent: 100, preset: 58)],
+          "a file from before is read as it was, and an entry it cannot read loses no other")
+    scales.setKeepsSize(false, for: tombRaider)
+    scales.setKeepsSize(true, for: other)
+    scales.setKeepsSize(false, for: other)
+    check(!scales.keepsSize(tombRaider) && scales.games[other] == RenderScales.Own(percent: 50),
+          "a game seen following again loses the mark and keeps the rest")
+}
+
+private func checkScreenFollow() {
+    let game: UInt32 = 203160
+    var follow = ScreenFollow()
+    check(follow.answered(followed: false, width: 2360, height: 1640, drew: true) == .none,
+          "an answer with no game running counts for nothing")
+    follow.started(game, at: 100)
+    follow.resized(at: 100)
+    check(follow.answered(followed: false, width: 1280, height: 800, drew: false) == .none,
+          "an answer before the game drew is about the game before it")
+    check(follow.answered(followed: true, width: 2622, height: 1206, drew: true) == .none,
+          "a game at the screen's size is told nothing")
+    check(follow.answered(followed: false, width: 2360, height: 1640, drew: true)
+          == .ownSize(width: 2360, height: 1640), "a program drawing at a size of its own is told the screen's")
+    check(follow.answered(followed: false, width: 2360, height: 1640, drew: true) == .none,
+          "the same size is told once a launch")
+
+    follow.resized(at: 66.7)
+    follow.resized(at: 50)
+    check(follow.answered(followed: false, width: 2622, height: 1206, drew: true) == .revert(wanted: 50, kept: 100),
+          "a game that kept its size through changes goes back to the resolution before the first")
+    follow.resized(at: 100)
+    check(follow.answered(followed: true, width: 2622, height: 1206, drew: true) == .none,
+          "the way back is not taken for the game following")
+
+    follow.resized(at: 100)
+    check(follow.answered(followed: false, width: 2622, height: 1206, drew: true) == .keepsSize,
+          "a game that kept its size through full screen is seen keeping it")
+    follow.resized(at: 100)
+    check(follow.answered(followed: true, width: 2560, height: 1206, drew: true) == .follows,
+          "a game that followed full screen is seen following")
+    follow.resized(at: 77)
+    follow.resized(at: 77)
+    check(follow.answered(followed: false, width: 2560, height: 1206, drew: true) == .revert(wanted: 77, kept: 100),
+          "a full screen change after a resolution change is judged as that change")
+    follow.resized(at: 100)
+    follow.resized(at: 58)
+    check(follow.answered(followed: true, width: 1520, height: 700, drew: true) == .follows,
+          "a change after the way back is judged on its own")
+
+    follow.ended()
+    follow.resized(at: 100)
+    check(follow.game == nil && follow.answered(followed: false, width: 1, height: 1, drew: true) == .none,
+          "nothing counts once the game ended")
+
+    check(nextStartNotice("Tomb Raider") == "Tomb Raider takes the new resolution at its next start.",
+          "the line for a change that waits")
+    check(ownSizeNotice("Tomb Raider", width: 2360, height: 1640, screen: "1368x950")
+          == "Tomb Raider draws at 2360×1640: pick 1368×950 in its video settings.",
+          "the line for a game drawing at a size of its own")
+    check(followLogLine(game: game, .revert(wanted: 66.7, kept: 100), screen: "2622x1206")
+          == "MetalDeck: game 203160 kept its size through 66.7 %: back to 100 %, 66.7 % at its next start",
+          "the log line for a change it kept its size through")
+    check(followLogLine(game: game, .none, screen: "2622x1206") == nil, "no log line when nothing changes")
+}
+
 checkScreens()
 try checkSavedLayout()
 checkControllerChanges()
@@ -700,6 +781,8 @@ try checkSensitivity()
 checkHiding()
 checkMenuDetection()
 checkRenderScales()
+checkKeptSizes()
+checkScreenFollow()
 if failures > 0 {
     print("FAIL \(failures) of \(checks) checks")
     exit(1)

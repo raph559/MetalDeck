@@ -270,7 +270,8 @@ final class EngineSettings: ObservableObject {
         let resolutions = GameResolution.shared
         let names = renderPresets.map(\.title)
         return SettingItem(id: "resolution", symbol: "display", title: "Resolution",
-                           note: "At once. Some games keep their own size",
+                           note: resolutions.waits(for: game) ? "At its next start: it keeps its size"
+                               : "At once. Some games keep their own size",
                            value: .choice(names, renderPresetIndex(resolutions.percent(for: game)),
                                           names.map { _ in true }) {
                                resolutions.set(renderPresets[$0].percent, for: game)

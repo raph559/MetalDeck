@@ -7,7 +7,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 COMMON = ["VDF", "SteamLibrary", "Updates", "HomeLogic"]
 SUITES = {"lifecycle": ["PlayHistory"], "controls": ["TouchLayout", "TouchInput", "TouchEditing", "ScreenFit",
-                                                 "RenderScales"]}
+                                                 "RenderScales", "ScreenFollow"]}
 
 
 def main():

@@ -113,6 +113,14 @@ typedef NS_ENUM(NSInteger, MetalScreenMode) {
 @property(nonatomic, readonly, nullable) NSString *xScreenGeometry;
 // then runs on the main queue once the X screen's resizes asked so far are done.
 - (void)afterResizes:(void (^)(void))then;
+// After each resize of the Steam session's X screen the server took, on the main queue: its size, and the renderScale
+// it was asked at.
+@property(nonatomic, copy, nullable) void (^xScreenResized)(NSString *geometry, double renderScale);
+// Whether the game follows the X screen's size, as the engine measures it (pinguin_screen_set_follow_handler): after
+// each resize, and once a new program of the game has shown its first frames. nil stops watching.
+@property(nonatomic, copy, nullable) void (^followHandler)(BOOL followed, int width, int height);
+// A short line over the bottom of the game for a few seconds, above the loading line.
+- (void)showNotice:(NSString *)text;
 
 // The app's own standard error, and that of the libraries in it, goes to NativeHost.log beside the engine's logs.
 // Call before UIApplicationMain.
