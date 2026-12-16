@@ -1,0 +1,18 @@
+name: Compatibility setup cache
+description: >-
+  Restores, and saves at the end of the job, what .github/ci/prepare.sh downloads for this runner image: its missing
+  packages, Debian's QEMU and the AArch64 cross sysroot.
+runs:
+  using: composite
+  steps:
+    - id: image
+      shell: bash
+      run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cache/apt-debs
+          ~/.cache/qemu-10.0.13
+          ~/.cache/pinguin/debs
+          ~/.cache/pinguin/sysroot
+        key: setup-${{ steps.image.outputs.image }}-${{ hashFiles('.github/ci/prepare.sh', 'external/pinguin/tools/host-toolchain.sh') }}

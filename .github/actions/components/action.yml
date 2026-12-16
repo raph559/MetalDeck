@@ -27,5 +27,6 @@ runs:
         path: ~/.cache/pinguin/fex-pinguin-192
         key: ${{ inputs.fex-key }}
         fail-on-cache-miss: true
+    - uses: ./.github/actions/setup
     - shell: bash
       run: bash .github/ci/prepare.sh
