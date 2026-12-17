@@ -164,7 +164,8 @@ def start(stack, root, path, bit, mode, page, log):
                 stack.enter_context(process([server, "-displayfd", str(writer), "-nolisten", "unix", "-listen", "local",
                                              *display, path],
                                             pass_fds=(writer,), stdout=log, stderr=log))
-            if not select.select([ready], [], [], 10)[0] or not (number := ready.readline().strip()).isdigit():
+            # A busy CI runner can take over 10 s to start Xtigervnc.
+            if not select.select([ready], [], [], 30)[0] or not (number := ready.readline().strip()).isdigit():
                 raise RuntimeError("private X server did not start")
         libs = root / "opt/pinguin/x86root/lib" / arch
         search = str(libs)
