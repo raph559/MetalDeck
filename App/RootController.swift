@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 
 // The session screen stays in the window for the whole process, under the home: the engine draws to it whether or not
@@ -15,6 +16,7 @@ final class RootController: UIViewController {
     private var housingRead: UIInterfaceOrientation?
     private var housingSide: HousingSide?
     private var geometryWatch: NSKeyValueObservation?
+    private var watches: [AnyCancellable] = []
     private static let housingKey = "housingSide"
 
     init(home: UIViewController) {
@@ -23,6 +25,10 @@ final class RootController: UIViewController {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func keep(_ watch: AnyCancellable) {
+        watches.append(watch)
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()

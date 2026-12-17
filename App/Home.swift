@@ -13,6 +13,13 @@ public final class MDHome: NSObject {
         let pad = PadInput()
         let host = UIHostingController(rootView: HomeScreen(model: model, state: state, service: service, pad: pad))
         let root = RootController(home: host)
+        // The game's keyboard comes up under the menus over a game: the home's insets leave it out there, which
+        // ignoresSafeArea(.keyboard) in the menus did not do for the insets HomeScreen reads.
+        if #available(iOS 16.4, *) {
+            root.keep(state.$overlay.map { $0 != nil }.removeDuplicates().sink { [weak host] over in
+                host?.safeAreaRegions = over ? .container : .all
+            })
+        }
         let router = InputRouter(pad: pad, state: state, service: service, root: root)
         model.router = router
         // A touch on the session screen's menu button opens the menu over the game as the PS button does.
