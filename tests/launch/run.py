@@ -41,15 +41,6 @@ MODES = ["direct", *MAPPING_MODES, *THREAD_MODES, "path", "once", "burst", "sync
 SDL_ENV = {"SDL_VIDEODRIVER": "x11", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/md-test/no-bus"}
 
 
-def qemu_options():
-    # A host with 5-level paging honours mmap hints above 47 bits, which a 4-level host such as the reference PC never
-    # returns: there FEX faulted at startup at 0x800004001000. The reservation keeps the guest below 47 bits.
-    cpuinfo = Path("/proc/cpuinfo")
-    if cpuinfo.exists() and re.search(r"^flags\s*:.*\bla57\b", cpuinfo.read_text(), re.M):
-        return ["-R", str(1 << 47)]
-    return []
-
-
 def copy_sdl(source, libs):
     # Steam's SDL2 compatibility library opens SDL3 dynamically.
     pending = {"libSDL2-2.0.so.0", "libSDL3.so.0"}
@@ -193,7 +184,7 @@ def start(stack, root, path, bit, mode, page, log):
             'n=$((n+1)); if [ "$n" -gt 100 ]; then echo FEXServer-timeout; exit 1; fi; sleep 0.1; done')
     host = ROOT if mode in GL_MODES else SYSROOT / "usr/aarch64-linux-gnu"
     helper = f" /tmp/renderer{bit}" if mode in CHAIN_MODES else ""
-    cmd = [QEMU, *qemu_options(), "-L", host, root.parent / "linux/pinguin-linux", "--root", root,
+    cmd = [QEMU, "-L", host, root.parent / "linux/pinguin-linux", "--root", root,
            "--env", "DISPLAY=:0", "--env", "FEX_PORTABLE=1", "--env", "PINGUIN_FEX_DIR=/tmp/fex",
            "--env", "FEX_ROOTFS=/opt/pinguin/x86root",
            *[arg for key, value in extra.items() for arg in ("--env", f"{key}={value}")],
