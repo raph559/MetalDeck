@@ -41,43 +41,97 @@ Use one worker when comparing translation timings.
 
 ## Release workflow
 
-Run one complete compatibility pass per final engine revision and set of guest
-components. To start while the engine's own matrix is running, use a clean, committed
-candidate checkout and divide the worker budget between both runs. The following
-example uses two workers here while two more run the upstream checks.
+The default release compatibility pass runs on GitHub in
+[`.github/workflows/compatibility.yml`](../.github/workflows/compatibility.yml) on x86-64
+Ubuntu runners with the reference `qemu-aarch64` 10.0.13. A push to `main` or `ci/**`, or
+a manual `workflow_dispatch`, triggers it. A cached run takes about 3.5 minutes, or about
+10 minutes when FEX must rebuild.
 
-```sh
-python3 -B tests/compatibility.py --engine ../Pinguin --workers 2 --fail-fast
-```
+The workflow builds and caches FEX, the guest root (on an ARM64 runner) and Steam Linux
+Runtime 4 from the pinned engine's scripts, then runs:
 
-With `--fail-fast`, a failed or incomplete check stops new graphical cases and
-runtime suites from starting. Active tests finish and keep their logs. A partial
-run cannot qualify for packaging. Omit the option to collect all failures.
+- `app`: `tests/test_compatibility.py` and the Swift suites (`--groups app`).
+- `translation`: 4 and 16 KiB translation index timings (`--groups translation`).
+- `launch`: four jobs covering 32 and 64 bits at 4 and 16 KiB pages.
+- `sdl2`: the SDL2 cases in Steam Linux Runtime 4.
+- `coverage`: checks Pinguin's own workflow results for the pinned engine commit.
+- `components`: publishes the FEX and guest root the guest jobs ran.
+- `evidence`: merges every shard and uploads the combined report.
 
-Only the standalone tests accept a candidate checkout. After publication, update
-the submodule as usual. Package from the submodule with the same FEX, QEMU, guest
-root and Mesa release. The package command uses `--mesa` for both validation and the IPA.
+MetalDeck's CI does not re-run the `runtime` group's guest suites or Pinguin's C unit
+tests. The `coverage` job requires every selected runtime test to report `ok` in Pinguin's
+Matrix workflow on the same engine commit, and Pinguin's CI workflow (unit tests at 4 and
+16 KiB) to succeed on that commit. Only the `translation` job stays in MetalDeck's pass,
+because no Pinguin workflow runs the translation index benchmark. Pinguin's Matrix logs
+are kept for 5 days. When Pinguin's run is still in progress or its logs have expired,
+`coverage` reports `INCOMPLETE` and the workflow must be re-run once fresh logs exist.
+
+Because FEX builds are not reproducible, `tools/package.py` packages the exact FEX and
+guest root the workflow tested for every IPA by default (`tests/ci.py components`, cached
+in `~/.cache/pinguin/ci-components`). That keeps the tested and shipped bytes identical.
+Downloading workflow artifacts requires a `gh` login (`gh` or `gh.exe` from WSL) or
+`GH_TOKEN`. Pass `--local-components` to use local `PINGUIN_FEX` and `PINGUIN_ROOT`
+instead when debugging.
+
+To build a release, update the submodule, commit and push the pin to `main` or `ci/**`,
+wait for the Compatibility workflow to pass, then package with `--ci-compatibility`. The
+package command uses `--mesa` for both validation and the IPA.
 
 ```sh
 git submodule update --remote external/pinguin
-python3 -B tools/package.py --compatibility --mesa "$PINGUIN_MESA_ARCHIVE" -j 2
+# commit and push the pin to main or ci/**, then wait for the Compatibility workflow
+python3 -B tools/package.py --ci-compatibility --mesa "$PINGUIN_MESA_ARCHIVE"
 ```
 
-The package command always runs the Swift checks. It can reuse a previous successful
-run of **all three guest groups**. The revision, test sources, guest files, FEX,
-Mesa, QEMU, build tools and evidence must match. A missing or changed record causes
-a fresh run. The report names the original run and preserves its guest timings.
-Use `--fresh-compatibility` instead of `--compatibility` to force a new pass.
-The standalone runner only reads previous results with `--reuse`. Focused checks
-never qualify for a release. Failed or incomplete checks block packaging.
+With `--ci-compatibility`, `tools/package.py` runs no tests locally. It accepts a
+successful Compatibility workflow run with the same engine commit and committed sources
+(`tests/`, the Swift files compiled by `tests/swift.py`, and `external/pinguin`), and
+fetches that run's published FEX and guest root. Pass `--ci-run ID` to require a specific
+workflow run instead of the latest match. Failed, incomplete or mismatched runs block
+packaging.
 
-Packaging chooses the worker count automatically. Use `--test-workers N` to override
-it, or `-j 1` for a serial build and tests. The regular compile and package commands
-without compatibility checks are unchanged.
+For local debugging, the local compatibility options remain available:
+
+```sh
+python3 -B tests/compatibility.py --engine ../Pinguin --workers 2 --fail-fast
+python3 -B tools/package.py --compatibility --local-components --mesa "$PINGUIN_MESA_ARCHIVE" -j 2
+```
+
+With `--fail-fast`, a failed or incomplete check stops new graphical cases and runtime
+suites from starting while active tests finish and keep their logs. Only the standalone
+runner accepts a clean, committed candidate checkout via `--engine` or reuses previous
+local results with `--reuse`.
+
+In `tools/package.py`, `--compatibility` runs the Swift checks locally and reuses a
+previous local pass of all three guest groups when the engine revision, test sources,
+guest files, FEX, Mesa, QEMU, build tools and evidence match. Use `--fresh-compatibility`
+to force a full local pass. Packaging chooses the local test worker count automatically;
+use `--test-workers N` to override it, or `-j 1` for a serial build and local tests.
+Focused checks never qualify for a release. `tools/package.py --check` compiles and links
+the app without downloading CI components.
 
 ## Evidence
 
-The runner prints the path to `build/compatibility/<timestamp>/results.md`. The same
+The CI workflow publishes two artifacts:
+
+- `compatibility-evidence`: uploaded by the `evidence` job after `tests/ci.py merge`
+  combines all job shards. It contains `results.md` (also printed to the workflow step
+  summary), `results.json`, `evidence.json`, merged graphical results
+  (`launch/results.json`, `sdl2/results.json`) and each job's logs under `shards/`.
+  `evidence.json` records the engine revision, git object IDs of the checked sources,
+  hashes of QEMU 10.0.13, FEX, the guest root and Steam Linux Runtime 4, workflow run
+  metadata, Pinguin coverage links and test results, and the published components
+  manifest. When `tools/package.py --ci-compatibility` accepts a run, `tests/ci.py accept`
+  saves a copy of `evidence.json`, `ci-results.md`, `results.md` and `results.json` under
+  `build/compatibility/<timestamp>/`.
+- `components-<engine12>-<fex16>-<root16>`: uploaded by the `components` job and kept for
+  90 days (reused without re-uploading when an identical artifact has at least 30 days
+  left). It holds `fex.tar.zst`, `root.tar.zst` and `manifest.json` with the engine
+  revision, tree fingerprints and component hashes. `tests/ci.py components` and
+  `tests/ci.py accept` verify the unpacked trees against `manifest.json` and cache them in
+  `~/.cache/pinguin/ci-components`.
+
+The local runner prints the path to `build/compatibility/<timestamp>/results.md`. The same
 directory holds `results.json`, individual logs, the engine revision and the Mesa hashes
 when the runtime group ran. Only the listed groups were run. A missing dependency,
 an unexpected test count, a skipped required test or a change of engine revision during
