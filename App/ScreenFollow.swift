@@ -68,7 +68,13 @@ struct ScreenFollow: Equatable {
         guard game != nil, drew else { return .none }
         switch resize {
         case nil:
-            guard !followed, toldSize != [width, height] else { return .none }
+            if followed {
+                // A size first drawn at its start (a video, a menu) that gave way to the screen's.
+                guard !toldSize.isEmpty else { return .none }
+                toldSize = []
+                return .follows
+            }
+            guard toldSize != [width, height] else { return .none }
             toldSize = [width, height]
             return .ownSize(width: width, height: height)
         case .back:

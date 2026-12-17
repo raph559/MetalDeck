@@ -117,6 +117,7 @@ final class GameResolution {
             if wanted != kept { notice(nextStartNotice(name(of: game))) }
         case .keepsSize, .follows:
             let keeps = decision == .keepsSize
+            if !keeps { heldNotice = nil }
             guard keeps != scales.keepsSize(game) else { return }
             scales.setKeepsSize(keeps, for: game)
             save()

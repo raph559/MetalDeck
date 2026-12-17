@@ -725,6 +725,10 @@ private func checkScreenFollow() {
           == .ownSize(width: 2360, height: 1640), "a program drawing at a size of its own is told the screen's")
     check(follow.answered(followed: false, width: 2360, height: 1640, drew: true) == .none,
           "the same size is told once a launch")
+    check(follow.answered(followed: true, width: 2622, height: 1206, drew: true) == .follows,
+          "a program that goes on to draw at the screen's size after a size of its own is seen following")
+    check(follow.answered(followed: true, width: 2622, height: 1206, drew: true) == .none,
+          "following again after that is told nothing")
 
     follow.resized(at: 66.7)
     follow.resized(at: 50)
