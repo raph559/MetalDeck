@@ -3,7 +3,7 @@
 ## 1.2.0
 
 - square.stack.3d.up | Multi-process games | Run games that start several programs, including Garry's Mod.
-- speedometer | Smoother Tomb Raider | Much higher frame rates, cached shaders, and cleaner flame lighting.
+- speedometer | Faster OpenGL games | Higher frame rates in OpenGL games, cached shaders, and cleaner flame lighting.
 - hand.draw | Touch zones and swipe aim | Floating left movement zone, right-side swipe aiming, and tap to click.
 - speaker.wave.2 | Sound without crackles | Limiter clicks fixed, real-time sound clock, and no dropped audio after stalls.
 - display | Per-game resolution | Each game keeps its own render resolution, falling back to the general setting.

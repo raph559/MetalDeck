@@ -2,13 +2,12 @@
 
 ## 1.2.0
 
-Multi-process games such as Garry's Mod, much smoother Tomb Raider, touch zones with swipe aiming, cleaner sound, lower heat and idle CPU use, per-game render resolution, and local Steam Cloud saves.
+Multi-process games such as Garry's Mod, faster OpenGL graphics, touch zones with swipe aiming, cleaner sound, lower heat and idle CPU use, per-game render resolution, and local Steam Cloud saves.
 
 ### Games and engine
 
 - **Multi-process games**: A new multi-process engine runs every program a game starts, including launcher scripts and embedded browsers such as Garry's Mod's HTML menu. Garry's Mod is playable on iPhone and iPad.
-- **Tomb Raider (2013)**: Playable and much smoother. Measured on an iPhone 16 Pro at 1308x602 with the same settings and frame generation off, frame rate rises from about 30 to 32 fps to a median of about 58 fps (53 fps in the heaviest quarter), and GPU frame time drops from 29 ms to 15 ms.
-- **Driver render-pass fixes**: The graphics driver no longer restarts render passes when a game reads its depth (1,500 to 2,300 restarts a second before), alongside other driver fixes.
+- **Graphics driver performance**: In OpenGL games (via zink, the OpenGL-on-Vulkan layer), the driver no longer restarts render passes when a game reads its depth (1,500 to 2,300 restarts a second before, measured in Tomb Raider), alongside other zink fixes such as rebinding index data and writing GPU copies in order. Measured in Tomb Raider (2013) on an iPhone 16 Pro at 1308x602 with the same settings and frame generation off, frame rate rises from about 30 to 32 fps to a median of about 58 fps (53 fps in the heaviest quarter), and GPU frame time drops from 29 ms to 15 ms.
 - **Shaders kept between launches**: Compiled shaders stay on the device, are compiled ahead when a game starts for fewer stutters from the second launch on, and survive driver updates. The first launch after updating to 1.2.0 still compiles once.
 - **Frame generation**: A new lighting pass stops flickering lights such as torches and fire from tearing into blocks.
 - **Garry's Mod rendering**: The sky and objects no longer flicker from stale index data, and menus no longer tear for a frame during GPU copies.
@@ -24,7 +23,7 @@ Multi-process games such as Garry's Mod, much smoother Tomb Raider, touch zones 
 
 - **Fewer idle CPU wakeups**: An idle session wakes the CPU 79 times a second instead of 1,390 (measured on PC).
 - **No added GPU work**: MetalDeck no longer adds GPU work of its own to hold the GPU clock.
-- **Wait-loop CPU spin**: Tomb Raider's wait loop no longer spins a CPU core while the game waits for the GPU.
+- **Wait-loop CPU spin**: In x86 games, busy-wait loops that use the PAUSE instruction wait instead of spinning a CPU core in most cases.
 
 ### On-screen controls
 
